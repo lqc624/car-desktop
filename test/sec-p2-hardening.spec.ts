@@ -97,9 +97,13 @@ test('P2 静态门：受控窗口策略 / CDP 随机端口 / 广播收窄 / 通�
   // M-14：慢通道超时覆盖表
   assert.match(main, /HOST_TIMEOUT_OVERRIDES/, '通道超时覆盖表缺失（M-14）')
   assert.match(main, /\[IpcChannel\.AuditExport\]: 120_000/, '审计导出慢通道覆盖缺失（M-14）')
-  // M-16：publisherName 配置位（electron-updater 签名校验前提）
-  const pkg = JSON.parse(readFileSync(join(import.meta.dirname, '..', 'package.json'), 'utf8')) as { build?: { publisherName?: string } }
-  assert.ok(pkg.build?.publisherName, 'publisherName 配置缺失（M-16）')
+  // M-16 定案（builder 26 实证）：publisherName 配置位在 electron-builder 26 schema 已移除
+  // （顶层/win 均非法——仅 azureSignOptions 持有；dist validate 实锤）——断言「无非法配置位残留」
+  // + 签名证书资产缺口维持登记（updater 二道防线 = 证书到位时的 azureSignOptions.publisherName）
+  const pkgRaw = readFileSync(join(import.meta.dirname, '..', 'package.json'), 'utf8')
+  const pkg = JSON.parse(pkgRaw) as { build?: Record<string, unknown> }
+  assert.equal(pkg.build?.['publisherName'], undefined, 'publisherName 顶层残留（builder 26 schema 非法）')
+  assert.equal((pkg.build?.['win'] as Record<string, unknown> | undefined)?.['publisherName'], undefined, 'publisherName win 段残留（builder 26 schema 非法）')
   // M-15：fs_read 限量读静态门（不再整读）
   const tools = readFileSync(join(import.meta.dirname, '..', 'src', 'host-core', 'tools.ts'), 'utf8')
   assert.match(tools, /readSync\(fd, buf/, 'fs_read 限量读缺失（M-15）')
