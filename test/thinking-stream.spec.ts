@@ -4,6 +4,7 @@
  * 覆盖（《v0.9.0-thinking消费批-迭代规划.md》§3）：
  *  - 组 1：applyStreamDelta 归并——thinkingDelta 追加/换道重建/与 textDelta 共存分流/老载荷（无键）零影响
  *  - 组 2：thinkingRowsFrom 纯函数——同 turn 一块一事件聚合（块数/字数/firstSeq）/跨 turn 分组/空 payload 跳过
+ *  - 组 2b（v0.20.0）：thinkingTurnsFrom——同 turn 原文拼接（展开面数据源）+ chip 面等价性（去 text）
  *  - 组 3：E2E openai 形（reasoning_content 假网关，生产 createChatModelFn → chatStep onDelta → service emit
  *    SessionDelta 推送）——thinkingDelta 推送到达、之和 ≡ 掩蔽(payload)（无密钥恒等）、先于 assistant 事件、
  *    与 textDelta 共存、增量不落链、chip 派生联动 audit
@@ -17,7 +18,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { createHostService, type HostService, type PushMessage } from '../src/host-core/service.ts'
-import { applyStreamDelta, thinkingRowsFrom, type StreamBuf } from '../src/renderer/stream-thinking.ts'
+import { applyStreamDelta, thinkingRowsFrom, thinkingTurnsFrom, type StreamBuf } from '../src/renderer/stream-thinking.ts'
 import type { SessionDeltaPush, SessionEventPush, WorkspaceInfo } from '../src/shared/ipc-contract.ts'
 
 // ───────────────────────── 组 1：applyStreamDelta 归并（纯函数） ─────────────────────────
@@ -60,6 +61,31 @@ test('组2: thinkingRowsFrom——同 turn 一块一事件聚合（块数/字数
   assert.equal(rows.length, 2, 'T3 空 payload 不产 chip')
   assert.deepEqual(rows[0], { turnId: 'T1', chars: '块一文本'.length + '块二更长一点的文本'.length, blocks: 2, firstSeq: 1 })
   assert.deepEqual(rows[1], { turnId: 'T2', chars: 5, blocks: 1, firstSeq: 4 })
+})
+
+// ───────────────────────── 组 2b：thinkingTurnsFrom（v0.20.0 展开面——原文聚合） ─────────────────────────
+
+test('组2b: thinkingTurnsFrom——同 turn 块按链序拼接原文；chip 计数同源；空 payload 不进 text', () => {
+  const turns = thinkingTurnsFrom([
+    ev(0, 'T1', 'user', 'q'),
+    ev(1, 'T1', 'thinking', '块一文本', { blockIndex: 0 }),
+    ev(2, 'T1', 'thinking', '块二更长一点的文本', { blockIndex: 1 }),
+    ev(3, 'T1', 'assistant', '答'),
+    ev(4, 'T2', 'thinking', '独立轮思考'),
+    ev(6, 'T3', 'thinking', ''), // 空 payload（redacted data 空——异常形态）跳过
+  ])
+  assert.equal(turns.length, 2, 'T3 空 payload 不产 turn')
+  assert.equal(turns[0]!.text, '块一文本块二更长一点的文本', '同 turn 两块按链序拼接（零分隔符——原文连续态）')
+  assert.equal(turns[0]!.firstSeq, 1)
+  assert.equal(turns[0]!.blocks, 2)
+  assert.equal(turns[0]!.chars, turns[0]!.text.length, 'chars 与 text 长度同源（字数 = payload 合计）')
+  assert.equal(turns[1]!.text, '独立轮思考')
+  // chip 面 = turn 聚合去 text（v0.9.0 形态不变——既有消费面零漂移）
+  const rows = thinkingRowsFrom([
+    ev(1, 'T1', 'thinking', '块一文本'),
+    ev(2, 'T1', 'thinking', '块二更长一点的文本'),
+  ])
+  assert.deepEqual(rows, [{ turnId: 'T1', chars: '块一文本'.length + '块二更长一点的文本'.length, blocks: 2, firstSeq: 1 }])
 })
 
 // ───────────────────────── 组 3~5：E2E（生产路径挂具——stream-delta 同款） ─────────────────────────

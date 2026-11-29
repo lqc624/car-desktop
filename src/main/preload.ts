@@ -114,6 +114,10 @@ const bridge: CarBridge = {
   browserRevokeGrants: () => ipcRenderer.invoke(IpcChannel.BrowserRevokeGrants),
   // —— B-3：截图证据清除（main 侧 userData 能力——返回刷新后设置态） ——
   browserClearEvidence: () => ipcRenderer.invoke(IpcChannel.BrowserClearEvidence),
+  // —— v0.20 批三：会话/日志存储全局数据根（pick/Set = main 侧 dialog + store；改道仅对新会话生效） ——
+  sessionStorageGet: () => ipcRenderer.invoke(IpcChannel.SessionStorageGet),
+  sessionStorageSet: (dataRoot) => ipcRenderer.invoke(IpcChannel.SessionStorageSet, { dataRoot }),
+  sessionStoragePick: () => ipcRenderer.invoke(IpcChannel.SessionStoragePick),
   // —— T-25：附件面（选择器 = main 侧 dialog；登记/撤销落链） ——
   attachmentPick: () => ipcRenderer.invoke(IpcChannel.AttachmentPick),
   attachmentAdd: (workspaceId, sessionId, paths) => ipcRenderer.invoke(IpcChannel.AttachmentAdd, { workspaceId, sessionId, paths }),
@@ -155,6 +159,10 @@ const bridge: CarBridge = {
   onSessionDelta: (cb) => subscribe(IpcPushTopic.SessionDelta, cb),
   onAuthzPending: (cb) => subscribe(IpcPushTopic.AuthzPending, cb),
   onAuthzResolved: (cb) => subscribe(IpcPushTopic.AuthzResolved, cb),
+  // v0.20.0 提问窗口：作答通道 + 挂起推送订阅（ask_user——F-P1 教训：preload/main/host 三层必须成对）
+  questionRespond: (workspaceId, sessionId, requestId, answers) =>
+    ipcRenderer.invoke(IpcChannel.QuestionRespond, { workspaceId, sessionId, requestId, answers }),
+  onQuestionPending: (cb) => subscribe(IpcPushTopic.QuestionPending, cb),
   // B-2：HITL 接管卡（detect/resolved/timeout/aborted 四相）
   onBrowserHitl: (cb) => subscribe(IpcPushTopic.BrowserHitl, cb),
   // —— T-23：自动更新（main 侧能力；状态经 onUpdateStatus 推送） ——

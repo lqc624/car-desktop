@@ -34,6 +34,8 @@ export const IpcChannel = {
   TurnAbort: 'turn:abort',
   /** 授权门响应（once = 批准本次 / session = 会话内始终允许 / deny = 拒绝；0.12.0 note 附注随决策落链） */
   AuthzRespond: 'authz:respond',
+  /** v0.20.0 提问窗口作答（ask_user 工具——逐问 selected/other/note 回给模型） */
+  QuestionRespond: 'question:respond',
   /** Z-7（D-V12-2）：FileViewer 反向感知上报（渲染层 → main 单向——main 持态写 viewer-state.json 文件交接） */
   FileviewerReport: 'fileviewer:report',
   /** 会话用量聚合（usage 事件真实值，禁估算——D-S2-4） */
@@ -173,6 +175,13 @@ export const IpcChannel = {
   CommandSecuritySet: 'commandSecurity:set',
   /** 重置为出厂预设 */
   CommandSecurityReset: 'commandSecurity:reset',
+  // —— v0.20 批三：会话/日志存储全局数据根（缺省 null = 各工作区就地 .car/sessions/） ——
+  /** 读当前数据根设置（dataRoot null = 缺省档；dataRootHistory = 冻结在册历史根） */
+  SessionStorageGet: 'sessionStorage:get',
+  /** 设全局数据根（绝对路径校验 fail-visible；null = 恢复默认；改道仅对新会话生效——存量冻结原地） */
+  SessionStorageSet: 'sessionStorage:set',
+  /** 系统目录选择器选数据根（main 侧 dialog，同 workspace:pick 先例；用户取消 = null） */
+  SessionStoragePick: 'sessionStorage:pick',
   // —— S3-S3：安全中心设置 + 会话策略 + 备份目录 ——
   /** 安全中心设置读（默认策略 + 备份开关/上限） */
   SecuritySettingsGet: 'securitySettings:get',
@@ -247,6 +256,12 @@ export const IpcPushTopic = {
   AuthzPending: 'push:authz-pending',
   /** 授权门已决（用户响应 / 内核超时 / 会话关闭取消——横幅生命周期锚点） */
   AuthzResolved: 'push:authz-resolved',
+  /**
+   * v0.20.0 提问窗口（ask_user 工具——模型主动向用户结构化提问，ZCode AskUserQuestion
+   * 全量形借鉴：1~4 问 × 2~4 选项 + multiSelect + 预览对比 + 自由输入恒开）。无限等待
+   * （用户裁决 2026-11-28——停止回合 = 兜底逃生）；卡生命周期 = 提交/turnEnd/会话切换。
+   */
+  QuestionPending: 'push:question-pending',
   /** T-23：自动更新状态机推送（available/downloading/downloaded/error——fail-visible 横幅数据源） */
   UpdateStatus: 'push:update-status',
   /** RepoWiki 生成进度（workspaceId 过滤——多工作区并行互不阻塞） */
@@ -384,6 +399,41 @@ export interface AuthzResolvedPush {
   /** approved = 用户批准；denied = 用户拒绝；timeout = 内核 120s 默认拒绝；cancelled = 会话关闭 */
   outcome: 'approved' | 'denied' | 'timeout' | 'cancelled'
   decidedBy: 'user' | 'policy' | 'timeout' | 'host'
+}
+
+// —— v0.20.0 提问窗口（ask_user——ZCode AskUserQuestion 全量形借鉴，2026-11-28 三裁决：
+// 无限等待 / 聊天流内联卡 / 全量形） ——
+
+/** 提问选项（label 短文案 + description 说明；preview = 选项预览对比框——仅单选合法） */
+export interface AskQuestionOption {
+  label: string
+  description: string
+  preview?: string
+}
+
+/** 单个提问（header = 卡上短徽标 ≤12 字符；options 缺席 = 纯自由输入问） */
+export interface AskQuestion {
+  question: string
+  header?: string
+  options: AskQuestionOption[]
+  multiSelect?: boolean
+}
+
+/** 提问等待推送（requestId = 宿主铸造 `q:<sessionId>:<n>`——waiter 配对锚点，非 toolCall id） */
+export interface QuestionPendingPush {
+  kind: 'pending'
+  workspaceId: string
+  sessionId: string
+  requestId: string
+  questions: AskQuestion[]
+  ts: number
+}
+
+/** 逐问作答（QuestionRespond 通道载荷——selected 命中选项 label；other = 自由输入；note = 附注） */
+export interface QuestionAnswerInput {
+  selected?: string[]
+  other?: string
+  note?: string
 }
 
 /**
@@ -569,6 +619,14 @@ export interface BrowserSettingsDTO {
   cdpPort: number
   /** B-3：截图证据条数（userData/browser-shots/index.json——SecurityView 证据区计数） */
   evidenceCount: number
+}
+
+/** v0.20 批三 会话/日志存储全局数据根设置态（缺省 null = 各工作区就地 .car/sessions/） */
+export interface SessionStorageDTO {
+  /** 全局数据根（绝对路径；null = 缺省档——改道仅对新会话生效，存量冻结原地） */
+  dataRoot: string | null
+  /** 历史数据根（只读扫描在册——改道前旧档会话仍可读/续写，链不断） */
+  dataRootHistory: string[]
 }
 
 /** B-2（D-B2-4）：HITL 接管推送（接管卡生命周期——detect 建/其余收卡） */
@@ -1029,6 +1087,8 @@ export interface IpcRequestMap {
   [IpcChannel.TurnSend]: { workspaceId: string; sessionId: string; text: string; memoryInject?: boolean }
   [IpcChannel.TurnAbort]: { workspaceId: string; sessionId: string }
   [IpcChannel.AuthzRespond]: { workspaceId: string; sessionId: string; requestId: string; decision: AuthzDecisionInput; note?: string }
+  /** v0.20.0 提问窗口作答（answers 与 pending.questions 按序对齐——逐问 selected/other/note） */
+  [IpcChannel.QuestionRespond]: { workspaceId: string; sessionId: string; requestId: string; answers: QuestionAnswerInput[] }
   [IpcChannel.FileviewerReport]: ViewerStateDTO
   [IpcChannel.SessionUsage]: { workspaceId: string; sessionId: string }
   [IpcChannel.SessionRename]: { workspaceId: string; sessionId: string; title: string }
@@ -1094,6 +1154,9 @@ export interface IpcRequestMap {
   [IpcChannel.CommandSecurityGet]: undefined
   [IpcChannel.CommandSecuritySet]: CommandSecuritySetRequest
   [IpcChannel.CommandSecurityReset]: undefined
+  [IpcChannel.SessionStorageGet]: undefined
+  [IpcChannel.SessionStorageSet]: { dataRoot: string | null }
+  [IpcChannel.SessionStoragePick]: undefined
   [IpcChannel.SecuritySettingsGet]: undefined
   [IpcChannel.SecuritySettingsSet]: { patch: SecuritySettingsPatch }
   [IpcChannel.SessionSetPolicy]: SessionSetPolicyRequest
@@ -1137,6 +1200,8 @@ export interface CarBridge {
   /** Z-7（D-V12-2）：FileViewer 反向感知上报（渲染层 → main 单向；main 持态防抖写 viewer-state.json） */
   fileviewerReport(state: ViewerStateDTO): Promise<{ ok: boolean }>
   respondAuthz(workspaceId: string, sessionId: string, requestId: string, decision: AuthzDecisionInput, note?: string): Promise<{ outcome: string }>
+  /** v0.20.0 提问窗口作答（requestId 来自 QuestionPendingPush；成功 = waiter 收答，工具回执落链） */
+  questionRespond(workspaceId: string, sessionId: string, requestId: string, answers: QuestionAnswerInput[]): Promise<{ ok: true }>
   sessionUsage(workspaceId: string, sessionId: string): Promise<SessionUsageResult>
   renameSession(workspaceId: string, sessionId: string, title: string): Promise<SessionInfo>
   /** Z-1（0.13.0 / D-Z13-1~3）：会话内分叉——upToSeq 缺省 = 整链（会话头入口）；成功后子会话已落盘 + 索引登记（标题 ⎇ 后缀 + forkedFrom） */
@@ -1213,6 +1278,11 @@ export interface CarBridge {
   browserGet(): Promise<BrowserSettingsDTO>
   browserSet(enabled: boolean): Promise<BrowserSettingsDTO>
   browserClearData(cookies: boolean, cache: boolean): Promise<{ ok: boolean; cleared: string[] }>
+  // —— v0.20 批三：会话/日志存储全局数据根（Set 即时生效于新会话——存量冻结原地，无需重启） ——
+  sessionStorageGet(): Promise<SessionStorageDTO>
+  sessionStorageSet(dataRoot: string | null): Promise<SessionStorageDTO>
+  /** 系统目录选择器选数据根（用户取消 = null） */
+  sessionStoragePick(): Promise<string | null>
   /** B-2：前置受控浏览器窗口（main 侧按 title 找窗——show + focus） */
   browserFocus(): Promise<{ ok: boolean }>
   /** B-2 §4.7：清除浏览器网络授权记录（宿主 revoke——派发前重查即失效） */
@@ -1279,6 +1349,8 @@ export interface CarBridge {
   /** 流式增量订阅（1.19.0——发送后不空等的实时执行呈现；不落链，assistant 事件到达即收口） */
   onSessionDelta(cb: (p: SessionDeltaPush) => void): () => void
   onAuthzPending(cb: (p: AuthzPendingPush) => void): () => void
+  /** v0.20.0 提问窗口等待推送订阅（ask_user 挂起即推——渲染层内联卡数据源） */
+  onQuestionPending(cb: (p: QuestionPendingPush) => void): () => void
   onAuthzResolved(cb: (p: AuthzResolvedPush) => void): () => void
   // —— T-23：自动更新（main 侧能力；状态经 onUpdateStatus 推送） ——
   checkUpdate(): Promise<void>

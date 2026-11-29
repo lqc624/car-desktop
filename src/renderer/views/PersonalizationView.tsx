@@ -32,7 +32,9 @@ import {
  *    选择性注入——用户显式开启后才有注入），预算 fail-visible（单条 ≤1000 / 条数 ≤16 /
  *    注入渲染实长 ≤4000），关闭或零条目 = 零注入零落链；
  *  - 注入指令计入模型上下文（ctx-pop「风格指令」/「长期记忆」行可见）；
- *  - 「显示文件修改过程」= 渲染显示偏好（全局 localStorage，聊天流 fs_write/fs_delete 工具卡显隐）。
+ *  - 「通用行为」三开关 = 渲染显示偏好（全局 localStorage）：显示文件修改过程（fs_write/fs_delete
+ *    工具卡）· 显示思考过程（实时思考条 + 回合后原文折叠块——v0.20.0）· 显示待办面板
+ *    （todo_write 链投影——v0.20.0）；均端侧不落链，审计页恒全量可查。
  */
 
 const SHOW_FS_CARDS_KEY = 'car-desktop.showFsCards'
@@ -50,11 +52,19 @@ const KIND_LABEL: Record<UserProfileEntryKind, string> = { profile: '画像', co
 export function PersonalizationView({
   showFsCards,
   onShowFsCardsChange,
+  showThinking,
+  onShowThinkingChange,
+  showTodoPanel,
+  onShowTodoPanelChange,
   onStatus,
   onFail,
 }: {
   showFsCards: boolean
   onShowFsCardsChange: (next: boolean) => void
+  showThinking: boolean
+  onShowThinkingChange: (next: boolean) => void
+  showTodoPanel: boolean
+  onShowTodoPanelChange: (next: boolean) => void
   onStatus: (s: string) => void
   onFail: (e: unknown) => void
 }) {
@@ -285,6 +295,28 @@ export function PersonalizationView({
 
       <div className="ps-card">
         <h3>通用行为</h3>
+        <label className="ps-toggle">
+          <input
+            type="checkbox"
+            checked={showThinking}
+            onChange={(e) => onShowThinkingChange(e.target.checked)}
+          />
+          <span>
+            显示思考过程
+            <small>聊天流展示思考原文（生成中实时思考条 + 回合后可折叠思考块；关闭 = 仅计数行——原文审计流水页恒可查；端侧偏好不落链，即时生效）</small>
+          </span>
+        </label>
+        <label className="ps-toggle">
+          <input
+            type="checkbox"
+            checked={showTodoPanel}
+            onChange={(e) => onShowTodoPanelChange(e.target.checked)}
+          />
+          <span>
+            显示待办面板
+            <small>模型用 todo_write 维护的待办清单上屏（链上最新调用即真值；关闭仅隐藏面板——审计流水页恒可查；端侧偏好不落链）</small>
+          </span>
+        </label>
         <label className="ps-toggle">
           <input
             type="checkbox"

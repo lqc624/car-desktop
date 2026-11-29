@@ -33,9 +33,9 @@ import {
   type CompactionConfig,
   type MemoryStore,
 } from '@lqc123qwe/car-runtime'
-import type { AuthzPendingPush, AuthzResolvedPush, SessionEventDTO, SessionUsageResult } from '../shared/ipc-contract.ts'
+import type { AskQuestion, AuthzPendingPush, AuthzResolvedPush, QuestionPendingPush, QuestionAnswerInput, SessionEventDTO, SessionUsageResult } from '../shared/ipc-contract.ts'
 import { parseEventLine } from './model.ts'
-import { builtinTools, fileActionOf } from './tools.ts'
+import { askUserTool, builtinTools, fileActionOf } from './tools.ts'
 import { mergeToolSources } from './toolSources.ts'
 import type { CapabilityEntry } from './capabilities.ts'
 import type { FileSecurityEngine } from './fileSecurity.ts'
@@ -100,6 +100,8 @@ export interface SessionHandleDeps {
   emitEvent: (sessionId: string, event: SessionEventDTO) => void
   emitAuthzPending: (p: AuthzPendingPush) => void
   emitAuthzResolved: (p: AuthzResolvedPush) => void
+  /** v0.20.0 提问窗口推送（ask_user 挂起即推——渲染层内联卡数据源；缺省 = 提问通道未装配，调用 fail-visible） */
+  emitQuestionPending?: (p: QuestionPendingPush) => void
   /** B-2（D-B2-4）：HITL 接管推送（service emit → push:browser-hitl → 渲染层接管卡）；缺省 = 无推送（测试形态） */
   emitBrowserHitl?: (p: BrowserHitlPayload) => void
   /** B-2（D-B2-6）：受控窗口重建触发（service emit → push:browser-need-window → main 中继重建）；缺省 = 不触发 */
@@ -156,6 +158,9 @@ interface HandleInit {
   deps: SessionHandleDeps
 }
 
+/** v0.20.0 提问等待器决议（answered = 用户整卡提交；unanswered = 停止回合/会话关闭——fail-visible） */
+type QuestionResolution = { kind: 'answered'; answers: QuestionAnswerInput[] } | { kind: 'unanswered'; aborted: boolean }
+
 export class SessionHandle {
   readonly sessionId: string
   readonly workspaceId: string
@@ -189,6 +194,10 @@ export class SessionHandle {
   /** WB-5：命令安全会话级规则豁免集（ask 命令人审 'session' 决议 → 规则 id 记忆——不写工具级
    *  grant，防一豁免放行全部命令；handle 生命周期内存态，会话关闭即失效） */
   private readonly commandGrants = new Set<string>()
+  /** v0.20.0 提问窗口等待器（ask_user 桥——requestId = `q:<sessionId>:<n>`；无限等待用户裁决：
+   *  respondQuestion 收答 / abortTurn·close 全量收口为 unanswered，禁静默代答） */
+  private readonly questionWaiters = new Map<string, (r: QuestionResolution) => void>()
+  private questionSeq = 0
   /** 模型可见工具面（活引用）：attachRuntimeModel 以此为 toolDefs——attachSubagents 后置 push
    *  对每请求可见（R-DRILL-1：此前生产快照分叉致真模型看不见编排三工具）。
    *  C3（WB-1）：readonly 策略 = 本数组**原位裁剪**写声明工具（setPolicy 时 splice/rebuild——
@@ -231,6 +240,9 @@ export class SessionHandle {
         init.deps.extraTools ?? [],
       ),
     )
+    // v0.20.0 提问窗口工具（bridge 闭包 this——waiter/推送/收答全在本 handle；子代理面为
+    // specDefs 独立装配不经此处——主会话专属交互面，结构性不漏子面）
+    this.allTools.push(askUserTool((questions) => this.askUser(questions)))
     this.tools.push(...this.allTools)
     // C3（WB-1）：出生即 readonly（securitySettings 默认值）时面裁剪立即生效
     this.applyToolFaceTrim()
@@ -966,8 +978,64 @@ export class SessionHandle {
     }
   }
 
+  /**
+   * v0.20.0 提问窗口桥（ask_user run → 本桥）：铸造 `q:<sessionId>:<n>` waiter 锚点 →
+   * pending 推送（渲染层内联卡）→ 挂起等待 respondQuestion。**无限等待**（2026-11-28 用户
+   * 裁决——交互桌面主场景用户在看，等待比猜更诚实）；abortTurn/close 全量收口为 unanswered。
+   * 提问通道未装配（deps.emitQuestionPending 缺席——最小测试形态）= unanswered fail-visible。
+   */
+  private askUser(questions: AskQuestion[]): Promise<{ answered: boolean; aborted?: boolean; answers?: Array<{ question: string; header?: string; selected: string[]; other?: string; note?: string }> }> {
+    const emit = this.deps.emitQuestionPending
+    if (!emit) return Promise.resolve({ answered: false, aborted: true })
+    const n = ++this.questionSeq
+    const requestId = `q:${this.sessionId}:${n}`
+    return new Promise<QuestionResolution>((resolve) => {
+      this.questionWaiters.set(requestId, resolve)
+      emit({
+        kind: 'pending',
+        workspaceId: this.workspaceId,
+        sessionId: this.sessionId,
+        requestId,
+        questions,
+        ts: Date.now(),
+      })
+    }).then((r) => {
+      if (r.kind === 'unanswered') return { answered: false, aborted: true }
+      // 答复按序对齐 + 防御式净化（selected 须命中选项 label——链上不进未知标签；other/note 500 封顶）
+      return {
+        answered: true,
+        answers: questions.map((q, i) => {
+          const a = r.answers[i] ?? {}
+          const valid = new Set(q.options.map((o) => o.label))
+          const selected = Array.isArray(a['selected']) ? (a['selected'] as unknown[]).filter((s): s is string => typeof s === 'string' && valid.has(s)) : []
+          const other = typeof a['other'] === 'string' && a['other'].trim() ? a['other'].trim().slice(0, 500) : undefined
+          const note = typeof a['note'] === 'string' && a['note'].trim() ? a['note'].trim().slice(0, 500) : undefined
+          return { question: q.question, ...(q.header ? { header: q.header } : {}), selected, ...(other ? { other } : {}), ...(note ? { note } : {}) }
+        }),
+      }
+    })
+  }
+
+  /** 用户作答收口（QuestionRespond dispatch 入口——requestId 配对；未在等 = fail-visible 报错） */
+  respondQuestion(requestId: string, answers: QuestionAnswerInput[]): void {
+    const w = this.questionWaiters.get(requestId)
+    if (!w) throw new Error(`CAR-E-DESKTOP: 提问 requestId 未在等（${requestId}）——已答/已收口/异会话`)
+    this.questionWaiters.delete(requestId)
+    w({ kind: 'answered', answers })
+  }
+
+  /** 提问等待器全量收口（abortTurn/close 入口——unanswered 交回模型，工具错误是结果非中断） */
+  private resolveAllQuestionsUnanswered(): void {
+    for (const [id, w] of [...this.questionWaiters]) {
+      this.questionWaiters.delete(id)
+      w({ kind: 'unanswered', aborted: true })
+    }
+  }
+
   abortTurn(): void {
     this.abort.aborted = true
+    // v0.20.0：在途提问挂起即时收口（unanswered——run 返回后内核按 aborted 收口 turn）
+    this.resolveAllQuestionsUnanswered()
     // T-K2-4：杀父级联——全部活跃子链 abort（内核以 aborted 收口）+ 在途子链人审即时取消
     this.subagents?.abortAll()
     // T-FV-2：bash 后台任务级联（turn 中断 = 全部运行中任务树杀）
@@ -1005,6 +1073,26 @@ export class SessionHandle {
       this.authz.decideByRule(
         { authorizationId: `${this.sessionId}:ro-tool:${call.tool}:${call.id}`, actor: 'user', capability: 'mcp', resource: 'browser-shot（userData/browser-shots 受管证据）' },
         { decision: 'APPROVED', reason: 'ro-toolface auto-approve（browser_shot——页面读语义+受管证据落盘，PNG 字节零进链）' },
+      )
+      return true
+    }
+    // ⓪⁼（v0.20.0 / todo 面）：todo_write——会话内待办清单维护面（模型工作记忆，零用户资产/
+    // 网络轴/敏感目录触达；全量覆写落链 toolCall——链即真值，渲染面板为纯投影）。
+    // 会话策略「只读」亦放行（非资产变更——fileviewer_get_view/browser_shot 同族口径）。
+    if (call.tool === 'todo_write') {
+      this.authz.decideByRule(
+        { authorizationId: `${this.sessionId}:ro-tool:${call.tool}:${call.id}`, actor: 'user', capability: 'fs-write', resource: 'todo（会话内待办清单——全量覆写，非文件系统）' },
+        { decision: 'APPROVED', reason: 'ro-toolface auto-approve（todo_write——会话内待办维护，零用户资产/网络/敏感目录触达）' },
+      )
+      return true
+    }
+    // ⓪⁼（v0.20.0 / 提问窗口）：ask_user——模型向用户结构化提问（交互面本体即用户作答，
+    // 零用户资产/网络/敏感目录触达；进人审门 = 循环自锁，结构性排除）。
+    // 会话策略「只读」亦放行（fileviewer_get_view/todo_write 同族口径）。
+    if (call.tool === 'ask_user') {
+      this.authz.decideByRule(
+        { authorizationId: `${this.sessionId}:ro-tool:${call.tool}:${call.id}`, actor: 'user', capability: 'fs-read', resource: 'ask-user（提问窗口——交互作答面，非文件系统）' },
+        { decision: 'APPROVED', reason: 'ro-toolface auto-approve（ask_user——用户交互作答面，提问工具进人审门即循环自锁）' },
       )
       return true
     }
@@ -1328,6 +1416,8 @@ export class SessionHandle {
       })
     }
     this.waiters.clear()
+    // v0.20.0：会话关闭 = 在途提问全量收口（unanswered——禁静默代答，禁悬挂烧等待器）
+    this.resolveAllQuestionsUnanswered()
     this.abort.aborted = true
     // T-K2-4：级联收口 = abort 全部子链 + 子链 store 关闭（与父 store 关闭同点）
     this.subagents?.closeAll()

@@ -11,7 +11,7 @@
  *    索引面恒为列表渲染权威。
  */
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import type { SessionEventDTO, SessionInfo } from '../shared/ipc-contract.ts'
 import { parseEventLine } from './model.ts'
 
@@ -33,6 +33,87 @@ export interface SessionIndexFile {
 
 export function sessionsDirFor(workspaceRoot: string): string {
   return join(workspaceRoot, '.car', 'sessions')
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// v0.20 批三 · 会话/日志存储全局数据根解析（2026-11-28 用户裁决：全局数据根 + 冻结原地）
+//
+// 口径：
+//  - 缺省档 = sessionsDirFor（就地 .car/sessions/，现状零变化）；改道后 primary =
+//    `<数据根>/<工作区目录名>_<workspaceId8>/sessions/`（id 后缀防同名工作区碰撞）；
+//  - **冻结原地**：改道只对改道后新会话生效——已有 JSONL 原地不动，resume 续写原文件
+//    （链不断，审计红线零触碰）；fileFor 按存在性逐级探测（primary → 历史根 → 缺省档），
+//    目录在会话创建时刻冻结，不做文件搬移；
+//  - scanDirs = 聚合扫描集（primary 在前，去重保序）——列表/对账/计量/doctor 扫描统一走此；
+//  - 索引面（session-index.json）与记忆/能力库仍走工作区 .car/——本批只改道会话/日志 JSONL。
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** 数据根设置切片（sessionStorageStore.get() 形态；readonly 防 plan 计算误改） */
+export interface SessionStorageConfig {
+  dataRoot: string | null
+  dataRootHistory: readonly string[]
+}
+
+export interface SessionStoragePlan {
+  /** 新会话落盘基目录（SessionCreate / fork 子链统一走此；创建方负责 mkdir） */
+  primary: string
+  /** 聚合扫描目录集（primary 在前 → 历史根 → 缺省档；去重保序） */
+  scanDirs: string[]
+  /** 既有会话文件定位：primary → 历史根 → 缺省档逐级探测；均不存在 = primary 新建位 */
+  fileFor(sessionId: string): string
+  /** 会话冻结目录（已存在文件所在目录；不存在 = primary）——句柄装配/子链恢复用 */
+  dirFor(sessionId: string): string
+}
+
+/** 数据根下工作区子目录段：`<目录名>_<workspaceId8>`（id 后缀防同名碰撞；段内禁控制字符，收尾点/空格剥除——NTFS 尾随语义） */
+function dataRootSegmentFor(workspaceRoot: string, workspaceId: string): string {
+  const seg = basename(workspaceRoot)
+    .replace(/[\x00-\x1f]/g, '')
+    .replace(/[. ]+$/, '')
+    .trim()
+  return `${seg || 'workspace'}_${workspaceId}`
+}
+
+export function sessionStoragePlan(workspaceRoot: string, workspaceId: string, cfg: SessionStorageConfig): SessionStoragePlan {
+  assertSafeId('工作区', workspaceId)
+  const legacyDir = sessionsDirFor(workspaceRoot)
+  const subDirs = new Map<string, string>()
+  const dirUnder = (root: string): string => {
+    let dir = subDirs.get(root)
+    if (!dir) {
+      dir = join(root, dataRootSegmentFor(workspaceRoot, workspaceId), 'sessions')
+      subDirs.set(root, dir)
+    }
+    return dir
+  }
+  const primary = cfg.dataRoot === null ? legacyDir : dirUnder(cfg.dataRoot)
+  const scanDirs: string[] = []
+  const seen = new Set<string>()
+  const pushDir = (dir: string): void => {
+    const key = resolve(dir).toLowerCase()
+    if (seen.has(key)) return
+    seen.add(key)
+    scanDirs.push(dir)
+  }
+  pushDir(primary)
+  for (const root of cfg.dataRootHistory) pushDir(dirUnder(root))
+  pushDir(legacyDir)
+  const fileFor = (sessionId: string): string => {
+    assertSafeId('会话', sessionId)
+    for (const dir of scanDirs) {
+      const p = join(dir, sessionId + '.jsonl')
+      if (existsSync(p)) return p
+    }
+    return join(primary, sessionId + '.jsonl')
+  }
+  const dirFor = (sessionId: string): string => {
+    assertSafeId('会话', sessionId)
+    for (const dir of scanDirs) {
+      if (existsSync(join(dir, sessionId + '.jsonl'))) return dir
+    }
+    return primary
+  }
+  return { primary, scanDirs, fileFor, dirFor }
 }
 
 function indexPath(workspaceRoot: string): string {
@@ -62,10 +143,9 @@ export function assertSafeId(kind: '会话' | '工作区', id: string): void {
   }
 }
 
-/** 会话 JSONL 全量解析（fail-visible：行结构与 SessionEventDTO 镜像失配即抛） */
-export function parseSessionEvents(workspaceRoot: string, sessionId: string): SessionEventDTO[] {
-  assertSafeId('会话', sessionId)
-  const p = join(sessionsDirFor(workspaceRoot), sessionId + '.jsonl')
+/** 会话 JSONL 全量解析（fail-visible：行结构与 SessionEventDTO 镜像失配即抛；plan.fileFor 冻结定位） */
+export function parseSessionEvents(sessionId: string, plan: SessionStoragePlan): SessionEventDTO[] {
+  const p = plan.fileFor(sessionId)
   if (!existsSync(p)) {
     throw new Error(`CAR-E-DESKTOP: 会话不存在（${sessionId}）`)
   }
@@ -75,21 +155,27 @@ export function parseSessionEvents(workspaceRoot: string, sessionId: string): Se
     .map((l) => parseEventLine(l))
 }
 
-export function listSessions(workspaceRoot: string, workspaceId: string): SessionInfo[] {
+/** 会话列表聚合（scanDirs 全扫 + 主档优先去重——冻结原地语义的列表面；索引面仍在工作区 .car/） */
+export function listSessions(workspaceRoot: string, workspaceId: string, plan: SessionStoragePlan): SessionInfo[] {
   assertSafeId('工作区', workspaceId)
-  const dir = sessionsDirFor(workspaceRoot)
-  if (!existsSync(dir)) return []
   const idx = readSessionIndex(workspaceRoot)
-  return readdirSync(dir)
-    .filter((f) => f.endsWith('.jsonl'))
-    .map((f) => f.slice(0, -'.jsonl'.length))
-    .filter((sid) => !idx.sessions[sid]?.deleted)
-    .map((sid) => sessionInfo(workspaceRoot, workspaceId, sid))
-    .sort((a, b) => b.createdAt - a.createdAt)
+  const seen = new Set<string>()
+  const out: SessionInfo[] = []
+  for (const dir of plan.scanDirs) {
+    if (!existsSync(dir)) continue
+    for (const f of readdirSync(dir)) {
+      if (!f.endsWith('.jsonl')) continue
+      const sid = f.slice(0, -'.jsonl'.length)
+      if (seen.has(sid) || idx.sessions[sid]?.deleted) continue
+      seen.add(sid)
+      out.push(sessionInfo(workspaceRoot, workspaceId, sid, plan))
+    }
+  }
+  return out.sort((a, b) => b.createdAt - a.createdAt)
 }
 
-export function sessionInfo(workspaceRoot: string, workspaceId: string, sessionId: string): SessionInfo {
-  const p = join(sessionsDirFor(workspaceRoot), sessionId + '.jsonl')
+export function sessionInfo(workspaceRoot: string, workspaceId: string, sessionId: string, plan: SessionStoragePlan): SessionInfo {
+  const p = plan.fileFor(sessionId)
   if (!existsSync(p)) throw new Error(`CAR-E-DESKTOP: 会话不存在（${sessionId}）`)
   const idx = readSessionIndex(workspaceRoot)
   const lines = readFileSync(p, 'utf8').split('\n').filter((l) => l.trim().length > 0)

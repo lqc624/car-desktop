@@ -5,9 +5,12 @@ import type {
   BashOutputResultDTO,
   HostProbeResult,
   ModelMetaDTO,
+  AskQuestion,
   AttachmentRowDTO,
   BrowserHitlPush,
   CapabilityEntryDTO,
+  QuestionPendingPush,
+  QuestionAnswerInput,
   RepoWikiPageDTO,
   SessionDeltaPush,
   SessionEventDTO,
@@ -45,12 +48,14 @@ import { taskRowsFrom, formatDuration, type TaskRow } from './task-rows'
  * 超时判定真值在内核——D-S2-5）。
  * 错误呈现纪律：任何 Promise 拒绝落红条全文展示（fail-visible，禁静默吞错）。
  * S5：布局对齐原型 v0.5——左栏三段式（导航/列表/底部）+ 输入区右下聚类
- * [上下文圆环][模型][发送] + 模型菜单（搜索/分组/✓/★默认）+ 模型池状态与降级横幅（fail-visible）。
+ * [上下文用量片][模型片][发送]（用量片 = 圆环+读数一体，读数免点击可见；模型片 = 长 id 截断+思考程度徽标）
+ * + 模型菜单（搜索/分组/✓/★默认）+ 模型池状态与降级横幅（fail-visible）。
  */
 
 /** 1.19.0：流式增量缓冲（按 turn 归组——assistant/turnEnd 事件到达即清零该 turn） */
 /** v0.9.0：StreamBuf/applyStreamDelta/thinkingRowsFrom 迁纯函数模块（stream-thinking——可测面） */
-import { applyStreamDelta, thinkingRowsFrom, type StreamBuf } from './stream-thinking'
+import { applyStreamDelta, thinkingTurnsFrom, type StreamBuf } from './stream-thinking'
+import { todoRowsFrom, type TodoState } from './todo-rows'
 
 interface ToolCard {
   callId: string
@@ -70,6 +75,8 @@ type ChatItem =
   | { kind: 'msg'; role: 'user' | 'agent'; text: string; pending?: boolean; seq?: number }
   | { kind: 'tool'; card: ToolCard }
   | { kind: 'line'; tone: 'dim' | 'ok' | 'warn'; text: string; subagentLink?: string; auditJump?: true }
+  /** v0.20.0：turn 后思考块（开关 ON 态——折叠头计数 + 展开原文；OFF 态回 v0.9.0 chip 行） */
+  | { kind: 'think'; turnId: string; text: string; chars: number; blocks: number }
 
 const fmtTok = (n: number | null): string =>
   n == null ? '—' : n >= 10000 ? (n / 1000).toFixed(1) + 'k' : String(n)
@@ -80,7 +87,27 @@ const baseNameOf = (p: string): string => p.split(/[\\/]/).pop() || p
 function argsPreview(args: unknown): string {
   const p = args as Record<string, unknown> | null
   const path = p?.['path']
-  return typeof path === 'string' ? path : JSON.stringify(args ?? {}).slice(0, 80)
+  if (typeof path === 'string') return path
+  // v0.20.0：todo_write 卡预览（JSON blob 是噪声——条目数即语义；清单本体在待办面板投影）
+  const todos = p?.['todos']
+  if (Array.isArray(todos)) return `待办清单全量覆写（${todos.length} 项）`
+  // v0.20.0：ask_user 卡预览（问题本体在提问卡/审计页——工具卡只留计数）
+  const questions = p?.['questions']
+  if (Array.isArray(questions)) return `提问 ${questions.length} 问（等待作答）`
+  return JSON.stringify(args ?? {}).slice(0, 80)
+}
+
+/** v0.20.0 提问卡草稿态（requestId → 逐问选择/自由输入/附注；纯渲染层 UI 态不落链） */
+interface AskDraft {
+  selected: Record<number, string[]>
+  other: Record<number, string>
+  note: Record<number, string>
+}
+const EMPTY_ASK_DRAFT: AskDraft = { selected: {}, other: {}, note: {} }
+
+/** 逐问必答判据（提交门——选项命中或自由输入至少其一） */
+function askAllAnswered(card: QuestionPendingPush, draft: AskDraft): boolean {
+  return card.questions.every((_, qi) => (draft.selected[qi]?.length ?? 0) > 0 || (draft.other[qi] ?? '').trim().length > 0)
 }
 
 /** S5（D-S5-4）：模型清单项——分组呈现（内置元数据表 / 池端点） */
@@ -149,7 +176,7 @@ function activeAttachments(events: SessionEventDTO[]): AttachmentRowDTO[] {
   return [...state.values()]
 }
 
-function buildChatItems(events: SessionEventDTO[], busy = false): { items: ChatItem[]; routing: RoutingEvent[] } {
+function buildChatItems(events: SessionEventDTO[], busy = false, showThinking = true): { items: ChatItem[]; routing: RoutingEvent[] } {
   const items: ChatItem[] = []
   const cards = new Map<string, ToolCard>()
   const routing: RoutingEvent[] = []
@@ -163,9 +190,10 @@ function buildChatItems(events: SessionEventDTO[], busy = false): { items: ChatI
   // 执行中的 turn 不是「排队」：busy 时 seq 最靠前的未闭合 turn = 正在跑，其消息不挂待执行徽标
   // （徽标语义 = 引导排队；此前 T1 自身也挂徽标，S6 终验③ 实测量到 3 条而非 2 条）
   const runningTurnId = busy ? [...pendingTurnIds][0] : undefined
-  // v0.9.0（D-SD4）：thinking 叙事 chip——同 turn 聚合（内核一块一事件）；主面零原文（D-C1），
-  // chip 只显计数，点击跳审计页看原文
-  const thinkRowByFirstSeq = new Map(thinkingRowsFrom(events).map((r) => [r.firstSeq, r]))
+  // v0.9.0（D-SD4）：thinking 叙事 chip——同 turn 聚合（内核一块一事件）；v0.20.0 双态：
+  // 开关 ON = 可折叠思考块（原文自链聚合——用户显式选择的展示面）；OFF = 主面零原文
+  // （D-C1 掩蔽纪律面——chip 只显计数，点击跳审计页看原文）
+  const thinkRowByFirstSeq = new Map(thinkingTurnsFrom(events).map((r) => [r.firstSeq, r]))
   for (const e of events) {
     const payload = e.payload
     const p = (payload ?? {}) as Record<string, unknown>
@@ -176,8 +204,14 @@ function buildChatItems(events: SessionEventDTO[], busy = false): { items: ChatI
       items.push({ kind: 'msg', role: 'agent', text: String(payload ?? '') })
     } else if (e.kind === 'thinking') {
       const row = thinkRowByFirstSeq.get(e.seq)
-      if (row) items.push({ kind: 'line', tone: 'dim', text: `已思考 ~${row.chars} 字 · ${row.blocks} 块（原文审计可见）`, auditJump: true })
-      // 非 firstSeq 的 thinking 事件 = 同 turn 后续块（chip 已聚合计数）——零行
+      if (row) {
+        if (showThinking) {
+          items.push({ kind: 'think', turnId: row.turnId, text: row.text, chars: row.chars, blocks: row.blocks })
+        } else {
+          items.push({ kind: 'line', tone: 'dim', text: `已思考 ~${row.chars} 字 · ${row.blocks} 块（原文审计可见）`, auditJump: true })
+        }
+      }
+      // 非 firstSeq 的 thinking 事件 = 同 turn 后续块（聚合已并入同 turn 块）——零行
     } else if (e.kind === 'routing') {
       // S5（D-S5-1）：模型池路由决策——降级 fail-visible（禁静默换模型）
       routing.push({ seq: e.seq, selected: p['selected'] as string | null, reason: String(p['reason'] ?? '?'), retries: Number(p['retries'] ?? 0) })
@@ -220,7 +254,13 @@ function buildChatItems(events: SessionEventDTO[], busy = false): { items: ChatI
       } else if (typeof p['error'] === 'string') {
         card.error = p['error']
       } else if (p['result'] !== undefined) {
-        card.result = JSON.stringify(p['result'])
+        // v0.20.0：ask_user 回执特化（JSON blob 是噪声——作答明细在审计页/提问卡留痕）
+        if (card.tool === 'ask_user' && typeof p['result'] === 'object' && p['result'] !== null) {
+          const r = p['result'] as { answered?: boolean; answers?: unknown[] }
+          card.result = r.answered === true ? `已作答（${r.answers?.length ?? 0} 问——明细见审计页）` : '未答（回合中断/会话关闭）'
+        } else {
+          card.result = JSON.stringify(p['result'])
+        }
       }
     } else if (e.kind === 'turnEnd' && e.turnId.startsWith('authz:')) {
       // 内核授权审计事件（AuthzService #commit）——按 turnId 前缀区分，不当真 turn 收口
@@ -335,6 +375,20 @@ function readShowFsCards(): boolean {
   try { return localStorage.getItem(SHOW_FS_CARDS_KEY) !== '0' } catch { return true }
 }
 
+/** v0.20.0：思考过程显示（渲染显示偏好——实时思考条 + 回合后思考原文折叠块显隐；
+ *  OFF = v0.9.0 掩蔽纪律面（计数 chip + 审计跳转）；全局键，端侧不落链） */
+const SHOW_THINKING_KEY = 'car-desktop.showThinking'
+function readShowThinking(): boolean {
+  try { return localStorage.getItem(SHOW_THINKING_KEY) !== '0' } catch { return true }
+}
+
+/** v0.20.0：待办面板显示（渲染显示偏好——todo_write 链投影面板显隐；面板隐藏不改链上
+ *  事实，审计页恒可查；全局键，端侧不落链） */
+const SHOW_TODO_PANEL_KEY = 'car-desktop.showTodoPanel'
+function readShowTodoPanel(): boolean {
+  try { return localStorage.getItem(SHOW_TODO_PANEL_KEY) !== '0' } catch { return true }
+}
+
 /** T-FV-2：状态面板展开策略（auto=有任务运行时自动展开 / always / collapsed——端侧偏好不落审计链） */
 const TASK_PANEL_KEY = 'car-desktop.taskPanel'
 type TaskPanelPolicy = 'auto' | 'always' | 'collapsed'
@@ -366,6 +420,24 @@ function writeExpandedWs(ids: string[]): void {
   try { localStorage.setItem(EXPANDED_WS_KEY, JSON.stringify(ids)) } catch { /* 存储不可用 = 端侧偏好降级，不阻塞 */ }
 }
 
+/** v0.20.0：turn 后思考块（开关 ON 态主面）——折叠头 = 聚合计数，展开 = 链上 thinking 原文
+ *  滚动区。展开态为渲染层 UI 态（不落链不持久）；原文唯一事实源 = 链上 thinking 事件（零新事实源）。 */
+function ThinkBlock({ item }: { item: { turnId: string; text: string; chars: number; blocks: number } }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <div className="msg agent think-block" data-testid={`think-block-${item.turnId}`}>
+      <div className="who">CR</div>
+      <div className="bubble">
+        <button className="think-head" data-testid="think-head" onClick={() => setOpen(!open)} title={open ? '收起思考过程' : '展开思考过程（链上 thinking 原文——仅展示面，不进上下文）'}>
+          <span className="think-caret">{open ? '▾' : '▸'}</span>
+          已思考 ~{item.chars} 字 · {item.blocks} 块
+        </button>
+        {open && <pre className="think-body">{item.text}</pre>}
+      </div>
+    </div>
+  )
+}
+
 export function App() {
   const [probe, setProbe] = useState<HostProbeResult | null>(null)
   const [workspaces, setWorkspaces] = useState<WorkspaceInfo[]>([])
@@ -386,6 +458,9 @@ export function App() {
   // R-K2-1：授权 pending 改队列（K2 并发子 Agent——多请求并发在途，单槽会顶掉先到的弹窗，
   // 用户只见最新一条、其余静默等超时默认拒；队列化后各弹窗独立倒计时、按 requestId 应答）
   const [pendings, setPendings] = useState<AuthzPendingPush[]>([])
+  // v0.20.0 提问窗口卡（ask_user 挂起推送——无限等待；草稿态 = 逐问选择/自由输入/附注）
+  const [askCards, setAskCards] = useState<QuestionPendingPush[]>([])
+  const [askDrafts, setAskDrafts] = useState<Record<string, AskDraft>>({})
   // 0.12.0（D-V12-3）：同意面结构化——批量勾选集 + 逐卡附注 + 批量共享附注（≤500 字符，内核 1.25.1 落链）
   const [authzSel, setAuthzSel] = useState<Set<string>>(new Set())
   const [authzNotes, setAuthzNotes] = useState<Record<string, string>>({})
@@ -422,6 +497,10 @@ export function App() {
   const [bashOutFor, setBashOutFor] = useState<string | null>(null)
   // T-MP：显示文件修改过程（个性化视图开关——chat 流 fs_write/fs_delete 卡显隐）
   const [showFsCards, setShowFsCards] = useState<boolean>(() => readShowFsCards())
+  // v0.20.0：思考过程显示 + 待办面板显示（个性化视图开关——chat 主面展示态；端侧偏好不落链）
+  const [showThinking, setShowThinking] = useState<boolean>(() => readShowThinking())
+  const [showTodoPanel, setShowTodoPanel] = useState<boolean>(() => readShowTodoPanel())
+  const [todoOpen, setTodoOpen] = useState(true) // 待办面板折叠态（会话内 UI 态）
   const [bashOutData, setBashOutData] = useState<BashOutputResultDTO | null>(null)
   // T-24：能力库数据面（引用菜单 / chips / ctx 行）
   const [caps, setCaps] = useState<CapabilityEntryDTO[]>([])
@@ -547,6 +626,12 @@ export function App() {
         // 1.19.0：turn 收口（含 aborted/error）清残留增量——中断态不留下半截临时文本
         setStream((s) => (s && s.turnId === p.event.turnId ? null : s))
         setBusy(false)
+        // v0.20.0：提问卡随 turn 收口全清（无限等待的收口面——宿主侧 waiter 已按 unanswered
+        // 收口，禁留死卡；toolResult「未答」形态落链可查）
+        setAskCards((prev) => {
+          if (prev.length > 0) setStatus('提问未答已随回合收口（停止/中断——审计页可查问题本体）')
+          return []
+        })
         void window.car.sessionUsage(cur.wsId, cur.sessionId).then(setUsage).catch(fail)
         // T-33（v0.3 终验 D2）：turn 收口即刷会话列表——eventCount 不再 stale
         void window.car
@@ -566,6 +651,12 @@ export function App() {
       if (!cur || p.workspaceId !== cur.wsId || p.sessionId !== cur.sessionId) return
       // R-K2-1：队列化（requestId 幂等去重——多子 Agent/父请求并发在途各自成卡）
       setPendings((prev) => (prev.some((x) => x.requestId === p.requestId) ? prev : [...prev, p]))
+    })
+    // v0.20.0 提问窗口卡订阅（ask_user 挂起即推——当前会话过滤；收口 = 提交/turnEnd/会话切换）
+    const offQuestion = window.car.onQuestionPending((p: QuestionPendingPush) => {
+      const cur = openRef.current
+      if (!cur || p.workspaceId !== cur.wsId || p.sessionId !== cur.sessionId) return
+      setAskCards((prev) => (prev.some((x) => x.requestId === p.requestId) ? prev : [...prev, p]))
     })
     const offResolved = window.car.onAuthzResolved((p: AuthzResolvedPush) => {
       setPendings((prev) => {
@@ -641,6 +732,8 @@ export function App() {
     setStream(null) // 1.19.0：换工作区清流式缓冲（跨会话临时态禁串）
     setUsage(null)
     setPendings([])
+    setAskCards([]) // v0.20.0：换工作区清提问卡（跨会话交互态禁串；宿主 waiter 随会话生命周期收口）
+    setAskDrafts({})
     setBusy(false)
     try {
       const list = await window.car.listSessions(w.id)
@@ -723,6 +816,8 @@ export function App() {
       setSessionReasoning(reEvent ? ((reEvent.payload as Record<string, unknown>)['reasoning'] as 'off' | 'low' | 'medium' | 'high') : null)
       setUsage(await window.car.sessionUsage(ws.id, sessionId))
       setPendings([])
+      setAskCards([]) // v0.20.0：换会话清提问卡（同 selectWorkspace 口径）
+      setAskDrafts({})
       setBusy(false)
       // T-22（D-S6-7）：打开即恢复明示（禁静默补记——恢复报告随 open 返回，动作落 session/recover 叙事）
       // T-33（v0.3 终验 D2）：恢复横幅仅本进程首次打开显示——重开同会话幂等回显不重复打扰（链真值不变）
@@ -865,6 +960,60 @@ export function App() {
     setAuthzSel(new Set())
   }
 
+  // ── v0.20.0 提问窗口（ask_user 内联卡——选项点击 + 自由输入 + 附注；整卡一次提交） ──
+
+  /** 选项点选（单选 = 换选/再点取消；多选 = 数组增删——preview 仅单选消费，宿主侧互斥校验兜底） */
+  const toggleAskOption = (requestId: string, qi: number, label: string, multi: boolean): void => {
+    setAskDrafts((prev) => {
+      const d = prev[requestId] ?? EMPTY_ASK_DRAFT
+      const cur = d.selected[qi] ?? []
+      const next = multi ? (cur.includes(label) ? cur.filter((x) => x !== label) : [...cur, label]) : cur.includes(label) ? [] : [label]
+      return { ...prev, [requestId]: { ...d, selected: { ...d.selected, [qi]: next } } }
+    })
+  }
+
+  const setAskOther = (requestId: string, qi: number, text: string): void => {
+    setAskDrafts((prev) => {
+      const d = prev[requestId] ?? EMPTY_ASK_DRAFT
+      return { ...prev, [requestId]: { ...d, other: { ...d.other, [qi]: text } } }
+    })
+  }
+
+  const setAskNote = (requestId: string, qi: number, text: string): void => {
+    setAskDrafts((prev) => {
+      const d = prev[requestId] ?? EMPTY_ASK_DRAFT
+      return { ...prev, [requestId]: { ...d, note: { ...d.note, [qi]: text } } }
+    })
+  }
+
+  /** 整卡提交（逐问必答门在按钮 disabled；答复按 questions 序对齐——宿主净化后落 toolResult） */
+  const submitAsk = async (card: QuestionPendingPush): Promise<void> => {
+    if (!selected || !openId) return
+    const draft = askDrafts[card.requestId] ?? EMPTY_ASK_DRAFT
+    const answers: QuestionAnswerInput[] = card.questions.map((_, i) => {
+      const sel = draft.selected[i] ?? []
+      const other = (draft.other[i] ?? '').trim()
+      const note = (draft.note[i] ?? '').trim()
+      return {
+        ...(sel.length ? { selected: sel } : {}),
+        ...(other ? { other } : {}),
+        ...(note ? { note } : {}),
+      }
+    })
+    try {
+      await window.car.questionRespond(selected.id, openId, card.requestId, answers)
+      setAskCards((prev) => prev.filter((x) => x.requestId !== card.requestId))
+      setAskDrafts((prev) => {
+        const n = { ...prev }
+        delete n[card.requestId]
+        return n
+      })
+      setStatus(`已作答 ${answers.length} 问并交回模型（toolResult 落链——审计页问答对可查）`)
+    } catch (e) {
+      fail(e)
+    }
+  }
+
   const [sessionReasoning, setSessionReasoning] = useState<'off' | 'low' | 'medium' | 'high' | null>(null)
 
   const switchModel = async (m: string, winOverride?: number | null) => {
@@ -922,7 +1071,9 @@ export function App() {
   // v0.3-R1：派生——选中工作区的会话（审计页等视图数据源）+ 展开集合
   const sessions = selected ? (sessionsByWs[selected.id] ?? []) : []
   const expandedSet = new Set(expandedWs ?? workspaces.map((w) => w.id))
-  const { items, routing } = buildChatItems(events, busy)
+  const { items, routing } = buildChatItems(events, busy, showThinking)
+  // v0.20.0：待办态（todo_write 链投影——最新调用全量覆写即真值；面板为纯展示面）
+  const todoState: TodoState | null = todoRowsFrom(events)
   // T-MP：显示文件修改过程——过滤 fs_write/fs_delete 工具卡（fs_read 保留；pendingCount 只数 msg 不受影响）
   const visibleItems = showFsCards ? items : items.filter((it) => !(it.kind === 'tool' && (it.card.tool === 'fs_write' || it.card.tool === 'fs_delete')))
   // S5（D-S5-1）：最近的池降级/耗尽事件 → 顶部横幅（fail-visible，禁静默换模型）
@@ -1100,6 +1251,22 @@ export function App() {
     if (mentionArmed) stripMention()
     else setCapSearch('')
   }
+
+  // 弹层外点关闭（上下文用量/模型/引用/策略四弹层——触发器与弹层体内标 data-pop-root 不关；
+  // mousedown 捕获在 click 前，点触发器自身仍走原 toggle 语义。@提及态经 closeCapMenu 剥离触发串）
+  useEffect(() => {
+    if (!(showCtx || showModelMenu || showCapMenu || showPolicy)) return
+    const onDocMouseDown = (e: MouseEvent): void => {
+      const t = e.target as HTMLElement | null
+      if (t && t.closest('[data-pop-root]')) return
+      setShowCtx(false)
+      setShowModelMenu(false)
+      setShowPolicy(false)
+      closeCapMenu()
+    }
+    document.addEventListener('mousedown', onDocMouseDown)
+    return () => document.removeEventListener('mousedown', onDocMouseDown)
+  }, [showCtx, showModelMenu, showCapMenu, showPolicy])
 
   return (
     <div className="app">
@@ -1327,6 +1494,16 @@ export function App() {
         setShowFsCards(next)
         try { localStorage.setItem(SHOW_FS_CARDS_KEY, next ? '1' : '0') } catch { /* 端侧偏好降级 */ }
       }}
+      showThinking={showThinking}
+      onShowThinkingChange={(next) => {
+        setShowThinking(next)
+        try { localStorage.setItem(SHOW_THINKING_KEY, next ? '1' : '0') } catch { /* 端侧偏好降级 */ }
+      }}
+      showTodoPanel={showTodoPanel}
+      onShowTodoPanelChange={(next) => {
+        setShowTodoPanel(next)
+        try { localStorage.setItem(SHOW_TODO_PANEL_KEY, next ? '1' : '0') } catch { /* 端侧偏好降级 */ }
+      }}
       onStatus={setStatus}
       onFail={fail}
     />
@@ -1347,8 +1524,16 @@ export function App() {
         ) : openId && selected ? (
           <section className="chat">
             <div className="chat-toolbar">
-              <div style={{ position: 'relative' }}>
-                <button className="pill" onClick={() => setShowPolicy((v) => !v)} title="会话授权策略（切换落链 session/policy）">
+              <div style={{ position: 'relative' }} data-pop-root>
+                <button
+                  className="pill"
+                  onClick={() => {
+                    const next = !showPolicy
+                    setShowPolicy(next)
+                    if (next) { setShowCtx(false); setShowModelMenu(false); closeCapMenu() }
+                  }}
+                  title="会话授权策略（切换落链 session/policy）"
+                >
                   🛡 {policy === 'default' ? '默认安全' : policy === 'session' ? '会话内放行' : '只读模式'} ▾
                 </button>
                 {showPolicy && (
@@ -1390,17 +1575,33 @@ export function App() {
               )}
             </div>
             {showCtx && usage && (
-              <div className="ctx-pop ctx-up ctx-float">
-                <div className="ctx-title-row"><b>上下文容量</b><span className="mono">{pct != null ? Math.round(pct) + '%' : '—'}</span></div>
+              <div className="ctx-pop ctx-up ctx-float" data-pop-root>
+                <div className="cp-head">
+                  <b style={pct != null ? { color: pctColor } : undefined}>
+                    {contextWindow ? (pct != null ? Math.round(pct) + '%' : '—') : '窗口未声明'}
+                  </b>
+                  <span className="mono dim">
+                    {contextWindow ? `${fmtTok(lastUsed)} / ${Math.round(contextWindow / 1000)}k` : `最近请求 ${fmtTok(lastUsed)}`}
+                  </span>
+                </div>
                 <div className="ctx-segbar"><i style={{ width: (pct ?? 0) + '%', background: pctColor }} /></div>
-                {usage.segments && (
-                  <div className="cp-row"><span>思考输出（reasoning_tokens，provider 真实细分）</span><b>{fmtTok(usage.segments.reasoningTokens)}</b></div>
+                {contextWindow ? (
+                  <div className="cp-note dim">紧急阈值 78%——超过建议立即压缩（模型菜单「立即压缩」）</div>
+                ) : (
+                  <div className="cp-note dim">D-C5：窗口未声明不显示百分比——模型菜单「上下文窗口声明」选择后启用</div>
                 )}
-                <div className="cp-row"><span>最近请求占用{contextWindow ? `（窗口 ${Math.round(contextWindow / 1000)}k · 紧急阈值 78%）` : '（窗口未声明——百分比不显示，D-C5）'}</span><b>{fmtTok(lastUsed)}</b></div>
-                <div className="cp-row"><span>平均缓存命中率</span><b>{usage.input + usage.cacheRead > 0 ? Math.round(usage.cacheRead / (usage.input + usage.cacheRead) * 100) + '%' : '—'}</b></div>
-                <div>turn 数：{usage.turns} · 请求：{usage.requests} · usage 覆盖率：{usage.coverage == null ? '—' : Math.round(usage.coverage * 100) + '%'}</div>
-                <div>累计：in {fmtTok(usage.input)} · out {fmtTok(usage.output)} · 缓存读 {fmtTok(usage.cacheRead)} · 缓存写 {fmtTok(usage.cacheCreation)}</div>
-                <div>最近请求：in {fmtTok(usage.lastInput)} / out {fmtTok(usage.lastOutput)}（usage 事件真实值，缺失不估算）</div>
+                <div className="cp-sec">最近请求（usage 事件真实值，缺失不估算）</div>
+                {usage.segments && (
+                  <div className="cp-row"><span>思考输出（reasoning_tokens，provider 真实细分）</span><b className="mono">{fmtTok(usage.segments.reasoningTokens)}</b></div>
+                )}
+                <div className="cp-row"><span>占用</span><b className="mono">{fmtTok(lastUsed)}</b></div>
+                <div className="cp-row"><span>in / out</span><b className="mono">{fmtTok(usage.lastInput)} / {fmtTok(usage.lastOutput)}</b></div>
+                <div className="cp-row"><span>平均缓存命中率</span><b className="mono">{usage.input + usage.cacheRead > 0 ? Math.round(usage.cacheRead / (usage.input + usage.cacheRead) * 100) + '%' : '—'}</b></div>
+                <div className="cp-sec">累计（会话全链）</div>
+                <div className="cp-row"><span>turn 数 · 请求</span><b className="mono">{usage.turns} · {usage.requests}</b></div>
+                <div className="cp-row"><span>usage 覆盖率</span><b className="mono">{usage.coverage == null ? '—' : Math.round(usage.coverage * 100) + '%'}</b></div>
+                <div className="cp-row"><span>in · out · 缓存读 · 缓存写</span><b className="mono">{fmtTok(usage.input)} · {fmtTok(usage.output)} · {fmtTok(usage.cacheRead)} · {fmtTok(usage.cacheCreation)}</b></div>
+                <div className="cp-sec">注入与派生（最近一次）</div>
                 {lastInjectionEvent && (
                   <div className="cp-row">
                     <span>记忆注入（D-C3 行位真值——system 落链，Model-visible means logged）</span>
@@ -1491,6 +1692,88 @@ export function App() {
                 </div>
               </div>
             )}
+            {/* v0.20.0 提问窗口卡（ask_user——授权卡同族内联卡；无限等待（2026-11-28 用户裁决），
+                停止回合 = 兜底逃生；提交 = 整卡一次交回，toolResult 落链审计可查） */}
+            {askCards.map((card) => {
+              const draft = askDrafts[card.requestId] ?? EMPTY_ASK_DRAFT
+              return (
+                <div className="authz ask-card" key={card.requestId} data-testid="ask-card">
+                  <div className="authz-head">
+                    <b>提问窗口</b>
+                    <span className="dim">{card.questions.length} 问 · 等待作答（无超时——停止回合可跳过）</span>
+                  </div>
+                  {card.questions.map((q: AskQuestion, qi: number) => {
+                    const sel = draft.selected[qi] ?? []
+                    const other = draft.other[qi] ?? ''
+                    const multi = q.multiSelect === true
+                    const answeredQ = sel.length > 0 || other.trim().length > 0
+                    const picked = !multi && sel.length === 1 ? q.options.find((o) => o.label === sel[0]) : undefined
+                    return (
+                      <div className={`ask-q${answeredQ ? ' answered' : ''}`} key={qi}>
+                        <div className="ask-q-head">
+                          {q.header && <span className="ask-header">{q.header}</span>}
+                          <span className="ask-q-text">{q.question}</span>
+                          {multi && <span className="dim">多选</span>}
+                        </div>
+                        {q.options.length > 0 && (
+                          <div className="ask-opts">
+                            {q.options.map((o) => {
+                              const on = sel.includes(o.label)
+                              return (
+                                <button
+                                  key={o.label}
+                                  className={`ask-opt${on ? ' on' : ''}`}
+                                  title={o.description}
+                                  onClick={() => toggleAskOption(card.requestId, qi, o.label, multi)}
+                                >
+                                  <span className="ask-mark">{multi ? (on ? '☑' : '☐') : on ? '◉' : '○'}</span>
+                                  <span className="ask-label">{o.label}</span>
+                                  <small>{o.description}</small>
+                                </button>
+                              )
+                            })}
+                          </div>
+                        )}
+                        {picked?.preview != null && <pre className="ask-preview">{picked.preview}</pre>}
+                        <input
+                          className="ask-other"
+                          placeholder="其他（自由输入——可代替选项作答）"
+                          value={other}
+                          onChange={(e) => setAskOther(card.requestId, qi, e.target.value)}
+                        />
+                        <input
+                          className="ask-other ask-note"
+                          placeholder="附注（可选——随作答落链，≤500 字符）"
+                          maxLength={500}
+                          value={draft.note[qi] ?? ''}
+                          onChange={(e) => setAskNote(card.requestId, qi, e.target.value)}
+                        />
+                      </div>
+                    )
+                  })}
+                  <div className="authz-actions">
+                    <button
+                      className="btn primary"
+                      data-testid="ask-submit"
+                      disabled={!askAllAnswered(card, draft)}
+                      title={askAllAnswered(card, draft) ? '提交作答（逐问答复按序交回模型）' : '每问至少选择一个选项或填写自由输入'}
+                      onClick={() => void submitAsk(card)}
+                    >
+                      提交作答
+                    </button>
+                    <button
+                      className="btn"
+                      title="停止当前回合——全部问题按未答收口（toolResult「未答」落链，模型自行继续）"
+                      onClick={() => {
+                        if (selected && openId) void window.car.abortTurn(selected.id, openId).catch(fail)
+                      }}
+                    >
+                      停止回合（全部未答收口）
+                    </button>
+                  </div>
+                </div>
+              )
+            })}
             {pendings.map((p) => {
               const cd = Math.max(0, Math.ceil((p.ts + p.timeoutMs - nowTick) / 1000))
               return (
@@ -1554,6 +1837,37 @@ export function App() {
                 </div>
               </div>
             )}
+            {/* v0.20.0：待办面板（todo_write 链投影——最新调用全量覆写即真值；开关 ON 且链上有
+                待办时呈现；纯展示面不进模型上下文） */}
+            {showTodoPanel && todoState && todoState.todos.length > 0 && (
+              <div className="subagent-panel todo-panel" data-testid="todo-panel">
+                <div className="sp-head" onClick={() => setTodoOpen(!todoOpen)} title={todoOpen ? '收起待办面板' : '展开待办面板'}>
+                  <b>待办</b>
+                  <span className="sp-badge">{todoState.todos.filter((t) => t.status === 'done').length}/{todoState.todos.length} 完成</span>
+                  {todoState.todos.some((t) => t.status === 'in_progress') && (
+                    <span className="sp-badge warn">{todoState.todos.filter((t) => t.status === 'in_progress').length} 进行中</span>
+                  )}
+                  <span className="sp-flex" />
+                  <span className="dim">todo_write #{todoState.seq}</span>
+                  <span className={`sp-caret${todoOpen ? ' open' : ''}`}>▾</span>
+                </div>
+                {todoOpen && (
+                  <div className="sp-body">
+                    {todoState.todos.map((t, i) => (
+                      <div key={i} className={`sp-row todo-row ${t.status}`}>
+                        <span className={`todo-mark ${t.status}`}>{t.status === 'done' ? '✓' : t.status === 'in_progress' ? '◐' : '○'}</span>
+                        <span className={`sp-task${t.status === 'done' ? ' todo-done-text' : ''}`} title={t.content}>{t.content}</span>
+                        <span className="dim">{t.status === 'done' ? '已完成' : t.status === 'in_progress' ? '进行中' : '待办'}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                <div className="sp-foot">
+                  待办 = 模型 todo_write 全量覆写（链上最新 toolCall 即真值——历次覆写审计页逐条可查）·
+                  面板为展示投影，隐藏不影响链上事实
+                </div>
+              </div>
+            )}
             {/* T-FV-2：任务进程条（原型 summaryPanel 同构——胶囊头 spinner/秒表/N 后台/展开策略三态 +
                 任务行 [bash|子代理] 类型徽标/停止按钮/输出尾部；底注 = 语义口径） */}
             {(busy || taskRows.length > 0) && (
@@ -1568,6 +1882,7 @@ export function App() {
                   {busy && turnStartTs != null && <span className="sp-elapsed">{formatDuration(nowTick - turnStartTs)}</span>}
                   {activeTaskCount > 0 && <span className="sp-badge">{activeTaskCount} 后台</span>}
                   {pendings.length > 0 && <span className="sp-badge warn">授权等待 {pendings.length}</span>}
+                  {askCards.length > 0 && <span className="sp-badge warn">提问等待 {askCards.length}</span>}
                   <span className="sp-flex" />
                   <button
                     className="sp-strategy"
@@ -1717,6 +2032,9 @@ export function App() {
                     </div>
                   )
                 }
+                if (it.kind === 'think') {
+                  return <ThinkBlock key={i} item={it} />
+                }
                 return (
                   <div key={i} className={`line ${it.tone}`}>
                     {it.text}
@@ -1729,17 +2047,22 @@ export function App() {
                   </div>
                 )
               })}
-              {/* v0.9.0（D-SD3）：思考条——掩蔽流滚动呈现（内核侧已脱敏，D-C1 主面纪律；即时态，
-                  assistant/turnEnd 到达清零由叙事 chip 接管） */}
+              {/* v0.9.0（D-SD3）：思考条——掩蔽流滚动呈现（内核侧已脱敏；即时态，assistant/turnEnd
+                  到达清零由叙事面接管）。v0.20.0 双态：开关 ON = 原文实时条（既有面）；OFF = 掩蔽
+                  指示行（仅「思考中」标签零原文——D-C1 纪律面，审计页恒可查） */}
               {stream && stream.thinking && (
-                <div className="msg agent thinking-live">
-                  <div className="who">CR</div>
-                  <div className="bubble">
-                    <span className="think-label">思考中</span>
-                    {stream.thinking}
-                    <span className="stream-cursor" aria-hidden />
+                showThinking ? (
+                  <div className="msg agent thinking-live">
+                    <div className="who">CR</div>
+                    <div className="bubble">
+                      <span className="think-label">思考中</span>
+                      {stream.thinking}
+                      <span className="stream-cursor" aria-hidden />
+                    </div>
                   </div>
-                </div>
+                ) : (
+                  <div className="line dim" data-testid="thinking-masked">思考中…（思考过程显示已关闭——原文审计页可见）</div>
+                )
               )}
               {/* 1.19.0：流式增量气泡（生成中实时上屏——内核脱敏放行段；assistant 事件到达即被事件全文取代） */}
               {stream && (stream.text || stream.toolName) && (
@@ -1819,10 +2142,17 @@ export function App() {
                   </div>
                 )}
                 {openId && (
-                  <div className="cluster-item" style={{ position: 'relative' }}>
+                  <div className="cluster-item" style={{ position: 'relative' }} data-pop-root>
                     <button
                       className="pill"
-                      onClick={() => (showCapMenu ? closeCapMenu() : (setMentionArmed(false), setShowCapMenu(true)))}
+                      onClick={() => {
+                        if (showCapMenu) { closeCapMenu(); return }
+                        setMentionArmed(false)
+                        setShowCapMenu(true)
+                        setShowCtx(false)
+                        setShowModelMenu(false)
+                        setShowPolicy(false)
+                      }}
                       title="引用能力（专家/技能/知识包——prompt 注入，选中即落链；输入 @ 亦可触发）"
                     >
                       ◆ 引用{activeRefs.length > 0 ? ` · ${activeRefs.length}` : ''}
@@ -1907,10 +2237,22 @@ export function App() {
                     </button>
                   </div>
                 )}
-                <div className="cluster-item" style={{ position: 'relative' }}>
-                  <button className="ctx-ring" onClick={() => setShowCtx((v) => !v)} title="上下文容量">
-                    <svg viewBox="0 0 36 36" width="30" height="30">
-                      <circle cx="18" cy="18" r="15.5" fill="none" stroke="var(--line, #2a2f3a)" strokeWidth="3.5" />
+                <div className="cluster-item" data-pop-root>
+                  <button
+                    className={`pill ctx-chip${pct != null && pct > 92 ? ' hot' : ''}`}
+                    onClick={() => {
+                      const next = !showCtx
+                      setShowCtx(next)
+                      if (next) { setShowModelMenu(false); setShowPolicy(false); closeCapMenu() }
+                    }}
+                    title={
+                      contextWindow
+                        ? `上下文容量 ${Math.round(pct ?? 0)}%——最近请求 ${fmtTok(lastUsed)} / 窗口 ${Math.round(contextWindow / 1000)}k · 紧急阈值 78%（点击看明细）`
+                        : `上下文用量 ${fmtTok(lastUsed)}（窗口未声明——声明后显示百分比，D-C5；点击看明细）`
+                    }
+                  >
+                    <svg viewBox="0 0 36 36" width="14" height="14" aria-hidden="true">
+                      <circle cx="18" cy="18" r="15.5" fill="none" stroke="var(--line, #2a2f3a)" strokeWidth="5" />
                       {pct != null && (
                         <circle
                           cx="18"
@@ -1918,18 +2260,31 @@ export function App() {
                           r="15.5"
                           fill="none"
                           stroke={pctColor}
-                          strokeWidth="3.5"
+                          strokeWidth="5"
                           strokeLinecap="round"
                           strokeDasharray={`${(pct / 100) * 97.4} 97.4`}
                           transform="rotate(-90 18 18)"
                         />
                       )}
                     </svg>
+                    <span className="mono ctx-chip-num" style={pct != null ? { color: pctColor } : undefined}>
+                      {pct != null ? Math.round(pct) + '%' : lastUsed > 0 ? fmtTok(lastUsed) : '—'}
+                    </span>
                   </button>
                 </div>
-                <div className="cluster-item" style={{ position: 'relative' }}>
-                  <button className="pill" onClick={() => setShowModelMenu((v) => !v)} title="模型选择与参数（会话级，model/set 落链）">
-                    {sessionModel ?? '未配置'} ▾
+                <div className="cluster-item" style={{ position: 'relative' }} data-pop-root>
+                  <button
+                    className="pill model-chip"
+                    onClick={() => {
+                      const next = !showModelMenu
+                      setShowModelMenu(next)
+                      if (next) { setShowCtx(false); setShowPolicy(false); closeCapMenu() }
+                    }}
+                    title={`模型选择与参数（会话级，model/set 落链）——当前 ${sessionModel ?? '未配置'}${sessionReasoning && sessionReasoning !== 'off' ? ` · 思考程度 ${sessionReasoning}` : ''}`}
+                  >
+                    <span className="model-chip-name">{sessionModel ?? '未配置'}</span>
+                    {sessionReasoning && sessionReasoning !== 'off' && <span className="model-chip-effort">{sessionReasoning}</span>}
+                    <span className="model-chip-caret">▾</span>
                   </button>
                   {showModelMenu && (
                     <div className="ctx-pop model-menu ctx-up">

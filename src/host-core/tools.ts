@@ -18,6 +18,7 @@ import { redact } from '@lqc123qwe/car-runtime'
 import type { HostToolDef } from './types.ts'
 import type { FileAction, FileSecurityEngine } from './fileSecurity.ts'
 import type { BackupContext, BackupStore } from './backupStore.ts'
+import type { AskQuestion, AskQuestionOption } from '../shared/ipc-contract.ts'
 
 /** 读取截断上限（字节）——超限截断并显性标注，禁静默全量进上下文/链 */
 export const FS_READ_MAX_BYTES = 256 * 1024
@@ -195,7 +196,232 @@ export function fileActionOf(tool: string): FileAction | null {
 export function builtinTools(workspaceRoot: string, fileSecurity?: FileSecurityEngine, backup?: BackupWiring, viewerStateDir?: string): HostToolDef[] {
   const tools = [fsReadTool(workspaceRoot, fileSecurity), fsWriteTool(workspaceRoot, fileSecurity, backup), fsDeleteTool(workspaceRoot, fileSecurity, backup)]
   if (viewerStateDir) tools.push(fileviewerGetViewTool(viewerStateDir))
+  tools.push(todoWriteTool())
   return tools
+}
+
+/**
+ * v0.20.0 · 待办清单工具面（todo_write——模型工作记忆，链即真值）
+ *
+ * 口径：
+ *  - **全量覆写语义**：每次调用携带完整清单（链上最新 todo_write toolCall.args 即当前态）——
+ *    渲染待办面板纯派生（todo-rows.ts），零新事实源零旁路存储；
+ *  - **declaredSideEffect 'readonly'**：会话内待办态 = 模型工作记忆，零用户资产/网络/敏感目录
+ *    触达（fileviewer_get_view / browser_shot 受管内部态同族口径）——readonly 策略面不藏；
+ *    授权门放行见 session-handle authorize ⓪⁼ 分支（审计留痕，「为什么没问人」可答）；
+ *  - **校验 fail-visible**：content 空白/超限、status 非枚举、条数超限 → CAR-E-DESKTOP 工具
+ *    错误成对交回模型（工具错误是结果而非 turn 中断——US-5/D5 语义）；恰一项 in_progress
+ *    为描述层引导不作硬校验（并行受阻场景合法，UI 徽标呈现真态）。
+ */
+
+export const TODO_ITEM_MAX_CHARS = 500
+export const TODO_ITEM_MAX_COUNT = 100
+export const TODO_STATUSES = ['pending', 'in_progress', 'done'] as const
+export type TodoStatus = (typeof TODO_STATUSES)[number]
+
+export interface TodoEntry {
+  content: string
+  status: TodoStatus
+}
+
+export function todoWriteTool(): HostToolDef {
+  return {
+    name: 'todo_write',
+    declaredSideEffect: 'readonly',
+    description:
+      '维护当前任务的待办清单（每次调用全量覆写整个清单）。复杂多步任务先列计划再逐项推进：' +
+      '恰一项 in_progress，开工改 in_progress，完成即改 done，过程中发现的新步骤随时补条。' +
+      '简单一次性任务不必使用。参数：todos（数组，每项 {content, status}）。',
+    parameters: {
+      type: 'object',
+      properties: {
+        todos: {
+          type: 'array',
+          description: '完整待办清单（全量覆写——以本数组为准；空数组 = 清空待办）',
+          items: {
+            type: 'object',
+            properties: {
+              content: { type: 'string', description: '待办内容（一句话，动词开头）' },
+              status: {
+                type: 'string',
+                enum: [...TODO_STATUSES],
+                description: 'pending 未开始 / in_progress 进行中 / done 已完成',
+              },
+            },
+            required: ['content', 'status'],
+          },
+        },
+      },
+      required: ['todos'],
+    },
+    run: async (args) => {
+      const raw = args['todos']
+      if (!Array.isArray(raw)) throw new Error('CAR-E-DESKTOP: todo_write 缺少 todos（数组——全量覆写语义）')
+      if (raw.length > TODO_ITEM_MAX_COUNT) {
+        throw new Error(`CAR-E-DESKTOP: todo_write 条数超限（${raw.length} > ${TODO_ITEM_MAX_COUNT}）`)
+      }
+      const todos: TodoEntry[] = raw.map((item, i) => {
+        if (typeof item !== 'object' || item === null) {
+          throw new Error(`CAR-E-DESKTOP: todo_write 第 ${i + 1} 项非对象`)
+        }
+        const rec = item as Record<string, unknown>
+        const content = typeof rec['content'] === 'string' ? rec['content'].trim() : ''
+        if (!content) throw new Error(`CAR-E-DESKTOP: todo_write 第 ${i + 1} 项 content 为空（string 必填）`)
+        if (content.length > TODO_ITEM_MAX_CHARS) {
+          throw new Error(`CAR-E-DESKTOP: todo_write 第 ${i + 1} 项 content 超限（${content.length} > ${TODO_ITEM_MAX_CHARS} 字符）`)
+        }
+        const status = rec['status']
+        if (typeof status !== 'string' || !(TODO_STATUSES as readonly string[]).includes(status)) {
+          throw new Error(`CAR-E-DESKTOP: todo_write 第 ${i + 1} 项 status 非法（${String(status)}——仅 pending/in_progress/done）`)
+        }
+        return { content, status: status as TodoStatus }
+      })
+      return {
+        todos,
+        counts: {
+          total: todos.length,
+          pending: todos.filter((t) => t.status === 'pending').length,
+          inProgress: todos.filter((t) => t.status === 'in_progress').length,
+          done: todos.filter((t) => t.status === 'done').length,
+        },
+      }
+    },
+  }
+}
+
+/**
+ * v0.20.0 · 提问窗口工具面（ask_user——模型主动向用户结构化提问；ZCode AskUserQuestion
+ * 全量形借鉴，2026-11-28 三裁决：无限等待 / 聊天流内联卡 / 全量形）
+ *
+ * 口径：
+ *  - **全量形**：一次调用 1~4 问；每问 question + header 短徽标 + options 2~4 项（缺席 =
+ *    纯自由输入问）+ multiSelect 开关 + 选项 preview 对比框（仅单选合法——互斥 fail-visible）；
+ *    自由输入（其他）恒开，逐问必答后整卡提交；
+ *  - **无限等待**（用户裁决）：挂起至用户作答，无超时——交互桌面主场景 = 用户在看，等待
+ *    比猜更诚实；停止回合/会话关闭 = 兜底逃生（waiter 按 unanswered 收口——fail-visible
+ *    交回模型，禁静默代答）；
+ *  - **declaredSideEffect 'readonly'**：交互面零用户资产/网络/敏感目录触达（授权放行走
+ *    session-handle authorize ⓪⁼ 分支——提问工具进人审门 = 循环自锁，结构性排除）；
+ *  - **链即真值**：问题本体落 toolCall.args，作答落 toolResult.result——审计页问答对可查。
+ */
+
+export const ASK_QUESTION_MAX_COUNT = 4
+export const ASK_QUESTION_MAX_CHARS = 500
+export const ASK_HEADER_MAX_CHARS = 12
+export const ASK_OPTION_MAX_COUNT = 4
+export const ASK_OPTION_MIN_COUNT = 2
+export const ASK_OPTION_LABEL_MAX_CHARS = 60
+export const ASK_OPTION_DESC_MAX_CHARS = 500
+export const ASK_PREVIEW_MAX_CHARS = 2000
+
+/** 提问桥（session-handle 装配：waiter 挂起 + pending 推送 + respondQuestion 收答） */
+export type AskUserBridge = (
+  questions: AskQuestion[],
+) => Promise<{ answered: boolean; aborted?: boolean; answers?: Array<{ question: string; header?: string; selected: string[]; other?: string; note?: string }> }>
+
+export function askUserTool(bridge: AskUserBridge): HostToolDef {
+  return {
+    name: 'ask_user',
+    declaredSideEffect: 'readonly',
+    description:
+      '向用户提出结构化问题（提问窗口——选项点击作答 + 自由输入恒开 + 逐问可附注）。' +
+      '需要用户定夺才能继续时使用：方案取舍、需求澄清、不可逆操作前确认。' +
+      '挂起等待用户作答（无超时）；停止回合 = 全部问题按未答收口。' +
+      '参数：questions（1~4 问，每问 {question, header?, options?, multiSelect?}——options 2~4 项，' +
+      '每项 {label, description, preview?}；preview 仅单选合法；自由输入恒开无需声明）。',
+    parameters: {
+      type: 'object',
+      properties: {
+        questions: {
+          type: 'array',
+          description: '问题数组（1~4 问——每问独立作答区，整卡一次提交）',
+          items: {
+            type: 'object',
+            properties: {
+              question: { type: 'string', description: '完整问题（以问号结尾——一句话说清要定夺什么）' },
+              header: { type: 'string', description: '短标签徽标（≤12 字符，如「样式」「超时」）' },
+              options: {
+                type: 'array',
+                description: '选项 2~4 项（缺席 = 纯自由输入问；用户始终可自由输入）',
+                items: {
+                  type: 'object',
+                  properties: {
+                    label: { type: 'string', description: '选项短文案（1~5 词）' },
+                    description: { type: 'string', description: '选项说明（一段话讲清含义/代价）' },
+                    preview: { type: 'string', description: '可选预览（ASCII 示意/代码/配置——仅单选合法）' },
+                  },
+                  required: ['label', 'description'],
+                },
+              },
+              multiSelect: { type: 'boolean', description: '允许多选（缺省 false——单选）' },
+            },
+            required: ['question'],
+          },
+        },
+      },
+      required: ['questions'],
+    },
+    run: async (args) => {
+      const raw = args['questions']
+      if (!Array.isArray(raw)) throw new Error('CAR-E-DESKTOP: ask_user 缺少 questions（数组 1~4 问）')
+      if (raw.length < 1 || raw.length > ASK_QUESTION_MAX_COUNT) {
+        throw new Error(`CAR-E-DESKTOP: ask_user 问题数越界（${raw.length}——仅支持 1~${ASK_QUESTION_MAX_COUNT} 问）`)
+      }
+      const questions: AskQuestion[] = raw.map((item, i) => {
+        if (typeof item !== 'object' || item === null) throw new Error(`CAR-E-DESKTOP: ask_user 第 ${i + 1} 问非对象`)
+        const rec = item as Record<string, unknown>
+        const question = typeof rec['question'] === 'string' ? rec['question'].trim() : ''
+        if (!question) throw new Error(`CAR-E-DESKTOP: ask_user 第 ${i + 1} 问 question 为空（string 必填）`)
+        if (question.length > ASK_QUESTION_MAX_CHARS) {
+          throw new Error(`CAR-E-DESKTOP: ask_user 第 ${i + 1} 问 question 超限（${question.length} > ${ASK_QUESTION_MAX_CHARS} 字符）`)
+        }
+        const header = typeof rec['header'] === 'string' ? rec['header'].trim() : ''
+        if (header.length > ASK_HEADER_MAX_CHARS) {
+          throw new Error(`CAR-E-DESKTOP: ask_user 第 ${i + 1} 问 header 超限（${header.length} > ${ASK_HEADER_MAX_CHARS} 字符）`)
+        }
+        const multiSelect = rec['multiSelect'] === true
+        const rawOpts = rec['options']
+        const options: AskQuestionOption[] = []
+        if (rawOpts !== undefined) {
+          if (!Array.isArray(rawOpts)) throw new Error(`CAR-E-DESKTOP: ask_user 第 ${i + 1} 问 options 非数组`)
+          if (rawOpts.length < ASK_OPTION_MIN_COUNT || rawOpts.length > ASK_OPTION_MAX_COUNT) {
+            throw new Error(`CAR-E-DESKTOP: ask_user 第 ${i + 1} 问选项数越界（${rawOpts.length}——须 ${ASK_OPTION_MIN_COUNT}~${ASK_OPTION_MAX_COUNT} 项；纯自由问请省略 options）`)
+          }
+          for (const [j, o] of rawOpts.entries()) {
+            if (typeof o !== 'object' || o === null) throw new Error(`CAR-E-DESKTOP: ask_user 第 ${i + 1} 问第 ${j + 1} 选项非对象`)
+            const or = o as Record<string, unknown>
+            const label = typeof or['label'] === 'string' ? or['label'].trim() : ''
+            if (!label) throw new Error(`CAR-E-DESKTOP: ask_user 第 ${i + 1} 问第 ${j + 1} 选项 label 为空`)
+            if (label.length > ASK_OPTION_LABEL_MAX_CHARS) {
+              throw new Error(`CAR-E-DESKTOP: ask_user 第 ${i + 1} 问第 ${j + 1} 选项 label 超限（${label.length} > ${ASK_OPTION_LABEL_MAX_CHARS} 字符）`)
+            }
+            const description = typeof or['description'] === 'string' ? or['description'].trim() : ''
+            if (!description) throw new Error(`CAR-E-DESKTOP: ask_user 第 ${i + 1} 问第 ${j + 1} 选项 description 为空`)
+            if (description.length > ASK_OPTION_DESC_MAX_CHARS) {
+              throw new Error(`CAR-E-DESKTOP: ask_user 第 ${i + 1} 问第 ${j + 1} 选项 description 超限（${description.length} > ${ASK_OPTION_DESC_MAX_CHARS} 字符）`)
+            }
+            const preview = typeof or['preview'] === 'string' ? or['preview'] : undefined
+            if (preview != null && preview.length > ASK_PREVIEW_MAX_CHARS) {
+              throw new Error(`CAR-E-DESKTOP: ask_user 第 ${i + 1} 问第 ${j + 1} 选项 preview 超限（${preview.length} > ${ASK_PREVIEW_MAX_CHARS} 字符）`)
+            }
+            options.push({ label, description, ...(preview != null ? { preview } : {}) })
+          }
+        }
+        if (multiSelect && options.some((o) => o.preview != null)) {
+          throw new Error(`CAR-E-DESKTOP: ask_user 第 ${i + 1} 问 multiSelect 与 preview 互斥（预览对比框仅单选合法——禁猜测降级）`)
+        }
+        return { question, ...(header ? { header } : {}), options, ...(multiSelect ? { multiSelect: true } : {}) }
+      })
+      const r = await bridge(questions)
+      if (!r.answered) {
+        return { answered: false, reason: r.aborted === true ? 'turn-aborted（用户停止回合/会话关闭——问题未答）' : 'no-answer' }
+      }
+      return {
+        answered: true,
+        answers: r.answers ?? [],
+      }
+    },
+  }
 }
 
 /**

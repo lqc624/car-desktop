@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import type { DoctorRowDTO, EndpointListDTO, ModelMetaDTO, WorkspaceInfo } from '../../shared/ipc-contract'
+import type { DoctorRowDTO, EndpointListDTO, ModelMetaDTO, SessionStorageDTO, WorkspaceInfo } from '../../shared/ipc-contract'
 import { EndpointWizard } from '../wizard/EndpointWizard'
 
 /**
@@ -26,6 +26,42 @@ export function SettingsView({ selected, onEndpointChanged }: { selected?: Works
   const [busy, setBusy] = useState(false)
   // C4 向导：端点配置向导激活态（向导 = 表单引导层——表单保留为专家路径）
   const [wizardOpen, setWizardOpen] = useState(false)
+  // v0.20 批三：会话/日志存储全局数据根（null = 缺省档；历史根冻结在册）
+  const [storage, setStorage] = useState<SessionStorageDTO | null>(null)
+
+  const loadStorage = useCallback(async () => {
+    try {
+      setStorage(await window.car.sessionStorageGet())
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    }
+  }, [])
+
+  const changeStorageRoot = useCallback(async () => {
+    setError(null)
+    setStatus(null)
+    try {
+      const picked = await window.car.sessionStoragePick()
+      if (picked === null) return // 用户取消
+      const next = await window.car.sessionStorageSet(picked)
+      setStorage(next)
+      setStatus(`数据根已改道 ${next.dataRoot}——改道仅对新会话生效，已有会话原地冻结续写`)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    }
+  }, [])
+
+  const resetStorageRoot = useCallback(async () => {
+    setError(null)
+    setStatus(null)
+    try {
+      const next = await window.car.sessionStorageSet(null)
+      setStorage(next)
+      setStatus('已恢复缺省档（各工作区就地 .car/sessions/）——改道仅对新会话生效，历史根冻结会话仍可读')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    }
+  }, [])
 
   const load = useCallback(async () => {
     setError(null)
@@ -57,8 +93,9 @@ export function SettingsView({ selected, onEndpointChanged }: { selected?: Works
   useEffect(() => {
     void load()
     void runDoctor()
+    void loadStorage()
     // 工作区切换 = 诊断目标变化（adapterId/凭据键名/连通性 baseUrl 随工作区 car.config）
-  }, [load, runDoctor, selected?.id])
+  }, [load, runDoctor, loadStorage, selected?.id])
 
   /** 编辑某槽：表单回填（Key 永不回显——留空即沿用） */
   const startEdit = (id: string) => {
@@ -173,6 +210,30 @@ export function SettingsView({ selected, onEndpointChanged }: { selected?: Works
           <b>{r.label}</b> · {r.ok ? '✓' : '✕'} {r.detail}
         </div>
       ))}
+
+      <h3>会话与日志存储（全局数据根——v0.20 批三）</h3>
+      <p className="dim" style={{ margin: '4px 0' }}>
+        会话 JSONL = 会话本体与审计日志同一文件。缺省 = 各工作区就地 <code>.car/sessions/</code>（现状零变化）；
+        改道仅对<b>新会话</b>生效——已有会话原地冻结续写（审计链不断），历史根只读扫描在册；
+        索引/记忆/能力库仍随工作区 <code>.car/</code>。无需重启。
+      </p>
+      {storage && (
+        <div className="banner" style={{ margin: '6px 0', display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <span style={{ flex: 1, minWidth: 240 }}>
+            <b>［当前］</b>
+            {storage.dataRoot === null ? '缺省档（各工作区就地 .car/sessions/）' : <code className="mono">{storage.dataRoot}</code>}
+            {storage.dataRootHistory.length > 0 && ` · 历史在册 ${storage.dataRootHistory.length} 个（冻结会话仍可读）`}
+          </span>
+          {storage.dataRoot !== null && (
+            <button className="btn" onClick={() => void resetStorageRoot()} title="恢复缺省档（就地 .car/）；历史根保留在册——冻结会话仍可读">
+              恢复默认
+            </button>
+          )}
+          <button className="btn" onClick={() => void changeStorageRoot()} title="选择新的数据根目录（改道仅对新会话生效；已有会话原地冻结续写）">
+            修改…
+          </button>
+        </div>
+      )}
 
       <h3>自定义模型端点（多端点——一个 URL 一个端点，各配各的模型）</h3>
       {/* K6-ME：端点列表（各槽 id/baseUrl/adapter/模型——不含 Key） */}

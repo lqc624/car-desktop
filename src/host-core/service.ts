@@ -18,6 +18,7 @@ import {
   type FilePreviewResultDTO,
   type HostProbeResult,
   type MemoryEvolveResultDTO,
+  type QuestionAnswerInput,
   type RepoWikiExportResultDTO,
   type RepoWikiManifestDTO,
   type SessionInfo,
@@ -59,9 +60,11 @@ import {
   parseSessionEvents,
   readSessionIndex,
   sessionInfo,
-  sessionsDirFor,
+  sessionStoragePlan,
   writeSessionIndex,
+  type SessionStoragePlan,
 } from './sessions.ts'
+import { createSessionStorageStore } from './sessionStorageStore.ts'
 import { sessionAuditReport, exportSessionForensics } from './auditReport.ts'
 import { nullPriceProvider, workspaceMeteringSummary, type PriceProvider } from './metering.ts'
 import { pluginRegistryStore, loadPlugins, createMcpFace, mergeToolSources, type McpFace, type PluginState, type PluginLoadResult } from './toolSources.ts'
@@ -72,7 +75,7 @@ import { skillMdToCapability } from './skill-import.ts'
 import { warmCarConfig, loadCarConfig, mergeLlmConfig, type LlmAdapter, type RoutingDecision } from '@lqc123qwe/car-runtime'
 import { MODEL_META, resolveModelMeta } from './modelMeta.ts'
 import { runDoctor, summarizeRecentFailures, summarizeRecentSettlements, summarizeChainDiskRecon, type TurnEndLite, type DoctorRow } from './doctor.ts'
-import { collectChainDiskRecon } from './reconciliation.ts'
+import { collectChainDiskReconAcross } from './reconciliation.ts'
 import type { SettlementLite } from '../shared/settlement-rows.ts'
 import { createChatModelFn, loadHostRuntime, type HostRuntime } from './model.ts'
 import { builtinTools, fsReadTool } from './tools.ts'
@@ -143,6 +146,13 @@ export function createHostService(opts: HostServiceOptions): HostService {
   // WB-2：用户级画像（userData 级 = 跨工作区；显式开关出厂关 + 预算 fail-visible——会话创建时快照注入）
   const userProfileStore = createUserProfileStore(opts.userDataDir)
   const backup = createBackupStore(opts.userDataDir, () => securitySettings.get().autoBackup)
+  // v0.20 批三：会话/日志存储全局数据根（userData/session-storage.json——main 与宿主共读，
+  // get 读盘直读保跨进程新鲜度；改道仅对新会话生效，存量冻结原地）
+  const sessionStorageStore = createSessionStorageStore(opts.userDataDir)
+  /** 会话存储解析计划（每次现算——cfg 读盘直读；纯函数零副作用） */
+  function sessionPlanFor(workspaceId: string, workspaceRoot: string): SessionStoragePlan {
+    return sessionStoragePlan(workspaceRoot, workspaceId, sessionStorageStore.get())
+  }
   // 价目 Provider（S3-S5 / R-D5 两模式）：本地模式 = null Provider（金额「价目未同步」禁 0）；
   // 平台价目同步可用后由装配方注入实现（接口面预留）
   const priceProvider: PriceProvider = opts.priceProvider ?? nullPriceProvider()
@@ -885,10 +895,13 @@ export function createHostService(opts: HostServiceOptions): HostService {
     return {
       workspaceId,
       authzTimeoutMs,
-      sessionsDir: sessionsDirFor(workspaceRoot),
+      // v0.20 批三：会话冻结目录——新会话 = primary（数据根改道后），续跑会话 = 原文件所在目录（链不断）
+      sessionsDir: sessionPlanFor(workspaceId, workspaceRoot).dirFor(sessionId),
       emitEvent: (sessionId, event) => emit(IpcPushTopic.SessionEvent, { workspaceId, sessionId, event }),
       emitAuthzPending: (p) => emit(IpcPushTopic.AuthzPending, p),
       emitAuthzResolved: (p) => emit(IpcPushTopic.AuthzResolved, p),
+      // v0.20.0 提问窗口推送（ask_user 挂起即推——渲染层内联卡；收答走 handle.respondQuestion）
+      emitQuestionPending: (p) => emit(IpcPushTopic.QuestionPending, p),
       // B-2：浏览器 HITL 接管推送 + 窗口重建触发 + consent grants 持久化（§4.7）
       emitBrowserHitl: (p) => emit(IpcPushTopic.BrowserHitl, p),
       emitBrowserNeedWindow: () => emit(IpcPushTopic.BrowserNeedWindow, { ts: Date.now() }),
@@ -1062,7 +1075,8 @@ export function createHostService(opts: HostServiceOptions): HostService {
         parentSessionId: handle.sessionId,
         workspaceId,
         workspaceRoot: root,
-        sessionsDir: sessionsDirFor(root),
+        // v0.20 批三：子链落父会话冻结目录旁（「子链落同 sessionsDir」约定——父冻结后子随父，不随全局改道漂移）
+        sessionsDir: sessionPlanFor(workspaceId, root).dirFor(handle.sessionId),
         // B-3（D-VB3-1）：visual 判定档 shot_read 受管证据读面（userData/browser-shots）
         userDataDir: opts.userDataDir,
         authzTimeoutMs,
@@ -1160,7 +1174,8 @@ export function createHostService(opts: HostServiceOptions): HostService {
    */
   async function buildResumedHandle(workspaceId: string, sessionId: string, title: string): Promise<SessionHandle> {
     const root = registry.pathOf(workspaceId)
-    const file = join(sessionsDirFor(root), sessionId + '.jsonl')
+    // v0.20 批三：冻结定位——改道后旧会话仍从原文件续（fileFor 逐级探测）
+    const file = sessionPlanFor(workspaceId, root).fileFor(sessionId)
     if (!existsSync(file)) throw new Error(`CAR-E-DESKTOP: 会话不存在（${sessionId}）`)
     const loaded = loadSessionLog(file)
     if (loaded.brokenAt !== null) {
@@ -1250,15 +1265,20 @@ export function createHostService(opts: HostServiceOptions): HostService {
           // C2（W-1c）：近期失败细类扫描——最近 3 个会话 JSONL 尾部 turnEnd（kind/abortedAt 中文标签，
           // doctor.ts summarizeRecentFailures 纯汇总；1.22 旧事件无 kind = reason 原样）
           try {
-            const dir = sessionsDirFor(registry.pathOf(workspaceId))
-            const files = readdirSync(dir)
-              .filter((f) => f.endsWith('.jsonl'))
-              .map((f) => ({ f, m: statSync(join(dir, f)).mtimeMs }))
-              .sort((a, b) => b.m - a.m)
-              .slice(0, 3)
+            // v0.20 批三：scanDirs 聚合扫描（主档 + 历史根 + 缺省档——改道后近因跨目录取全）
+            const plan = sessionPlanFor(workspaceId, registry.pathOf(workspaceId))
+            const candidates: Array<{ dir: string; f: string; m: number }> = []
+            for (const dir of plan.scanDirs) {
+              try {
+                for (const f of readdirSync(dir)) {
+                  if (f.endsWith('.jsonl')) candidates.push({ dir, f, m: statSync(join(dir, f)).mtimeMs })
+                }
+              } catch { /* 目录不可读跳过（容错同下） */ }
+            }
+            const files = candidates.sort((a, b) => b.m - a.m).slice(0, 3)
             const turnEnds: TurnEndLite[] = []
             const settlements: SettlementLite[] = []
-            for (const { f } of files) {
+            for (const { dir, f } of files) {
               const lines = readFileSync(join(dir, f), 'utf8').split('\n')
               for (const line of lines.slice(-200)) {
                 try {
@@ -1273,9 +1293,10 @@ export function createHostService(opts: HostServiceOptions): HostService {
             settlementRowResult = summarizeRecentSettlements(settlements)
           } catch { /* 会话目录不可读 = 无此行（医生面不因扫描失败而红） */ }
           // C6（LF-1 · Q-LF1）：链盘对账——工作区全部链扫描（读取时纯计算不落链；案 B 主/案 A 兜底）
+          // v0.20 批三：scanDirs 聚合（主档/历史根/缺省档逐目录扫描合并——冻结会话链各归其档）
           try {
-            const reconDir = sessionsDirFor(registry.pathOf(workspaceId))
-            const recon = collectChainDiskRecon(reconDir, registry.pathOf(workspaceId))
+            const plan = sessionPlanFor(workspaceId, registry.pathOf(workspaceId))
+            const recon = collectChainDiskReconAcross(plan.scanDirs, registry.pathOf(workspaceId))
             reconRow = summarizeChainDiskRecon(recon.rows, recon.sessions, recon.warnings)
           } catch { /* 对账面失败不阻塞医生面（无此行容错） */ }
         }
@@ -1352,7 +1373,9 @@ export function createHostService(opts: HostServiceOptions): HostService {
         const workspaceId = requireString(p.workspaceId, 'workspaceId')
         const root = registry.pathOf(workspaceId)
         const sessionId = 'S-' + Date.now().toString(36) + '-' + randomBytes(2).toString('hex')
-        mkdirSync(sessionsDirFor(root), { recursive: true })
+        // v0.20 批三：新会话落 primary（数据根改道即生效于新会话；存量冻结原地）
+        const plan = sessionPlanFor(workspaceId, root)
+        mkdirSync(plan.primary, { recursive: true })
         const { runtime, modelError, contextWindow, routingSink } = await loadRuntimeFor(root)
         // S4-S1：工具源装载（builtin + 插件 + MCP）——跨源同名显式报错（mergeToolSources）
         const { extraTools, mcpToolUrl } = await loadExtraTools(workspaceId, root)
@@ -1374,12 +1397,12 @@ export function createHostService(opts: HostServiceOptions): HostService {
         const idx = readSessionIndex(root)
         idx.sessions[sessionId] = idx.sessions[sessionId] ?? {}
         writeSessionIndex(root, idx)
-        const info = sessionInfo(root, workspaceId, sessionId)
+        const info = sessionInfo(root, workspaceId, sessionId, plan)
         return { ...info, modelError, contextWindow } satisfies SessionInfo
       }
       case IpcChannel.SessionList: {
         const workspaceId = requireString(p.workspaceId, 'workspaceId')
-        return listSessions(registry.pathOf(workspaceId), workspaceId)
+        return listSessions(registry.pathOf(workspaceId), workspaceId, sessionPlanFor(workspaceId, registry.pathOf(workspaceId)))
       }
       case IpcChannel.SessionOpen: {
         const workspaceId = requireString(p.workspaceId, 'workspaceId')
@@ -1409,7 +1432,8 @@ export function createHostService(opts: HostServiceOptions): HostService {
         // 只读回放保留面：断链（VD3 断链查看需求）/ 已删除（索引面权威）/ 文件缺失。
         assertSafeId('会话', sessionId)
         const idx = readSessionIndex(root)
-        const file = join(sessionsDirFor(root), sessionId + '.jsonl')
+        const plan = sessionPlanFor(workspaceId, root)
+        const file = plan.fileFor(sessionId)
         const deleted = idx.sessions[sessionId]?.deleted === true
         const fileExists = existsSync(file)
         let loaded: ReturnType<typeof loadSessionLog> | null = null
@@ -1424,7 +1448,8 @@ export function createHostService(opts: HostServiceOptions): HostService {
           const rec = handle.recoveryReport
           // T-K2-4：父 open 恢复 = 父链补记（既有路径）+ 子链按载荷枚举逐一 recover（K1 POC 转正式）；
           // 断链子链只读跳过（broken 计数明示），不影响父链恢复
-          const childRec = recoverChildSessions(sessionsDirFor(root), sessionId)
+          // v0.20 批三：子链恢复按父冻结目录（子链落父旁约定——不随全局改道漂移）
+          const childRec = recoverChildSessions(plan.dirFor(sessionId), sessionId)
           if (rec || childRec.recovered > 0 || childRec.broken > 0) {
             handle.appendNarrative('session/recover', {
               interruptedTurns: rec?.turnsClosed ?? 0,
@@ -1454,7 +1479,7 @@ export function createHostService(opts: HostServiceOptions): HostService {
         }
         // 只读回放（D-S2-6 保留面）：文件必须存在，无句柄无追加。
         // C8：model/set 扫描恒走全量（元数据派生正确性优先）；events 载荷按 afterSeq 过滤（重放路径为罕见面）
-        const events = parseSessionEvents(root, sessionId)
+        const events = parseSessionEvents(sessionId, sessionPlanFor(workspaceId, root))
         let model: string | null = null
         let sessionWindow: number | null = null
         for (const e of events) {
@@ -1512,13 +1537,21 @@ export function createHostService(opts: HostServiceOptions): HostService {
         w({ response: decision as AuthzDecisionInput, ...(rawNote ? { note: rawNote } : {}) })
         return { outcome: decision }
       }
+      // v0.20.0 提问窗口作答（ask_user——waiter 在 handle 上：abort/close 收口语义本地化）
+      case IpcChannel.QuestionRespond: {
+        const handle = requireAliveHandle(requireString(p.workspaceId, 'workspaceId'), requireString(p.sessionId, 'sessionId'))
+        const requestId = requireString(p.requestId, 'requestId')
+        if (!Array.isArray(p.answers)) throw new Error('CAR-E-DESKTOP: 提问作答缺少 answers（数组——与 questions 按序对齐）')
+        handle.respondQuestion(requestId, p.answers as QuestionAnswerInput[])
+        return { ok: true as const }
+      }
       case IpcChannel.SessionUsage: {
         const workspaceId = requireString(p.workspaceId, 'workspaceId')
         const sessionId = requireString(p.sessionId, 'sessionId')
         const alive = handles.get(key(workspaceId, sessionId))
         const usage: SessionUsageResult = alive
           ? alive.usage()
-          : usageOver(parseSessionEvents(registry.pathOf(workspaceId), sessionId))
+          : usageOver(parseSessionEvents(sessionId, sessionPlanFor(workspaceId, registry.pathOf(workspaceId))))
         return usage
       }
       case IpcChannel.SessionRename: {
@@ -1534,7 +1567,7 @@ export function createHostService(opts: HostServiceOptions): HostService {
         const idx = readSessionIndex(root)
         idx.sessions[sessionId] = { ...idx.sessions[sessionId], title }
         writeSessionIndex(root, idx)
-        return sessionInfo(root, workspaceId, sessionId)
+        return sessionInfo(root, workspaceId, sessionId, sessionPlanFor(workspaceId, root))
       }
       case IpcChannel.SessionFork: {
         // Z-1（0.13.0 / D-Z13-1~4）：会话内分叉——内核 forkInSession（断链/越界 fail-visible）
@@ -1546,8 +1579,10 @@ export function createHostService(opts: HostServiceOptions): HostService {
         const root = registry.pathOf(workspaceId)
         const childId = 'S-' + Date.now().toString(36) + '-' + randomBytes(2).toString('hex')
         const fork = forkInSession(handle.log, childId, { upToSeq })
-        mkdirSync(sessionsDirFor(root), { recursive: true })
-        writeFileSync(join(sessionsDirFor(root), childId + '.jsonl'), fork.log.exportJSONL(), 'utf8')
+        // v0.20 批三：fork 子链 = 新会话 → 落 primary（冻结原地语义：新建会话走改道后主档）
+        const forkPlan = sessionPlanFor(workspaceId, root)
+        mkdirSync(forkPlan.primary, { recursive: true })
+        writeFileSync(join(forkPlan.primary, childId + '.jsonl'), fork.log.exportJSONL(), 'utf8')
         const idx = readSessionIndex(root)
         const parentTitle = idx.sessions[sessionId]?.title ?? '未命名会话'
         idx.sessions[childId] = { title: parentTitle + ' ⎇', forkedFrom: sessionId }
@@ -1570,7 +1605,8 @@ export function createHostService(opts: HostServiceOptions): HostService {
         // T-K2-4：删除级联——子链留痕保留（文件不动）+ 索引随父标记 deleted（Q-K2-3 子链计入配额同面）
         const idx = readSessionIndex(root)
         idx.sessions[sessionId] = { ...idx.sessions[sessionId], deleted: true }
-        for (const cid of childSessionIds(sessionsDirFor(root), sessionId)) {
+        // v0.20 批三：级联按父冻结目录（子链落父旁——删除级联标记与恢复同口径）
+        for (const cid of childSessionIds(sessionPlanFor(workspaceId, root).dirFor(sessionId), sessionId)) {
           idx.sessions[cid] = { ...idx.sessions[cid], deleted: true, deletedWithParent: sessionId }
         }
         writeSessionIndex(root, idx)
@@ -1874,21 +1910,28 @@ export function createHostService(opts: HostServiceOptions): HostService {
       case IpcChannel.BackupOpenDir:
         // 打开备份目录属 main 侧 shell 能力（host-core 零 Electron）——本通道在 main 内消化
         throw new Error('CAR-E-DESKTOP: backup:open-dir 由 main 侧处理（契约通道误入宿主 dispatch）')
-      // —— S3-S4：审计报告 + 取证包导出（链校验单一权威在内核载入面） ——
-      case IpcChannel.AuditReport:
+      // —— S3-S4：审计报告 + 取证包导出（链校验单一权威在内核载入面；v0.20 批三 plan 冻结定位） ——
+      case IpcChannel.AuditReport: {
+        const workspaceId = requireString(p.workspaceId, 'workspaceId')
         return sessionAuditReport(
-          registry.pathOf(requireString(p.workspaceId, 'workspaceId')),
           requireString(p.sessionId, 'sessionId'),
+          sessionPlanFor(workspaceId, registry.pathOf(workspaceId)),
         )
-      case IpcChannel.AuditExport:
+      }
+      case IpcChannel.AuditExport: {
+        const workspaceId = requireString(p.workspaceId, 'workspaceId')
         return exportSessionForensics(
-          registry.pathOf(requireString(p.workspaceId, 'workspaceId')),
           requireString(p.sessionId, 'sessionId'),
           opts.userDataDir,
+          sessionPlanFor(workspaceId, registry.pathOf(workspaceId)),
         )
-      // —— S3-S5：计量聚合（usage 事实遍历全部会话 JSONL——含已删除，删除仅索引态） ——
-      case IpcChannel.MeteringSummary:
-        return workspaceMeteringSummary(registry.pathOf(requireString(p.workspaceId, 'workspaceId')), priceProvider)
+      }
+      // —— S3-S5：计量聚合（usage 事实遍历全部会话 JSONL——含已删除，删除仅索引态；scanDirs 聚合） ——
+      case IpcChannel.MeteringSummary: {
+        const workspaceId = requireString(p.workspaceId, 'workspaceId')
+        const root = registry.pathOf(workspaceId)
+        return workspaceMeteringSummary(root, priceProvider, sessionPlanFor(workspaceId, root))
+      }
       // —— S4-S1：插件/MCP 只读装载面（F-D4；装载在会话创建时发生，此处呈现登记与最近状态） ——
       case IpcChannel.PluginsList:
         return { registrations: pluginRegistry.get(), states: lastPluginLoad ?? [] }

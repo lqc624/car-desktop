@@ -18,20 +18,20 @@ import {
   verifyBundle,
   type ExportMeta,
 } from '@lqc123qwe/car-runtime'
-import { assertSafeId, sessionsDirFor } from './sessions.ts'
+import { assertSafeId, type SessionStoragePlan } from './sessions.ts'
 import { probeSeam } from './probe.ts'
 import type { AuditExportResult, AuditReport } from '../shared/ipc-contract.ts'
 
-function sessionFile(workspaceRoot: string, sessionId: string): string {
-  assertSafeId('会话', sessionId)
-  const file = path.join(sessionsDirFor(workspaceRoot), sessionId + '.jsonl')
+/** v0.20 批三：会话文件冻结定位（plan.fileFor 逐级探测——改道后旧会话原地可审计） */
+function sessionFile(sessionId: string, plan: SessionStoragePlan): string {
+  const file = plan.fileFor(sessionId)
   if (!existsSync(file)) throw new Error(`CAR-E-DESKTOP: 会话不存在（${sessionId}）`)
   return file
 }
 
 /** 审计报告：事件全集 + 链校验状态（断链定位到 brokenSeq——审计页可视化数据源） */
-export function sessionAuditReport(workspaceRoot: string, sessionId: string): AuditReport {
-  const file = sessionFile(workspaceRoot, sessionId)
+export function sessionAuditReport(sessionId: string, plan: SessionStoragePlan): AuditReport {
+  const file = sessionFile(sessionId, plan)
   const loaded = loadSessionLog(file)
   return {
     sessionId,
@@ -44,8 +44,8 @@ export function sessionAuditReport(workspaceRoot: string, sessionId: string): Au
 }
 
 /** 取证包导出：断链即中止（内核单点）→ 落盘 → 读回重验（三重） */
-export function exportSessionForensics(workspaceRoot: string, sessionId: string, userDataDir: string): AuditExportResult {
-  const file = sessionFile(workspaceRoot, sessionId)
+export function exportSessionForensics(sessionId: string, userDataDir: string, plan: SessionStoragePlan): AuditExportResult {
+  const file = sessionFile(sessionId, plan)
   const loaded = loadSessionLog(file)
   if (loaded.brokenAt !== null) {
     throw new Error(`CAR-E-DESKTOP: 会话哈希链断裂（brokenAt seq=${loaded.brokenAt}）——中止导出（禁止带病审计包外流）`)

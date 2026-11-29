@@ -38,18 +38,37 @@ export interface ThinkingRow {
   firstSeq: number
 }
 
-export function thinkingRowsFrom(
+/**
+ * v0.20.0：turn 级 thinking 聚合（chip 计数 + 展开面原文——同一次遍历双产出）。
+ * text = 同 turn 各块按链序拼接（一块一事件原文即 payload；空块跳过）。
+ * 展示面纪律：原文仅开关 ON 态的主面折叠块消费（用户显式选择）；OFF 态回到
+ * v0.9.0 掩蔽面（chip 计数 + 审计页跳转）——不落链不持久（渲染提示面纪律延续）。
+ */
+export interface ThinkingTurn extends ThinkingRow {
+  /** 同 turn 全部块拼接原文（链即真值——零新事实源） */
+  text: string
+}
+
+export function thinkingTurnsFrom(
   events: ReadonlyArray<{ kind: string; turnId: string; seq: number; payload: unknown }>,
-): ThinkingRow[] {
-  const rows = new Map<string, ThinkingRow>()
+): ThinkingTurn[] {
+  const rows = new Map<string, ThinkingTurn>()
   for (const e of events) {
     if (e.kind !== 'thinking') continue
     const p = typeof e.payload === 'string' ? e.payload : ''
     if (!p.length) continue
-    const cur = rows.get(e.turnId) ?? { turnId: e.turnId, chars: 0, blocks: 0, firstSeq: e.seq }
+    const cur = rows.get(e.turnId) ?? { turnId: e.turnId, chars: 0, blocks: 0, firstSeq: e.seq, text: '' }
     cur.chars += p.length
     cur.blocks += 1
+    cur.text += p
     rows.set(e.turnId, cur)
   }
   return [...rows.values()]
+}
+
+export function thinkingRowsFrom(
+  events: ReadonlyArray<{ kind: string; turnId: string; seq: number; payload: unknown }>,
+): ThinkingRow[] {
+  // chip 面 = turn 聚合去 text（v0.9.0 形态不变——展开面 ON 态才消费 text）
+  return thinkingTurnsFrom(events).map(({ turnId, chars, blocks, firstSeq }) => ({ turnId, chars, blocks, firstSeq }))
 }

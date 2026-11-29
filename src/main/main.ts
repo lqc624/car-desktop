@@ -22,6 +22,7 @@ import { IpcChannel, IpcPushTopic, type IpcPushTopicName, type ViewerStateDTO, t
 import { isExecutableOpenBlocked } from '../shared/file-preview.ts'
 import { fetchReleases } from './deployInfo.ts'
 import { createBrowserStore } from '../host-core/browserStore.ts'
+import { createSessionStorageStore } from '../host-core/sessionStorageStore.ts'
 import { BROWSER_CDP_PORT } from '../host-core/browserTasks.ts'
 import { clearEvidence, readShotIndex } from '../host-core/evidence.ts'
 
@@ -37,6 +38,9 @@ const browserEnabledAtBoot = browserStore.get().browserEnabled
 if (browserEnabledAtBoot) app.commandLine.appendSwitch('remote-debugging-port', String(BROWSER_CDP_PORT))
 
 const browserTargetFile = (): string => path.join(app.getPath('userData'), 'browser-target.json')
+
+// ── v0.20 批三：会话/日志存储全局数据根（main 与宿主共读 userData/session-storage.json；Set 即时生效于新会话） ──
+const sessionStorageStore = createSessionStorageStore(app.getPath('userData'))
 
 // ── Z-7 反向感知（D-V12-2，0.12.0）：FileViewer 态持面 ─────────────────────────
 // main 是唯一写者（browser-target.json 同款文件交接——host=utilityProcess 不能直调 main）：
@@ -249,6 +253,12 @@ function registerIpc(): void {
     IpcChannel.AuthzRespond,
     (_event, payload: { workspaceId: string; sessionId: string; requestId: string; decision: 'once' | 'session' | 'deny' }) =>
       callHost(IpcChannel.AuthzRespond, payload),
+  )
+  // v0.20.0 提问窗口作答（ask_user——F-P1 教训：preload/main/host 三层 handler 必须成对注册）
+  ipcMain.handle(
+    IpcChannel.QuestionRespond,
+    (_event, payload: { workspaceId: string; sessionId: string; requestId: string; answers: unknown[] }) =>
+      callHost(IpcChannel.QuestionRespond, payload),
   )
   ipcMain.handle(IpcChannel.SessionUsage, (_event, payload: { workspaceId: string; sessionId: string }) =>
     callHost(IpcChannel.SessionUsage, payload),
@@ -508,6 +518,28 @@ function registerIpc(): void {
     clearEvidence(app.getPath('userData'))
     console.error('[main] browser-shots 证据目录已清除（SecurityView 显式动作——审计留痕）')
     return browserStateDTO()
+  })
+  // —— v0.20 批三：会话/日志存储全局数据根（改道仅对新会话生效——存量冻结原地，无需重启；宿主读盘直读同文件） ——
+  ipcMain.handle(IpcChannel.SessionStorageGet, () => sessionStorageStore.get())
+  ipcMain.handle(IpcChannel.SessionStorageSet, (_event, payload: unknown) => {
+    const raw = (payload as { dataRoot?: unknown } | null)?.['dataRoot']
+    if (raw !== null && typeof raw !== 'string') {
+      throw new Error('CAR-E-DESKTOP: 数据根须为绝对路径字符串或 null（恢复默认）')
+    }
+    if (typeof raw === 'string' && !path.isAbsolute(raw.trim())) {
+      throw new Error(`CAR-E-DESKTOP: 数据根必须是绝对路径（收到：${raw.slice(0, 120)}）`)
+    }
+    const next = sessionStorageStore.set({ dataRoot: raw === null ? null : raw })
+    console.error(`[main] 会话/日志数据根已${next.dataRoot === null ? '恢复缺省档（就地 .car/）' : `改道 ${next.dataRoot}`}（存量冻结原地——改道仅对新会话生效）`)
+    return next
+  })
+  ipcMain.handle(IpcChannel.SessionStoragePick, async () => {
+    const picked = await dialog.showOpenDialog({
+      title: '选择会话/日志存储数据根目录',
+      properties: ['openDirectory', 'createDirectory'],
+    })
+    if (picked.canceled || picked.filePaths.length === 0) return null
+    return picked.filePaths[0]
   })
 }
 

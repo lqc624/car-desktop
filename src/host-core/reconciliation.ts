@@ -47,6 +47,24 @@ export interface ChainDiskReconResult {
   warnings: string[]
 }
 
+/**
+ * v0.20 批三：多目录聚合对账（scanDirs——主档 → 历史根 → 缺省档逐目录扫描合并）。
+ * 各目录链文件互斥（每会话文件恰落一档——冻结原地语义），合并 = rows 拼接 / sessions 求和 /
+ * warnings 拼接；目录不可读按 collectChainDiskRecon 单目录容错语义（warnings 显性化）。
+ */
+export function collectChainDiskReconAcross(dirs: readonly string[], workspaceRoot: string): ChainDiskReconResult {
+  const rows: ChainDiskReconRow[] = []
+  const warnings: string[] = []
+  let sessions = 0
+  for (const dir of dirs) {
+    const r = collectChainDiskRecon(dir, workspaceRoot)
+    rows.push(...r.rows)
+    sessions += r.sessions
+    warnings.push(...r.warnings)
+  }
+  return { rows, sessions, warnings }
+}
+
 const norm = (p: string): string => p.replace(/\\/g, '/')
 
 const sha256Of = (s: string): string => createHash('sha256').update(s, 'utf8').digest('hex')

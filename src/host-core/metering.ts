@@ -15,7 +15,7 @@
 import { readdirSync } from 'node:fs'
 import path from 'node:path'
 import { loadSessionLog } from '@lqc123qwe/car-runtime'
-import { readSessionIndex, sessionsDirFor } from './sessions.ts'
+import { readSessionIndex, type SessionStoragePlan } from './sessions.ts'
 
 export interface UsageFact {
   sessionId: string
@@ -337,36 +337,49 @@ function turnKeyOf(tKey: string): string {
   return tKey.slice(idx + 2)
 }
 
-/** 工作区计量汇总：遍历全部会话 JSONL（事实本体——含已删除会话，删除仅索引态） */
-export function workspaceMeteringSummary(workspaceRoot: string, provider: PriceProvider, now = Date.now()): MeteringSummary & { warnings: string[] } {
-  const dir = sessionsDirFor(workspaceRoot)
+/**
+ * 工作区计量汇总：遍历全部会话 JSONL（事实本体——含已删除会话，删除仅索引态）。
+ * v0.20 批三：plan.scanDirs 聚合扫描（主档 → 历史根 → 缺省档——改道后冻结会话计量不漏；
+ * 同名文件以先扫到者为准，与 listSessions 主档优先去重同口径）。
+ */
+export function workspaceMeteringSummary(workspaceRoot: string, provider: PriceProvider, plan: SessionStoragePlan, now = Date.now()): MeteringSummary & { warnings: string[] } {
   const facts: UsageFact[] = []
   const toolsByTurn = new Map<string, string[]>()
   let turnEndCount = 0
   let usageMissingTurns = 0
   const warnings: string[] = []
-  let files: string[] = []
-  try {
-    files = readdirSync(dir).filter((f) => f.endsWith('.jsonl'))
-  } catch {
-    return { ...summarizeFacts([], toolsByTurn, 0, provider, now), warnings }
-  }
-  for (const f of files) {
-    const sessionId = f.slice(0, -'.jsonl'.length)
+  const seen = new Set<string>()
+  let scanned = false
+  for (const dir of plan.scanDirs) {
+    let files: string[] = []
     try {
-      const loaded = loadSessionLog(path.join(dir, f))
-      const r = factsFromEvents(loaded.log.events, sessionId)
-      facts.push(...r.facts)
-      for (const [turnId, tools] of r.toolsByTurn) {
-        const merged = toolsByTurn.get(turnId) ?? []
-        for (const t of tools) if (!merged.includes(t)) merged.push(t)
-        toolsByTurn.set(turnId, merged)
-      }
-      turnEndCount += r.turnEndCount
-      usageMissingTurns += r.usageMissingTurns
-    } catch (err) {
-      warnings.push(`会话 ${sessionId} 解析失败跳过：${err instanceof Error ? err.message : err}`)
+      files = readdirSync(dir).filter((f) => f.endsWith('.jsonl'))
+    } catch {
+      continue
     }
+    scanned = true
+    for (const f of files) {
+      const sessionId = f.slice(0, -'.jsonl'.length)
+      if (seen.has(sessionId)) continue
+      seen.add(sessionId)
+      try {
+        const loaded = loadSessionLog(path.join(dir, f))
+        const r = factsFromEvents(loaded.log.events, sessionId)
+        facts.push(...r.facts)
+        for (const [turnId, tools] of r.toolsByTurn) {
+          const merged = toolsByTurn.get(turnId) ?? []
+          for (const t of tools) if (!merged.includes(t)) merged.push(t)
+          toolsByTurn.set(turnId, merged)
+        }
+        turnEndCount += r.turnEndCount
+        usageMissingTurns += r.usageMissingTurns
+      } catch (err) {
+        warnings.push(`会话 ${sessionId} 解析失败跳过：${err instanceof Error ? err.message : err}`)
+      }
+    }
+  }
+  if (!scanned) {
+    return { ...summarizeFacts([], toolsByTurn, 0, provider, now), warnings }
   }
   // C5（DB-5）：谱系面（session-index forkedFrom——与 session:list 同源；索引未见会话 = main）
   const idx = readSessionIndex(workspaceRoot)

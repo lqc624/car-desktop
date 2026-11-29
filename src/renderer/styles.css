@@ -608,20 +608,30 @@ body {
 .chat-input { align-items: center; }
 .input-cluster { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
 .cluster-item { display: flex; align-items: center; }
-.ctx-ring {
-  border: 0;
-  background: transparent;
-  cursor: pointer;
-  padding: 2px;
-  border-radius: 50%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-.ctx-ring:hover { background: var(--bg); }
+/* 上下文用量片（圆环 + 读数一体——读数免点击可见；无窗口声明回退 token 真值，D-C5） */
+.ctx-chip { display: inline-flex; align-items: center; gap: 6px; }
+.ctx-chip svg { flex: none; }
+.ctx-chip-num { font-weight: 600; }
+.pill.hot { border-color: var(--danger, #d24949); }
+/* 会话模型片（长 id 截断 + 思考程度徽标） */
+.model-chip { max-width: 240px; }
+.model-chip-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.model-chip-effort { flex: none; font-size: 10px; line-height: 14px; padding: 0 5px; border: 1px solid currentColor; border-radius: 99px; color: var(--accent, #5e6ad2); }
+.model-chip-caret { flex: none; opacity: 0.7; }
 .ctx-up { position: absolute; bottom: calc(100% + 8px); left: 0; z-index: 30; display: flex; flex-direction: column; gap: 4px; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; min-width: 320px; box-shadow: 0 12px 32px rgba(20, 20, 40, 0.16); font-size: 12px; color: var(--text-2); }
 /* 上下文面板浮动位（锚 .chat 右下——输入区上方弹出） */
 .ctx-float { left: auto; right: 16px; bottom: 64px; max-height: 56vh; overflow-y: auto; min-width: 380px; }
+/* 上下文明细弹层：表头 + 分节 + 标签/数值对齐 */
+.ctx-float .cp-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.ctx-float .cp-head b { font-size: 16px; font-variant-numeric: tabular-nums; }
+.ctx-float .cp-note { font-size: 11px; }
+.ctx-float .cp-sec { font-size: 11px; color: var(--text-3, #8a8a94); letter-spacing: 0.06em; border-top: 1px solid var(--border, #e4e4ea); margin-top: 8px; padding-top: 8px; }
+.ctx-float .cp-sec:first-of-type { border-top: 0; margin-top: 2px; padding-top: 0; }
+.ctx-float .cp-row { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; }
+.ctx-float .cp-row span { color: var(--text-3, #8a8a94); }
+.ctx-float .cp-row b { font-weight: 600; white-space: nowrap; text-align: right; }
+.ctx-segbar { height: 6px; border-radius: 999px; background: var(--line, #2a2f3a); overflow: hidden; }
+.ctx-segbar i { display: block; height: 100%; border-radius: 999px; }
 .model-menu { right: 0; left: auto; min-width: 340px; max-height: 60vh; overflow-y: auto; }
 .mm-search { width: 100%; border: 1px solid var(--border); border-radius: 6px; padding: 5px 8px; font-size: 12px; font-family: inherit; margin-bottom: 4px; }
 .mm-default { font-size: 11px; color: var(--text-2); padding: 2px 0 6px; }
@@ -835,6 +845,69 @@ body {
   animation: stream-blink 0.9s steps(2, start) infinite;
 }
 @keyframes stream-blink { to { visibility: hidden; } }
+
+/* v0.20.0：回合后思考块（开关 ON 态——折叠头计数 + 展开原文滚动区；展开态为渲染层 UI 态不落链） */
+.think-block .think-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 1px 10px;
+  margin: -2px 0 2px -6px;
+  border: 1px solid rgba(138, 143, 152, 0.35);
+  border-radius: 999px;
+  background: rgba(138, 143, 152, 0.08);
+  color: var(--dim, #8a8f98);
+  font-size: 12px;
+  cursor: pointer;
+}
+.think-block .think-head:hover { background: rgba(138, 143, 152, 0.16); }
+.think-block .think-caret { font-size: 10px; }
+.think-block .think-body {
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  max-height: 16em;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 12px;
+  font-style: italic;
+  color: var(--dim, #8a8f98);
+  background: rgba(138, 143, 152, 0.07);
+  border-radius: 8px;
+}
+
+/* v0.20.0：待办面板（todo_write 链投影——复用 subagent-panel 骨架；状态记号三态着色） */
+.todo-row .todo-mark { width: 16px; text-align: center; flex: none; }
+.todo-row .todo-mark.done { color: var(--ok, #2e9e5b); font-weight: 700; }
+.todo-row .todo-mark.in_progress { color: var(--accent, #5e6ad2); font-weight: 700; }
+.todo-row .todo-mark.pending { color: var(--dim, #8a8f98); }
+.todo-row .todo-done-text { color: var(--dim, #8a8f98); text-decoration: line-through; }
+.todo-row.todo-in_progress .sp-task { color: var(--accent, #5e6ad2); }
+
+/* v0.20.0：提问窗口卡（ask_user 内联卡——.authz 同族骨架；逐问作答区 + 选项 chips + 预览对比框） */
+.ask-card .ask-q { margin: 10px 0; padding: 10px 12px; border: 1px solid rgba(127, 127, 127, 0.25); border-radius: 10px; }
+.ask-card .ask-q.answered { border-color: rgba(46, 158, 91, 0.45); }
+.ask-card .ask-q-head { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; flex-wrap: wrap; }
+.ask-card .ask-header { font-size: 11px; font-weight: 700; color: var(--accent, #5e6ad2); background: var(--accent-soft, #eeeefb); border-radius: 999px; padding: 1px 9px; flex: none; }
+.ask-card .ask-q-text { font-weight: 600; flex: 1; min-width: 200px; }
+.ask-card .ask-opts { display: flex; flex-direction: column; gap: 6px; }
+.ask-card .ask-opt {
+  display: flex; align-items: baseline; gap: 8px; text-align: left;
+  padding: 6px 10px; border: 1px solid rgba(127, 127, 127, 0.3); border-radius: 8px;
+  background: transparent; cursor: pointer; font-size: 13px;
+}
+.ask-card .ask-opt:hover { background: rgba(127, 127, 127, 0.08); }
+.ask-card .ask-opt.on { border-color: var(--accent, #5e6ad2); background: var(--accent-soft, #eeeefb); }
+.ask-card .ask-opt .ask-mark { flex: none; }
+.ask-card .ask-opt .ask-label { font-weight: 600; flex: none; }
+.ask-card .ask-opt small { color: var(--dim, #8a8f98); font-size: 11px; }
+.ask-card .ask-preview {
+  margin: 8px 0 0; padding: 8px 10px; max-height: 14em; overflow-y: auto;
+  font-size: 12px; white-space: pre-wrap; word-break: break-word;
+  background: rgba(127, 127, 127, 0.07); border-radius: 8px;
+}
+.ask-card .ask-other { width: 100%; margin-top: 6px; padding: 5px 8px; font-size: 12px; border: 1px solid rgba(127, 127, 127, 0.3); border-radius: 6px; background: transparent; color: inherit; }
+.ask-card .ask-note { border-style: dashed; }
 
 /* ── T-FV：文件查看器（原型 fv-mask 复刻——全屏遮罩 z-index 100；现役 30 只用于锚定浮层） ── */
 .fv-mask { position: fixed; inset: 0; background: rgba(23, 23, 28, 0.45); z-index: 100; display: flex; align-items: center; justify-content: center; }

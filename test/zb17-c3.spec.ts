@@ -2,8 +2,9 @@
  * zb17 · C3（WB-1 readonly 策略声明面裁剪）行为测试（SessionHandle 直构单元 + 宿主 E2E）
  *
  * 判据：
- *  - 面断言：default 全量 → readonly 仅 readonly 声明（fs_read 保留，write 面藏）→ 切回恢复
- *    原列表（原位裁/恢复——引用稳定 = 活引用语义不破，R-DRILL-1 纪律）；
+ *  - 面断言：default 全量 → readonly 仅 readonly 声明（fs_read + todo_write 保留〔v0.20.0
+ *    工作记忆面〕，write 面藏）→ 切回恢复原列表（原位裁/恢复——引用稳定 = 活引用语义不破，
+ *    R-DRILL-1 纪律）；
  *  - 出生即 readonly（securitySettings 默认值）= 面裁剪立即生效；
  *  - E2E：readonly 下 bash_run = authorization-denied（BT-3 同判据——执行注册表全量，门保留
  *    实证）+ readonly 下 fs_read 通路不受影响 + 切回 default 后写工具恢复可用。
@@ -54,8 +55,10 @@ test('C3·面断言：default 全量 → readonly 仅 readonly 声明（原位�
   // 活引用捕获（attachRuntimeModel 形态复刻——toolDefs 是同一数组引用）
   const liveRef = h.tools
   h.setPolicy('readonly')
-  assert.deepEqual(namesOf(h), ['fs_read'], 'readonly = 仅 readonly 声明（write 面藏）')
-  assert.equal(liveRef.length, 1, '原位裁剪——捕获引用同步可见（活引用语义保持）')
+  // v0.20.0：readonly 保留面 = fs_read + todo_write + ask_user（工作记忆 + 用户交互面——零用户
+  // 资产触达 readonly 声明；授权放行走 ⓪⁼ 分支，write 声明面仍全藏）
+  assert.deepEqual(namesOf(h), ['fs_read', 'todo_write', 'ask_user'], 'readonly = 仅 readonly 声明（write 面藏；todo/ask 保留面）')
+  assert.equal(liveRef.length, 3, '原位裁剪——捕获引用同步可见（活引用语义保持）')
   h.setPolicy('default')
   assert.deepEqual(namesOf(h), before, '切回恢复原列表（保序）')
   assert.equal(h.tools, liveRef, '数组引用恒等（禁换新数组——R-DRILL-1 纪律）')
@@ -63,7 +66,7 @@ test('C3·面断言：default 全量 → readonly 仅 readonly 声明（原位�
 
 test('C3·出生即 readonly：面裁剪立即生效（securitySettings 默认值路径）', () => {
   const h = makeHandle(tmpDir('ud2'), 'readonly')
-  assert.deepEqual(namesOf(h), ['fs_read'], '出生即 readonly = 面藏即时生效')
+  assert.deepEqual(namesOf(h), ['fs_read', 'todo_write', 'ask_user'], '出生即 readonly = 面藏即时生效（todo/ask 保留面）')
   h.setPolicy('default')
   assert.ok(namesOf(h).includes('fs_write'), '切回恢复')
 })
