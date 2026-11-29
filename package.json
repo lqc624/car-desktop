@@ -35,7 +35,6 @@
       "**/node_modules/koffi/**"
     ],
     "win": {
-      "publisherName": "yicaifeng",
       "target": [
         {
           "target": "nsis",
