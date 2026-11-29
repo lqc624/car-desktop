@@ -13,6 +13,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react'
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
+import { MdBody } from './MdBody'
 import {
   classifyPreviewFile,
   extOf,
@@ -101,7 +102,7 @@ function PreviewBody({ data, path }: { data: FilePreviewResultDTO; path: string 
     return (
       <div>
         {noteLine}
-        <div className="fv-md" dangerouslySetInnerHTML={{ __html: html }} />
+        <MdBody className="fv-md" html={html} />
       </div>
     )
   }

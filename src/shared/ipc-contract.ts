@@ -82,11 +82,15 @@ export const IpcChannel = {
   WikiPageRefRemove: 'wikiPageRef:remove',
   /** 撤销引用（remove 补偿事件落链） */
   CapabilityRefRemove: 'capability:ref-remove',
-  /** SKILL.md 导入：系统文件选择器（多选 .md；用户取消 = null；main 侧 dialog，同 AttachmentPick 先例） */
+  /** SKILL.md 导入：系统文件选择器（多选 .md；用户取消 = null；main 侧 dialog，同 AttachmentPick 先例）。
+   * M-8（安全复核 2026-11-29 P0）：返回 dialog 交接令牌 + 文件清单——路径不再经渲染层回传宿主，
+   * import/preview 只收令牌（main 侧解析为真实路径），模型面无法指定任意路径读文件 */
   CapabilityImportPick: 'capability:import-pick',
-  /** SKILL.md 导入：逐文件解析→写盘→capability/write 叙事（imported:true）；逐文件结果 fail-visible */
+  /** SKILL.md 导入：逐文件解析→写盘→capability/write 叙事（imported:true）；逐文件结果 fail-visible。
+   * M-8：paths 参数退役——只收 pick 交接令牌 */
   CapabilityImport: 'capability:import',
-  /** C4 导入向导（先收集后计划）：只读预览——解析 + id 冲突预测，零写盘零落链（执行仍走 CapabilityImport） */
+  /** C4 导入向导（先收集后计划）：只读预览——解析 + id 冲突预测，零写盘零落链（执行仍走 CapabilityImport）。
+   * M-8：paths 参数退役——只收 pick 交接令牌 */
   CapabilityImportPreview: 'capability:import-preview',
   // —— C1：工具源热更新（W-4 last-good 快照——缺省关 D-V10-2；能力库读径即热无需此面） ——
   /** 热更新状态面（enabled/degraded/lastCommitAt/loadErrors/watching） */
@@ -191,6 +195,9 @@ export const IpcChannel = {
   SessionSetPolicy: 'session:set-policy',
   /** 打开备份目录（main 侧 shell 能力——同 workspace:pick 先例，不入宿主 dispatch） */
   BackupOpenDir: 'backup:open-dir',
+  /** H-1（安全复核 2026-11-29 P0）：外链打开（main 侧 shell.openExternal——仅 http/https；主窗口
+   *  will-navigate/setWindowOpenHandler 全拦后，渲染层 markdown 链接唯一出口走本通道） */
+  OpenExternalUrl: 'app:open-external-url',
   // —— S3-S4：审计报告 + 取证包导出（链校验单一权威在内核载入面——D-S3-6） ——
   /** 审计报告：事件全集 + 链校验状态（断链定位 brokenAt） */
   AuditReport: 'audit:report',
@@ -202,6 +209,8 @@ export const IpcChannel = {
   // —— S4-S1：插件/MCP 只读装载面（F-D4；授权门经工具调用留痕） ——
   /** 插件登记清单 + 最近装载状态 */
   PluginsList: 'plugins:list',
+  /** H-3（安全复核 2026-11-29 P1）：插件文件选择器（main 侧 dialog——路径源收口为用户显式选取） */
+  PluginsPick: 'plugins:pick',
   /** 登记插件（file + manifest；装载在下次会话创建时发生） */
   PluginsAdd: 'plugins:add',
   PluginsRemove: 'plugins:remove',
@@ -577,6 +586,12 @@ export interface CapabilityImportResult {
   results: CapabilityImportResultRow[]
 }
 
+/** M-8：dialog 交接令牌（pick 产物——main 侧持有 path↔token 映射；渲染层只见 token + 展示用清单） */
+export interface CapabilityImportPickResult {
+  token: string
+  files: string[]
+}
+
 /** C4 导入向导预览行（只读——冲突预测 = 盘上已有 id 时带 suffix，执行时以实际消解为准） */
 export interface CapabilityImportPreviewRow {
   file: string
@@ -918,6 +933,13 @@ export interface SessionSetPolicyRequest {
 }
 
 // ── 插件/MCP 装载面 + doctor/端点（S4） ──
+/** 登记行（H-3 指纹钉：sha256 = 登记时入口文件字节——装载时重算比对，不一致拒绝） */
+export interface PluginRegistrationDTO {
+  id: string
+  file: string
+  manifest: unknown
+  sha256: string
+}
 export interface PluginStateDTO {
   id: string
   name: string | null
@@ -1129,8 +1151,8 @@ export interface IpcRequestMap {
   [IpcChannel.WikiPageRefAdd]: { workspaceId: string; sessionId: string; pageId: string }
   [IpcChannel.WikiPageRefRemove]: { workspaceId: string; sessionId: string; pageId: string }
   [IpcChannel.CapabilityImportPick]: undefined
-  [IpcChannel.CapabilityImport]: { workspaceId: string; sessionId: string; paths: string[] }
-  [IpcChannel.CapabilityImportPreview]: { workspaceId: string; sessionId: string; paths: string[] }
+  [IpcChannel.CapabilityImport]: { workspaceId: string; sessionId: string; token: string }
+  [IpcChannel.CapabilityImportPreview]: { workspaceId: string; sessionId: string; token: string }
   [IpcChannel.ToolSourceHotGet]: undefined
   [IpcChannel.ToolSourceHotSet]: { enabled: boolean }
   [IpcChannel.BrowserGet]: undefined
@@ -1161,10 +1183,12 @@ export interface IpcRequestMap {
   [IpcChannel.SecuritySettingsSet]: { patch: SecuritySettingsPatch }
   [IpcChannel.SessionSetPolicy]: SessionSetPolicyRequest
   [IpcChannel.BackupOpenDir]: undefined
+  [IpcChannel.OpenExternalUrl]: { url: string }
   [IpcChannel.AuditReport]: { workspaceId: string; sessionId: string }
   [IpcChannel.AuditExport]: { workspaceId: string; sessionId: string }
   [IpcChannel.MeteringSummary]: { workspaceId: string }
   [IpcChannel.PluginsList]: undefined
+  [IpcChannel.PluginsPick]: undefined
   [IpcChannel.PluginsAdd]: { file: string; manifest: { name: string; version: string } }
   [IpcChannel.PluginsRemove]: { id: string }
   [IpcChannel.McpList]: { workspaceId: string }
@@ -1265,12 +1289,12 @@ export interface CarBridge {
   wikiPageRefAdd(workspaceId: string, sessionId: string, pageId: string): Promise<void>
   wikiPageRefRemove(workspaceId: string, sessionId: string, pageId: string): Promise<void>
   // —— SKILL.md 导入互认（能力库视图导入入口） ——
-  /** 系统文件选择器（多选 .md；用户取消 = null） */
-  capabilityImportPick(): Promise<string[] | null>
-  /** 逐文件解析→写盘→capability/write 叙事（imported:true）；逐文件结果 fail-visible */
-  capabilityImport(workspaceId: string, sessionId: string, paths: string[]): Promise<CapabilityImportResult>
-  /** C4 导入向导：只读预览（解析 + id 冲突预测——零写盘零落链；执行走 capabilityImport） */
-  capabilityImportPreview(workspaceId: string, sessionId: string, paths: string[]): Promise<CapabilityImportPreview>
+  /** 系统文件选择器（多选 .md；用户取消 = null）；M-8：返回 main 侧 dialog 交接令牌 + 展示用清单 */
+  capabilityImportPick(): Promise<CapabilityImportPickResult | null>
+  /** 逐文件解析→写盘→capability/write 叙事（imported:true）；逐文件结果 fail-visible；M-8：只收 pick 令牌 */
+  capabilityImport(workspaceId: string, sessionId: string, token: string): Promise<CapabilityImportResult>
+  /** C4 导入向导：只读预览（解析 + id 冲突预测——零写盘零落链；执行走 capabilityImport）；M-8：只收 pick 令牌 */
+  capabilityImportPreview(workspaceId: string, sessionId: string, token: string): Promise<CapabilityImportPreview>
   // —— C1：工具源热更新（缺省关 D-V10-2；Set 即时生效） ——
   toolSourceHotGet(): Promise<ToolSourceHotStateDTO>
   toolSourceHotSet(enabled: boolean): Promise<ToolSourceHotStateDTO>
@@ -1322,10 +1346,13 @@ export interface CarBridge {
   securitySettingsSet(patch: SecuritySettingsPatch): Promise<SecuritySettings>
   setSessionPolicy(workspaceId: string, sessionId: string, policy: SessionPolicyDTO): Promise<{ ok: boolean; policy: SessionPolicyDTO }>
   openBackupDir(): Promise<{ ok: boolean; error?: string }>
-  // —— S4：插件/MCP 装载面（只读呈现） ——
-  pluginsList(): Promise<{ registrations: Array<{ id: string; file: string; manifest: unknown }>; states: PluginStateDTO[] }>
-  pluginsAdd(file: string, manifest: { name: string; version: string }): Promise<{ registrations: Array<{ id: string; file: string; manifest: unknown }>; states: PluginStateDTO[] }>
-  pluginsRemove(id: string): Promise<{ registrations: Array<{ id: string; file: string; manifest: unknown }>; states: PluginStateDTO[] }>
+  /** H-1：外链打开（main 侧 shell.openExternal——仅 http/https；主窗口导航全拦后的唯一出口） */
+  openExternalUrl(url: string): Promise<{ ok: boolean; error?: string }>
+  // —— S4：插件/MCP 装载面（只读呈现）；H-3：pick = main 侧 dialog；登记行带指纹钉 ——
+  pluginsPick(): Promise<string | null>
+  pluginsList(): Promise<{ registrations: PluginRegistrationDTO[]; states: PluginStateDTO[] }>
+  pluginsAdd(file: string, manifest: { name: string; version: string }): Promise<{ registrations: PluginRegistrationDTO[]; states: PluginStateDTO[] }>
+  pluginsRemove(id: string): Promise<{ registrations: PluginRegistrationDTO[]; states: PluginStateDTO[] }>
   mcpList(workspaceId: string): Promise<{ states: McpServerStateDTO[]; tools: Array<{ name: string; declaredSideEffect: 'readonly' | 'write' }> }>
   // —— S4-S2：doctor / 模型元数据 / 自定义端点 ——
   doctorRun(workspaceId?: string): Promise<{ rows: DoctorRowDTO[] }>

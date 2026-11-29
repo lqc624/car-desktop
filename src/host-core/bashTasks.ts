@@ -9,12 +9,16 @@
  *    命令安全规则面 = WB-5（v0.19 C2 已接：commandSecurity 引擎 deny/ask 三档清单 + authorize ⓪⁴
  *    确认门；本文件承担执行侧 deny re-check 纵深兜底——原「S4 待接」注记销号）；
  *  - **落链叙事 = 父链 system kind + payload.type**（EventKind 零新增，subagent/* 同款先例）：
- *    `bash/start {taskId, command, cwd}` 先落（孤儿口径同 spawn——崩溃于启动即孤链可收割）；
+ *    `bash/start {taskId, command, cwd}` 先落（孤儿口径同 spawn——崩溃于启动即孤链可收割；
+ *    M-10 安全复核 2026-11-29 P1：command 过 redact 后落链 + meta.secretsRedacted 计数——
+ *    K-FS-4「链上不得进密钥原文」在 bash/start 通路兑现；授权卡面为内存态原文，与链面分立）；
  *    `bash/exit {taskId, exitCode, durationMs, outputBytes, stopped?}` 进程 close 落；
  *    `bash/kill {taskId, reason}` 终止信号落。**输出内容不进链**（可能含密钥/超量）——
  *    读取面 bash:output 过内核 redact()（K-FS-4）后返回尾部窗口；
  *  - **护栏 fail-visible**：并发 ≤4（CAR-E-BASH-CONC）/ command ≤2000 字符 / cwd 必须在
  *    工作区内（词法解析，fsReadTool 兜底同口径）/ 输出环形缓冲 512KB 尾部语义；
+ *  - **H-4（安全复核 2026-11-29 P1）**：spawn env = 白名单（./childEnv.ts buildChildEnv——
+ *    不再整继承 process.env，端点 Key 等机密不出进程边界）；
  *  - **孤儿收割**：宿主重启后链上 bash/start 无对应 exit/kill = 死进程——attach 时补
  *    `bash/exit {stopped:true, note:'宿主重启收割'}`（K2 recoverChildSessions 补记先例），
  *    防派生行态永挂「运行中」；
@@ -22,15 +26,21 @@
  *    事件以 stopped:true 收口。级联：abortTurn → abortAll（turn 中断杀全部任务）/ close → closeAll。
  */
 import { spawn, type ChildProcess } from 'node:child_process'
+import { StringDecoder } from 'node:string_decoder'
 import { isAbsolute, relative, resolve } from 'node:path'
 import { redact, type SessionLog } from '@lqc123qwe/car-runtime'
+import { buildChildEnv } from './childEnv.ts'
 import type { CommandSecurityEngine } from './commandSecurity.ts'
 import type { HostToolDef } from './types.ts'
 
 /** Q-BT 护栏参数（首版常量；car.config 化 = 后备候选） */
 export const BASH_MAX_CONCURRENT = 4
+/** L-1（安全复核 2026-11-29 低危）：全局并发帽——per-session 帽在多会话 × 子代理下叠加（4×N），全局封顶 */
+export const BASH_GLOBAL_MAX_CONCURRENT = 16
 export const BASH_COMMAND_MAX_CHARS = 2000
 export const BASH_OUTPUT_CAP = 512 * 1024
+/** L-1：后台任务最长存活时间（0 = 不限）——无界存活 = 孤儿进程面 */
+export const BASH_TASK_MAX_LIFETIME_MS = 30 * 60_000
 
 export interface BashOutputResult {
   taskId: string
@@ -54,6 +64,8 @@ export interface BashManagerDeps {
   /** WB-5（v0.19 C2）：命令安全引擎（执行侧 deny re-check 纵深兜底——authorize ⓪⁴ 门拦为主层；
    *  缺省 = 无引擎不拦（测试形态）） */
   commandSecurity?: CommandSecurityEngine
+  /** L-1：后台任务最长存活 ms（超限 = 树杀 + bash/kill 落链；0 = 不限；缺省 BASH_TASK_MAX_LIFETIME_MS） */
+  lifetimeMs?: number
 }
 
 interface TaskEntry {
@@ -70,7 +82,14 @@ interface TaskEntry {
   /** 环形缓冲（尾部语义——超上限从头部截除） */
   chunks: string[]
   bytes: number
+  /** L-1：多字节字符跨 chunk 边界的解码头（逐 chunk toString 切断 utf8 序列面收口） */
+  decoder: StringDecoder
+  /** L-1：最长存活计时器（close/kill 收口清除） */
+  lifetimeTimer: ReturnType<typeof setTimeout> | null
 }
+
+/** L-1：全局并发计数（跨 BashTaskManager 实例——多会话 × 子代理叠加面的全局封顶） */
+let globalActive = 0
 
 export class BashTaskManager {
   private readonly tasks = new Map<string, TaskEntry>()
@@ -125,6 +144,10 @@ export class BashTaskManager {
     if (active >= BASH_MAX_CONCURRENT) {
       throw new Error(`CAR-E-BASH-CONC: 后台任务并发超上限（${active} ≥ ${BASH_MAX_CONCURRENT}）——先等待或停止既有任务`)
     }
+    // L-1：全局并发帽（多会话 × 子代理叠加面——全局封顶 fail-visible）
+    if (globalActive >= BASH_GLOBAL_MAX_CONCURRENT) {
+      throw new Error(`CAR-E-BASH-CONC: 全局后台任务并发超上限（${globalActive} ≥ ${BASH_GLOBAL_MAX_CONCURRENT}）——L-1 多会话叠加封顶`)
+    }
     // cwd 词法校验（fsReadTool 兜底同口径）：工作区内相对路径或绝对路径，越界 fail-visible
     const cwd = cwdArg ? (isAbsolute(cwdArg) ? cwdArg : resolve(this.deps.workspaceRoot, cwdArg)) : this.deps.workspaceRoot
     const rel = relative(resolve(this.deps.workspaceRoot), resolve(cwd))
@@ -136,12 +159,29 @@ export class BashTaskManager {
     const hard = this.deps.commandSecurity?.hardReject(command)
     if (hard) throw new Error(hard)
     const taskId = 'BK-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 6)
+    // M-10（安全复核 2026-11-29 P1）：链面命令脱敏（零命中 = meta 缺省逐字节不变；
+    // 授权卡/执行面 = 内存态原文——链即真值但链不存密钥原文，K-FS-4）
+    const cmdRedacted = redact(command)
     // bash/start 先落链（subagent/spawn 孤儿口径：崩溃于其后 = 孤儿可收割）
-    this.deps.parentLog.append('runtime', 'system', 'session', { type: 'bash/start', taskId, command, cwd })
+    this.deps.parentLog.append(
+      'runtime', 'system', 'session',
+      { type: 'bash/start', taskId, command: cmdRedacted.redacted, cwd },
+      cmdRedacted.redactedCount > 0 ? { secretsRedacted: cmdRedacted.redactedCount } : undefined,
+    )
+    // H-4：子进程环境 = 白名单（端点 Key 等机密不出进程边界——复核 H-4 继承面收口）
+    const childEnv = buildChildEnv()
     const isWin = process.platform === 'win32'
-    const child = isWin
-      ? spawn(process.env['ComSpec'] ?? 'cmd.exe', ['/d', '/s', '/c', command], { cwd, windowsHide: true })
-      : spawn('/bin/sh', ['-c', command], { cwd })
+    // L-2（安全复核 2026-11-29 低危）：spawn shell 形态——Node 对 shell 选项走
+    // windowsVerbatimArguments（命令串原样交 /d /s /c——手工 argv 形态下 Node 把内部
+    // `"` 转义成 \" 的 cmd 语义漂移面收口）；posix detached = 进程组（L-1 树杀前提）
+    const child = spawn(command, {
+      cwd,
+      windowsHide: true,
+      env: childEnv,
+      shell: isWin ? (process.env['ComSpec'] ?? 'cmd.exe') : '/bin/sh',
+      ...(isWin ? {} : { detached: true }),
+    })
+    const decoder = new StringDecoder('utf8')
     const entry: TaskEntry = {
       taskId,
       command,
@@ -155,12 +195,26 @@ export class BashTaskManager {
       outputBytes: 0,
       chunks: [],
       bytes: 0,
+      decoder,
+      lifetimeTimer: null,
     }
     this.tasks.set(taskId, entry)
+    globalActive++
+    // L-1：最长存活时间（超限 = 树杀 + bash/kill 落链——无界存活孤儿面收口；0 = 不限）
+    const lifetimeMs = this.deps.lifetimeMs ?? BASH_TASK_MAX_LIFETIME_MS
+    if (lifetimeMs > 0) {
+      entry.lifetimeTimer = setTimeout(() => {
+        if (entry.finished) return
+        try {
+          this.kill(taskId, `max-lifetime exceeded（${lifetimeMs}ms——L-1 后台任务最长存活收口）`)
+        } catch { /* 已收口——竞态容错 */ }
+      }, lifetimeMs)
+    }
     const onChunk = (d: Buffer): void => {
       if (entry.finished) return
       entry.outputBytes += d.length
-      entry.chunks.push(d.toString('utf8'))
+      // L-1：StringDecoder 解码头——utf8 多字节序列跨 chunk 边界不再被切断成替换符
+      entry.chunks.push(decoder.write(d))
       entry.bytes += d.length
       while (entry.bytes > BASH_OUTPUT_CAP && entry.chunks.length > 1) {
         const drop = entry.chunks.shift()!
@@ -171,6 +225,11 @@ export class BashTaskManager {
     child.stderr?.on('data', onChunk)
     child.on('close', (code) => {
       entry.finished = true
+      if (entry.lifetimeTimer) clearTimeout(entry.lifetimeTimer)
+      globalActive = Math.max(0, globalActive - 1)
+      // L-1：解码器收口 flush（驻留的部分多字节序列落定）
+      const tail = decoder.end()
+      if (tail) entry.chunks.push(tail)
       entry.exitCode = typeof code === 'number' ? code : null
       if (entry.killed) entry.stopped = true
       // bash/exit 落链（输出内容不进链——outputBytes 为唯一体量事实）
@@ -215,9 +274,14 @@ export class BashTaskManager {
     this.deps.parentLog.append('runtime', 'system', 'session', { type: 'bash/kill', taskId, reason })
     if (process.platform === 'win32' && t.child.pid) {
       // 子进程树可能派生孙进程——taskkill /t 树杀（child.kill 只杀 shell 本体）
-      spawn('taskkill', ['/pid', String(t.child.pid), '/t', '/f'], { windowsHide: true })
+      spawn('taskkill', ['/pid', String(t.child.pid), '/t', '/f'], { windowsHide: true, env: buildChildEnv() })
     } else {
-      t.child.kill('SIGTERM')
+      // L-1：posix detached 进程组树杀（child.kill 只杀 shell 本体——孙进程残留面收口）
+      try {
+        process.kill(-t.child.pid!, 'SIGTERM')
+      } catch {
+        try { t.child.kill('SIGTERM') } catch { /* 已退——收口容错 */ }
+      }
     }
     return { ok: true, taskId, note: '已发终止信号——进程树终止后以 bash/exit(stopped) 收口' }
   }

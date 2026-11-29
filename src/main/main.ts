@@ -13,13 +13,14 @@
  * webContents.send，主题白名单 = IpcPushTopic）。
  */
 import { app, BrowserWindow, dialog, ipcMain, shell, session, utilityProcess } from 'electron'
-import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { activateEndpoint, clearEndpoint, listEndpoints, loadEndpointMeta, removeEndpoint, revealEndpointKey, saveEndpoint } from './credentials.ts'
 import { checkForUpdates, downloadUpdate, initUpdater, installUpdate, openReleases } from './updater.ts'
-import { IpcChannel, IpcPushTopic, type IpcPushTopicName, type ViewerStateDTO, type WorkspaceInfo } from '../shared/ipc-contract.ts'
-import { isExecutableOpenBlocked } from '../shared/file-preview.ts'
+import { IpcChannel, IpcPushTopic, type IpcChannelName, type IpcPushTopicName, type ViewerStateDTO, type WorkspaceInfo, type CapabilityImportPickResult } from '../shared/ipc-contract.ts'
+import { isOpenableInBrowser, isExecutableOpenBlocked } from '../shared/file-preview.ts'
 import { fetchReleases } from './deployInfo.ts'
 import { createBrowserStore } from '../host-core/browserStore.ts'
 import { createSessionStorageStore } from '../host-core/sessionStorageStore.ts'
@@ -27,6 +28,16 @@ import { BROWSER_CDP_PORT } from '../host-core/browserTasks.ts'
 import { clearEvidence, readShotIndex } from '../host-core/evidence.ts'
 
 const HOST_TIMEOUT_MS = 20_000
+// M-14（安全复核 2026-11-29 P2）：慢通道超时覆盖（审计包导出/记忆进化/计量聚合/doctor/
+// RepoWiki 导出——20s 全局恒值会丢弃仍在执行的慢结果：用户看到失败但副作用已发生）。
+// 注记：超时仅拒收在途响应，宿主侧继续执行至收口（宿主取消协议 = 后续批登记）。
+const HOST_TIMEOUT_OVERRIDES: Partial<Record<IpcChannelName, number>> = {
+  [IpcChannel.AuditExport]: 120_000,
+  [IpcChannel.MemoryEvolve]: 180_000,
+  [IpcChannel.MeteringSummary]: 60_000,
+  [IpcChannel.DoctorRun]: 120_000,
+  [IpcChannel.RepoWikiExport]: 120_000,
+}
 
 // 验收缝：CAR_USER_DATA_OVERRIDE = 隔离 userData（终验/多实例并行——正式形态不设置走默认档）
 if (process.env.CAR_USER_DATA_OVERRIDE) app.setPath('userData', process.env.CAR_USER_DATA_OVERRIDE)
@@ -34,13 +45,72 @@ if (process.env.CAR_USER_DATA_OVERRIDE) app.setPath('userData', process.env.CAR_
 // ── C3-B1：受控浏览器（提案模块 A——缺省关 D-V10-2；main 进程窗口面） ─────────────
 const browserStore = createBrowserStore(app.getPath('userData'))
 const browserEnabledAtBoot = browserStore.get().browserEnabled
-// CDP 端口 = 启动期开关（Chromium 缺省仅绑 loopback；设置切换后须重启宿主生效——Get 面 restartRequired 标注）
-if (browserEnabledAtBoot) app.commandLine.appendSwitch('remote-debugging-port', String(BROWSER_CDP_PORT))
+// CDP 端口 = 启动期开关（Chromium 缺省仅绑 loopback；设置切换后须重启宿主生效——Get 面 restartRequired 标注）。
+// M-5（安全复核 2026-11-29 P2）：**随机端口**（'0' + 启动后读 userData/DevToolsActivePort 得真值——
+// 固定 9333 = 本机任意进程可扫面）；CAR_CDP_PORT env = 终验/取证配方固定端口兼容缝（缺省随机）。
+// 中期面（复核登记）：受控浏览器拆独立 Chromium 实例——主窗口仍暴露在 CDP 下的问题由端口随机化缓解。
+if (browserEnabledAtBoot) {
+  app.commandLine.appendSwitch('remote-debugging-port', process.env['CAR_CDP_PORT'] ?? '0')
+}
+/** M-5：DevToolsActivePort 真值发现（Chromium 启动后写 userData，首行 = 端口；轮询至多 ~5s） */
+function resolveCdpPort(): Promise<number> {
+  const override = Number(process.env['CAR_CDP_PORT'] ?? 0)
+  if (Number.isFinite(override) && override > 0) return Promise.resolve(override)
+  return new Promise((resolve) => {
+    const file = path.join(app.getPath('userData'), 'DevToolsActivePort')
+    let tries = 0
+    const tick = (): void => {
+      try {
+        const port = Number(readFileSync(file, 'utf8').split('\n')[0]?.trim())
+        if (Number.isFinite(port) && port > 0) return resolve(port)
+      } catch { /* 未写就绪——轮询 */ }
+      if (++tries >= 50) return resolve(BROWSER_CDP_PORT) // 兜底：未发现 = target 发现失败 fail-visible（同旧行为）
+      setTimeout(tick, 100)
+    }
+    tick()
+  })
+}
 
 const browserTargetFile = (): string => path.join(app.getPath('userData'), 'browser-target.json')
+/** M-5：DevToolsActivePort 发现后的真值（browserStateDTO 呈现；未发现 = null 回退常量展示） */
+let resolvedCdpPort: number | null = null
 
 // ── v0.20 批三：会话/日志存储全局数据根（main 与宿主共读 userData/session-storage.json；Set 即时生效于新会话） ──
 const sessionStorageStore = createSessionStorageStore(app.getPath('userData'))
+
+// ── M-8（安全复核 2026-11-29 P0）：capability 导入 dialog 交接令牌 ──────────────
+// 路径面收口：导入路径只从 main 侧 dialog 产生，渲染层/模型面仅持令牌（原形态 paths 由渲染层
+// 回传宿主 = 任意路径读文件 + 全文写进能力库模型可读）。TTL + 容量上限；单 token 多用
+// （C4 向导 preview → import 两跳）。
+const IMPORT_TOKEN_TTL_MS = 15 * 60_000
+const IMPORT_TOKEN_MAX = 10
+const importPickTokens = new Map<string, { files: string[]; at: number }>()
+
+function issueImportToken(files: string[]): string {
+  const now = Date.now()
+  for (const [k, v] of importPickTokens) {
+    if (now - v.at > IMPORT_TOKEN_TTL_MS) importPickTokens.delete(k)
+  }
+  while (importPickTokens.size >= IMPORT_TOKEN_MAX) {
+    importPickTokens.delete(importPickTokens.keys().next().value!)
+  }
+  const token = randomUUID()
+  importPickTokens.set(token, { files, at: now })
+  return token
+}
+
+function resolveImportToken(token: unknown): string[] {
+  if (typeof token !== 'string' || !token.trim()) {
+    throw new Error('CAR-E-DESKTOP: capability:import 缺少 pick 交接令牌（M-8——paths 直传已退役）')
+  }
+  const hit = importPickTokens.get(token)
+  if (!hit) throw new Error('CAR-E-DESKTOP: 交接令牌无效——请重新选择文件（capability:import-pick）')
+  if (Date.now() - hit.at > IMPORT_TOKEN_TTL_MS) {
+    importPickTokens.delete(token)
+    throw new Error('CAR-E-DESKTOP: 交接令牌已过期——请重新选择文件（capability:import-pick）')
+  }
+  return hit.files
+}
 
 // ── Z-7 反向感知（D-V12-2，0.12.0）：FileViewer 态持面 ─────────────────────────
 // main 是唯一写者（browser-target.json 同款文件交接——host=utilityProcess 不能直调 main）：
@@ -77,16 +147,32 @@ async function createControlledWindow(): Promise<void> {
       sandbox: true,
     },
   })
+  // M-4（安全复核 2026-11-29 P2）：受控窗口显式策略面——该窗口由模型驾驭打开任意站点且带
+  // 持久登录态，原形态走 Electron 缺省策略 = 权限弹窗任意批 / 下载静默落盘 / window.open 注入面：
+  // ①权限按需放行（fullscreen / clipboard-sanitized-write 之外全拒——request+check 双门）
+  // ②下载 = 保存对话框语义显式化（不 setSavePath = Electron 缺省对话框；留痕审计）
+  // ③window.open：非用户手势弹窗 deny——Electron 44 HandlerDetails 无 userGesture 字段，
+  // 以 disposition 近似：foreground-tab = 用户点击链路（target=_blank / 中键）放行；
+  // new-window/default/other = 脚本 window.open 注入面 deny
+  win.webContents.setWindowOpenHandler(({ disposition }) => ({ action: disposition === 'foreground-tab' ? 'allow' : 'deny' }))
+  const permissionAllowed = (permission: string): boolean => permission === 'fullscreen' || permission === 'clipboard-sanitized-write'
+  win.webContents.session.setPermissionRequestHandler((_wc, permission, callback) => callback(permissionAllowed(permission)))
+  win.webContents.session.setPermissionCheckHandler((_wc, permission) => permissionAllowed(permission))
+  win.webContents.session.on('will-download', (_event, item) => {
+    console.error(`[main] browser will-download（保存对话框语义——${item.getFilename()}）`)
+  })
   const writeTarget = async (): Promise<void> => {
     try {
       win.webContents.debugger.attach()
       const info = (await win.webContents.debugger.sendCommand('Target.getTargetInfo')) as { targetInfo?: { targetId?: string } }
       const targetId = info.targetInfo?.targetId
       if (targetId) {
-        writeFileSync(browserTargetFile(), JSON.stringify({ targetId, cdpPort: BROWSER_CDP_PORT, at: Date.now() }, null, 2), 'utf8')
+        const cdpPort = await resolveCdpPort()
+        resolvedCdpPort = cdpPort
+        writeFileSync(browserTargetFile(), JSON.stringify({ targetId, cdpPort, at: Date.now() }, null, 2), 'utf8')
       }
     } catch (e) {
-      console.error('[main] browser-target 发现文件写入失败：', e instanceof Error ? e.message : e)
+      console.error('[main] browser-target 发现文件写入失败：', e instanceof Error ? e.message : String(e))
     }
   }
   void writeTarget()
@@ -135,7 +221,7 @@ function browserStateDTO(): { enabled: boolean; cdpPortActive: boolean; restartR
     enabled: browserStore.get().browserEnabled,
     cdpPortActive: browserEnabledAtBoot,
     restartRequired: browserStore.get().browserEnabled && !browserEnabledAtBoot,
-    cdpPort: BROWSER_CDP_PORT,
+    cdpPort: resolvedCdpPort ?? BROWSER_CDP_PORT,
     // B-3：截图证据计数（userData/browser-shots/index.json——缺目录 = 0 正常态）
     evidenceCount: readShotIndex(app.getPath('userData')).length,
   }
@@ -166,9 +252,7 @@ function ensureHost(): ReturnType<typeof utilityProcess.fork> {
         ensureControlledBrowserWindow()
         return
       }
-      for (const win of BrowserWindow.getAllWindows()) {
-        win.webContents.send(msg.topic, msg.payload)
-      }
+      broadcastToMainWindows(msg.topic, msg.payload)
       return
     }
     if (typeof msg?.reqId !== 'number' || !pending.has(msg.reqId)) return
@@ -189,16 +273,38 @@ function ensureHost(): ReturnType<typeof utilityProcess.fork> {
 function callHost<T>(channel: string, payload?: unknown): Promise<T> {
   const hp = ensureHost()
   const reqId = ++reqSeq
+  // M-14：慢通道超时覆盖（20s 全局恒值会丢弃仍在执行的慢结果）
+  const timeoutMs = HOST_TIMEOUT_OVERRIDES[channel as IpcChannelName] ?? HOST_TIMEOUT_MS
   return new Promise<T>((resolve, reject) => {
-    pending.set(reqId, { resolve: resolve as (v: unknown) => void, reject })
-    hp.postMessage({ reqId, channel, payload })
-    setTimeout(() => {
+    // L-7（安全复核 2026-11-29 低危）：响应到达即 clearTimeout（原形态每请求挂满 20s 定时器
+    // 不清理——高频通道下定时器堆积面收口）
+    const timer = setTimeout(() => {
       if (pending.has(reqId)) {
         pending.delete(reqId)
-        reject(new Error(`CAR-E-DESKTOP: 宿主响应超时（${channel}，>${HOST_TIMEOUT_MS}ms）`))
+        reject(new Error(`CAR-E-DESKTOP: 宿主响应超时（${channel}，>${timeoutMs}ms）`))
       }
-    }, HOST_TIMEOUT_MS)
+    }, timeoutMs)
+    pending.set(reqId, {
+      resolve: (v: unknown) => {
+        clearTimeout(timer)
+        ;(resolve as (v: unknown) => void)(v)
+      },
+      reject: (e: Error) => {
+        clearTimeout(timer)
+        reject(e)
+      },
+    })
+    hp.postMessage({ reqId, channel, payload })
   })
+}
+
+/** M-6（安全复核 2026-11-29 P2）：push 只发带桥主窗口——受控浏览器窗口无 preload（现态无害，
+ * 一旦有人加 preload 即会话内容外泄面）；受控窗口按 title 常量排除 */
+function broadcastToMainWindows(topic: string, payload: unknown): void {
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (win.title === 'CAR 受控浏览器') continue
+    win.webContents.send(topic, payload)
+  }
 }
 
 function registerIpc(): void {
@@ -290,9 +396,17 @@ function registerIpc(): void {
   ipcMain.handle(IpcChannel.CapabilityDelete, (_event, payload: unknown) => callHost(IpcChannel.CapabilityDelete, payload))
   ipcMain.handle(IpcChannel.CapabilityRefAdd, (_event, payload: unknown) => callHost(IpcChannel.CapabilityRefAdd, payload))
   ipcMain.handle(IpcChannel.CapabilityRefRemove, (_event, payload: unknown) => callHost(IpcChannel.CapabilityRefRemove, payload))
-  // —— SKILL.md 导入互认（pick = main 侧 dialog；import = 宿主解析写盘落链；preview = C4 向导只读预览） ——
-  ipcMain.handle(IpcChannel.CapabilityImport, (_event, payload: unknown) => callHost(IpcChannel.CapabilityImport, payload))
-  ipcMain.handle(IpcChannel.CapabilityImportPreview, (_event, payload: unknown) => callHost(IpcChannel.CapabilityImportPreview, payload))
+  // —— SKILL.md 导入互认（M-8：pick 签发交接令牌；import/preview 只收令牌——main 解析为真实路径后转发宿主） ——
+  ipcMain.handle(IpcChannel.CapabilityImport, (_event, payload: unknown) => {
+    const p = (payload ?? {}) as Record<string, unknown>
+    const paths = resolveImportToken(p['token'])
+    return callHost(IpcChannel.CapabilityImport, { workspaceId: p['workspaceId'], sessionId: p['sessionId'], paths })
+  })
+  ipcMain.handle(IpcChannel.CapabilityImportPreview, (_event, payload: unknown) => {
+    const p = (payload ?? {}) as Record<string, unknown>
+    const paths = resolveImportToken(p['token'])
+    return callHost(IpcChannel.CapabilityImportPreview, { workspaceId: p['workspaceId'], sessionId: p['sessionId'], paths })
+  })
   // —— C1：工具源热更新开关（宿主侧 start/stop watcher——缺省关） ——
   ipcMain.handle(IpcChannel.ToolSourceHotGet, () => callHost(IpcChannel.ToolSourceHotGet))
   ipcMain.handle(IpcChannel.ToolSourceHotSet, (_event, payload: unknown) => callHost(IpcChannel.ToolSourceHotSet, payload))
@@ -316,6 +430,27 @@ function registerIpc(): void {
     const err = await shell.openPath(dir)
     return err ? { ok: false, error: err } : { ok: true }
   })
+  // —— H-1：外链唯一出口（will-navigate/setWindowOpenHandler 全拦后的合法泄压阀——仅 http/https，
+  //    file:/javascript:/自定义协议串全拒；markdown 链接经渲染层 MdBody 链接门走本通道） ——
+  ipcMain.handle(IpcChannel.OpenExternalUrl, async (_event, payload: unknown): Promise<{ ok: boolean; error?: string }> => {
+    const raw = (payload as { url?: unknown } | null)?.['url']
+    if (typeof raw !== 'string' || !raw.trim()) return { ok: false, error: 'CAR-E-DESKTOP: open-external-url 缺少 url' }
+    let u: URL
+    try {
+      u = new URL(raw.trim())
+    } catch {
+      return { ok: false, error: 'CAR-E-DESKTOP: 非法 URL' }
+    }
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') {
+      return { ok: false, error: `CAR-E-DESKTOP: 仅允许 http/https 外链（收到 ${u.protocol}）` }
+    }
+    try {
+      await shell.openExternal(u.href)
+      return { ok: true }
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) }
+    }
+  })
   // —— T-FV：文件查看器（预览/落链走宿主；shell 打开 = main 侧能力，同 backup:open-dir 先例） ——
   ipcMain.handle(IpcChannel.FilePreview, (_event, payload: unknown) => callHost(IpcChannel.FilePreview, payload))
   ipcMain.handle(IpcChannel.FileOpen, (_event, payload: unknown) => callHost(IpcChannel.FileOpen, payload))
@@ -323,10 +458,16 @@ function registerIpc(): void {
     const p = (payload ?? {}) as { path?: unknown; how?: unknown }
     const target = typeof p.path === 'string' ? p.path : ''
     if (!target) return { ok: false, error: 'CAR-E-DESKTOP: file:shell-open 缺少 path（string）' }
+    // H-2（安全复核 2026-11-29 P0）：双闸在 main 侧执行面收口——白名单扩展 + 危险形态
+    // （尾点/尾空格/UNC/ADS/协议串）deny-by-default（预览照常，仅系统打开受限）
     if (isExecutableOpenBlocked(target)) {
-      return { ok: false, error: `CAR-E-DESKTOP: 可执行/脚本文件不支持打开（仅预览——${target.split(/[\\/]/).pop()}）` }
+      return { ok: false, error: `CAR-E-DESKTOP: 文件不在系统打开白名单（仅预览——${target.split(/[\\/]/).pop()}）` }
     }
     if (p.how === 'browser') {
+      // H-2：how:'browser' 服务端复校验——浏览器打开仅 HTML 报表（原 IPC 层零校验 = 任意路径 openExternal）
+      if (!isOpenableInBrowser(target)) {
+        return { ok: false, error: `CAR-E-DESKTOP: 浏览器打开仅支持 .html/.htm（${target.split(/[\\/]/).pop()}）` }
+      }
       try {
         await shell.openExternal(pathToFileURL(target).href)
         return { ok: true }
@@ -396,6 +537,18 @@ function registerIpc(): void {
   ipcMain.handle(IpcChannel.MeteringSummary, (_event, payload: unknown) => callHost(IpcChannel.MeteringSummary, payload))
   // —— S4-S1：插件/MCP 只读装载面 ——
   ipcMain.handle(IpcChannel.PluginsList, () => callHost(IpcChannel.PluginsList))
+  // H-3（安全复核 2026-11-29 P1）：插件文件选择器（main 侧 dialog——同 capability:import-pick
+  // 先例；路径源收口为用户显式选取，登记与指纹钉在宿主侧执行）
+  ipcMain.handle(IpcChannel.PluginsPick, async (event): Promise<string | null> => {
+    const win = BrowserWindow.fromWebContents(event.sender)
+    const picked = await dialog.showOpenDialog(win!, {
+      title: '选择插件模块文件（须位于工作区外——建议 userData/plugins）',
+      properties: ['openFile'],
+      filters: [{ name: '插件模块', extensions: ['js', 'mjs', 'cjs', 'ts'] }],
+    })
+    if (picked.canceled || picked.filePaths.length === 0) return null
+    return picked.filePaths[0] ?? null
+  })
   ipcMain.handle(IpcChannel.PluginsAdd, (_event, payload: unknown) => callHost(IpcChannel.PluginsAdd, payload))
   ipcMain.handle(IpcChannel.PluginsRemove, (_event, payload: unknown) => callHost(IpcChannel.PluginsRemove, payload))
   ipcMain.handle(IpcChannel.McpList, (_event, payload: unknown) => callHost(IpcChannel.McpList, payload))
@@ -469,8 +622,8 @@ function registerIpc(): void {
     if (picked.canceled || picked.filePaths.length === 0) return null
     return picked.filePaths
   })
-  // —— SKILL.md 导入选择器（多选 .md——同 AttachmentPick 先例，选中后转宿主解析写盘落链） ——
-  ipcMain.handle(IpcChannel.CapabilityImportPick, async (event): Promise<string[] | null> => {
+  // —— SKILL.md 导入选择器（M-8：dialog 是唯一路径源——返回交接令牌 + 展示用清单） ——
+  ipcMain.handle(IpcChannel.CapabilityImportPick, async (event): Promise<CapabilityImportPickResult | null> => {
     const win = BrowserWindow.fromWebContents(event.sender)
     const picked = await dialog.showOpenDialog(win!, {
       title: '选择 SKILL.md（frontmatter name/description/tags 自动映射，正文 = 规范 spec）',
@@ -478,7 +631,7 @@ function registerIpc(): void {
       filters: [{ name: 'Markdown 技能文档', extensions: ['md'] }],
     })
     if (picked.canceled || picked.filePaths.length === 0) return null
-    return picked.filePaths
+    return { token: issueImportToken(picked.filePaths), files: picked.filePaths }
   })
   // —— C3-B1：受控浏览器设置/清除面（main 侧能力——窗口与 partition 归 main；缺省关 D-V10-2） ——
   ipcMain.handle(IpcChannel.BrowserGet, () => browserStateDTO())
@@ -529,6 +682,10 @@ function registerIpc(): void {
     if (typeof raw === 'string' && !path.isAbsolute(raw.trim())) {
       throw new Error(`CAR-E-DESKTOP: 数据根必须是绝对路径（收到：${raw.slice(0, 120)}）`)
     }
+    // L-4（安全复核 2026-11-29 低危）：拒 UNC/设备路径——桥失守时可把会话日志写到远程共享
+    if (typeof raw === 'string' && /^(\\\\|\/\/)/u.test(raw.trim())) {
+      throw new Error('CAR-E-DESKTOP: 数据根不支持 UNC/远程共享路径（L-4——会话日志远程外写面收口）')
+    }
     const next = sessionStorageStore.set({ dataRoot: raw === null ? null : raw })
     console.error(`[main] 会话/日志数据根已${next.dataRoot === null ? '恢复缺省档（就地 .car/）' : `改道 ${next.dataRoot}`}（存量冻结原地——改道仅对新会话生效）`)
     return next
@@ -556,6 +713,19 @@ async function createWindow(show: boolean): Promise<BrowserWindow> {
       sandbox: true,
     },
   })
+  // H-1（安全复核 2026-11-29 P0）：主窗口导航/新窗口全拦——preload 桥挂在 webContents 上，
+  // 导航到远端页面 = 桥整面移交（sendTurn/fileShellOpen/credentialsSave…）。「一次 markdown
+  // 链接点击」放大成宿主任意代码执行的链路入口在此收口。
+  const ownIndexUrl = pathToFileURL(path.join(__dirname, '..', 'dist', 'renderer', 'index.html')).href
+  win.webContents.on('will-navigate', (details) => {
+    if (details.url === ownIndexUrl) return // 仅放行自家 file:// index（loadFile 形态）
+    details.preventDefault()
+    console.error(`[main] will-navigate 已拦截（H-1 导航守卫——${details.url.slice(0, 120)}）`)
+  })
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    console.error(`[main] window-open 已拒绝（H-1 新窗口守卫——${url.slice(0, 120)}）`)
+    return { action: 'deny' }
+  })
   await win.loadFile(path.join(__dirname, '..', 'dist', 'renderer', 'index.html'))
   return win
 }
@@ -569,9 +739,7 @@ app.whenReady().then(async () => {
   const smoke = process.env.CAR_SMOKE === '1'
   if (!smoke) {
     initUpdater((s) => {
-      for (const win of BrowserWindow.getAllWindows()) {
-        win.webContents.send(IpcPushTopic.UpdateStatus, s)
-      }
+      broadcastToMainWindows(IpcPushTopic.UpdateStatus, s)
     })
     void checkForUpdates()
   }

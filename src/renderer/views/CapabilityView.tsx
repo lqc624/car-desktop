@@ -139,13 +139,13 @@ export function CapabilityView({
     }
   }
 
-  // SKILL.md 导入互认：选择器（main 侧）→ 宿主逐文件解析/写盘/落链 → 逐文件结果呈现
+  // SKILL.md 导入互认：选择器（main 侧，M-8 返回交接令牌）→ 宿主逐文件解析/写盘/落链 → 逐文件结果呈现
   const importSkills = async (): Promise<void> => {
     if (!selected || !openId) return
     try {
-      const paths = await window.car.capabilityImportPick()
-      if (!paths) return
-      const r = await window.car.capabilityImport(selected.id, openId, paths)
+      const picked = await window.car.capabilityImportPick()
+      if (!picked) return
+      const r = await window.car.capabilityImport(selected.id, openId, picked.token)
       setImportResult(r.results)
       await load()
     } catch (e) {

@@ -26,7 +26,7 @@ export function CapabilityImportWizard({
   onChanged: () => void
 }) {
   const [phase, setPhase] = useState<'collect' | 'plan' | 'executing'>('collect')
-  const [paths, setPaths] = useState<string[] | null>(null)
+  const [token, setToken] = useState<string | null>(null)
   const [preview, setPreview] = useState<CapabilityImportPreviewRow[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const traceRef = useRef<WizardTraceLog | null>(null)
@@ -42,9 +42,9 @@ export function CapabilityImportWizard({
         trace.push('abort', '用户取消文件选择（无副作用）')
         return
       }
-      const r = await window.car.capabilityImportPreview(workspaceId, sessionId, picked)
-      setPaths(picked)
-      setPreview(r.results)
+      // M-8：pick 返回 main 侧交接令牌——后续 preview/import 只传令牌（路径不经渲染层回传宿主）
+      const r = await window.car.capabilityImportPreview(workspaceId, sessionId, picked.token)
+      setToken(picked.token)
       const okRows = r.results.filter((x) => x.ok)
       const conflicts = r.results.filter((x) => x.ok && x.conflict)
       trace.push('probe', `预览：${okRows.length}/${r.results.length} 文件可导入（冲突预测 ${conflicts.length} 个——盘上已有同 id 条目）`)
@@ -57,12 +57,12 @@ export function CapabilityImportWizard({
   }
 
   const execute = async () => {
-    if (!paths) return
+    if (!token) return
     setPhase('executing')
     setError(null)
     trace.push('confirm', '用户确认导入计划——开始执行（capabilityImport：逐文件解析→写盘→capability/write 叙事落链）')
     try {
-      const r = await window.car.capabilityImport(workspaceId, sessionId, paths)
+      const r = await window.car.capabilityImport(workspaceId, sessionId, token)
       const okN = r.results.filter((x) => x.ok).length
       const failN = r.results.length - okN
       trace.push('result', `导入完成：${okN} 成功 / ${failN} 失败（逐文件结果见列表——fail-visible）`)

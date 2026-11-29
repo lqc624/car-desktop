@@ -29,6 +29,7 @@ import {
   buildMemoryIndex,
   recallMemories,
   pendingSteerTurns,
+  redact,
   type AuthzRequest,
   type CompactionConfig,
   type MemoryStore,
@@ -823,10 +824,13 @@ export class SessionHandle {
    * 附件登记：fileSecurity 引擎判定（与 fs_read 同口径——工作区外 fallback-outside / deny 硬拒
    * 落链）；文本类且 ≤200KB = fulltext（turn 装配全文注入），其余 = path-ref（模型经 fs_read
    * 按需读取，走授权门/规则面——默认安全心智）。file/attach 叙事恒落链（append-only）。
+   * M-9（安全复核 2026-11-29 P1）：规则面 ask 档（.ssh 等凭据目录）不再当作放行——fulltext
+   * 注入 = 绕过授权门的读取通路，强转 path-ref（模型读取时走 fs_read 人审门——审查不旁路）。
    */
   attachmentAdd(paths: string[]): AttachmentRow[] {
     const out: AttachmentRow[] = []
     for (const p of paths) {
+      let askGated = false
       if (this.fileSecurity) {
         const d = this.fileSecurity.decide('read', p, this.workspaceRoot)
         if (d.tier === 'deny' || d.tier === 'fallback-outside') {
@@ -834,11 +838,13 @@ export class SessionHandle {
             `CAR-E-DESKTOP: 附件路径被安全规则拒绝（${p}——${d.tier === 'deny' ? '命中拒绝规则' : '工作区外路径'}；与 fs_read 同口径硬拒落链）`,
           )
         }
+        askGated = d.tier === 'ask'
       }
       const st = statSync(p) // 不存在 = fail-visible（含 ENOENT 全文）
       const mime = mimeOf(p)
-      const mode: AttachmentRow['mode'] = TEXT_EXTS.has(extOf(p)) && st.size <= ATTACHMENT_FULLTEXT_MAX ? 'fulltext' : 'path-ref'
-      this.appendNarrative('file/attach', { path: p, size: st.size, mime, mode })
+      const fulltextCandidate = TEXT_EXTS.has(extOf(p)) && st.size <= ATTACHMENT_FULLTEXT_MAX && !askGated
+      const mode: AttachmentRow['mode'] = fulltextCandidate ? 'fulltext' : 'path-ref'
+      this.appendNarrative('file/attach', { path: p, size: st.size, mime, mode, ...(askGated ? { askGated: true } : {}) })
       out.push({ path: p, mode, size: st.size, mime })
     }
     return out
@@ -873,6 +879,8 @@ export class SessionHandle {
   /**
    * turn 装配注入：fulltext 态且未注入（链上无同路径 injection:'attachment' 行）→ 全文 append
    * system ctx 行。返回注入字符数（C-5 合并预算——超剩余额度 fail-visible，禁静默截断）。
+   * M-9（安全复核 2026-11-29 P1）：全文先过 redact 再落链（K-FS-4「链上不得进密钥原文」在
+   * 附件注入通路兑现——.env 在 TEXT_EXTS，原文直落 = 红线破口）；meta.secretsRedacted 计数。
    */
   private injectAttachments(budgetChars: number): number {
     const active = this.activeAttachments()
@@ -891,6 +899,8 @@ export class SessionHandle {
       } catch (err) {
         throw new Error(`CAR-E-DESKTOP: 附件读取失败（${a.path}）——${err instanceof Error ? err.message : err}（fail-visible 禁静默跳过）`)
       }
+      const safe = redact(content)
+      content = safe.redacted
       const chars = content.length
       if (total + chars > budgetChars) {
         throw new Error(
@@ -902,6 +912,7 @@ export class SessionHandle {
         path: a.path,
         mime: a.mime,
         chars,
+        ...(safe.redactedCount > 0 ? { secretsRedacted: safe.redactedCount } : {}),
       })
       total += chars
     }

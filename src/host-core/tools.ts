@@ -12,7 +12,7 @@
  *  - fs_delete：文件删除默认；目录需显式 recursive:true（fail-visible）——非空目录未带该参数拒绝。
  */
 import { createHash } from 'node:crypto'
-import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { closeSync, mkdirSync, openSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { redact } from '@lqc123qwe/car-runtime'
 import type { HostToolDef } from './types.ts'
@@ -68,18 +68,27 @@ export function fsReadTool(workspaceRoot: string, fileSecurity?: FileSecurityEng
       const target = path.isAbsolute(rawPath) ? rawPath : path.resolve(workspaceRoot, rawPath)
       const st = statSync(target) // 不存在 → ENOENT 成对交回模型（工具错误是结果）
       if (st.isDirectory()) throw new Error(`CAR-E-DESKTOP: fs_read 目标是目录（${rawPath}）——仅支持文件读取`)
-      const buf = readFileSync(target)
-      if (buf.subarray(0, 8192).includes(0)) {
+      // M-15（安全复核 2026-11-29 P2）：已知 st.size 时只读前 FS_READ_MAX_BYTES+1 字节——
+      // 原形态 readFileSync 整读（20GB 日志 = OOM）；限量读 + 截断标注语义不变
+      const bytesToRead = FS_READ_MAX_BYTES + 1
+      const buf = Buffer.alloc(Math.min(bytesToRead, st.size))
+      const fd = openSync(target, 'r')
+      try {
+        readSync(fd, buf, 0, buf.length, 0)
+      } finally {
+        closeSync(fd)
+      }
+      if (buf.subarray(0, Math.min(8192, buf.length)).includes(0)) {
         throw new Error(`CAR-E-DESKTOP: fs_read 目标疑似二进制文件（${rawPath}）——拒读（文本面 only）`)
       }
-      const truncated = buf.length > FS_READ_MAX_BYTES
+      const truncated = st.size > FS_READ_MAX_BYTES
       const text = buf.subarray(0, FS_READ_MAX_BYTES).toString('utf8')
       // 落链前脱敏（K-FS-4）：redact 幂等；命中仅记数——链上不进密钥原文
       const r = redact(text)
       return {
         path: rawPath,
         bytes: Buffer.byteLength(r.redacted, 'utf8'),
-        totalBytes: buf.length,
+        totalBytes: st.size, // M-15：限量读后 buf.length ≠ 全件大小——totalBytes 以 stat 为准
         ...(truncated ? { truncated: true, note: `内容超 ${FS_READ_MAX_BYTES} 字节已截断` } : {}),
         redactedCount: r.redactedCount,
         content: r.redacted,
@@ -146,17 +155,21 @@ export function fsDeleteTool(workspaceRoot: string, fileSecurity?: FileSecurityE
     run: async (args) => {
       const rawPath = requirePath(args, 'fs_delete')
       const recursive = args['recursive'] === true
+      const target = path.isAbsolute(rawPath) ? rawPath : path.resolve(workspaceRoot, rawPath)
+      // M-15（安全复核 2026-11-29 P2）：规范化目标 === 工作区根 = 硬拒（原形态 ask 档批准即
+      // 整树备份+删除——工作区本体不是可删对象；置于规则面/词法面**之前**——任何配置态下 fail-visible）
+      if (path.resolve(target) === path.resolve(workspaceRoot)) {
+        throw new Error(`CAR-E-DESKTOP: fs_delete 目标是工作区根（${workspaceRoot}）——硬拒（M-15：工作区本体不可删）`)
+      }
       if (fileSecurity) {
         const msg = fileSecurity.hardReject('delete', rawPath, workspaceRoot)
         if (msg) throw new Error(msg)
       } else {
-        const target = path.resolve(workspaceRoot, rawPath)
         const rel = path.relative(path.resolve(workspaceRoot), target)
         if (rel === '' || rel.startsWith('..') || path.isAbsolute(rel)) {
           throw new Error(`CAR-E-DESKTOP: fs_delete 目标越界（${rawPath}）`)
         }
       }
-      const target = path.isAbsolute(rawPath) ? rawPath : path.resolve(workspaceRoot, rawPath)
       const st = statSync(target) // 不存在 → ENOENT 成对交回模型
       if (st.isDirectory() && !recursive) {
         throw new Error(`CAR-E-DESKTOP: fs_delete 目标是目录（${rawPath}）——目录删除必须显式 recursive:true`)

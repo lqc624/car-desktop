@@ -226,27 +226,30 @@ test('W5-1d validate：非法 regex / 非法 tier / 缺 pattern 当场拒绝（f
 
 // ── store ──
 
-test('W5-2 store：roundtrip / corrupt 回退出厂（不 fail-open）/ reset', () => {
+test('W5-2 store：roundtrip / preset 红线保护（M-7）/ corrupt 回退出厂（不 fail-open）/ reset', () => {
   const ud = tmpDir('store')
   const store = createCommandSecurityStore(ud)
-  assert.equal(store.get().rules.length, 20, '出厂 = deny 6 + ask 14')
-  // set 持久化（新实例可读）
+  assert.equal(store.get().rules.length, 22, '出厂 = deny 6 + ask 16（H-5 补 -enc/iex）')
+  // set 持久化（新实例可读）；M-7：preset 不可删——deny 红线前置 + 缺席 ask preset 尾部恢复
   store.set({ version: 1, rules: [{ id: 'u-1', pattern: 'git push --force', kind: 'prefix', tier: 'ask' }] })
   const store2 = createCommandSecurityStore(ud)
-  assert.equal(store2.get().rules.length, 1)
-  assert.equal(store2.get().rules[0]!.id, 'u-1')
+  assert.equal(store2.get().rules.length, 23, '用户 1 条 + deny 6 前置 + ask 16 尾部恢复')
+  assert.equal(store2.get().rules[0]!.id, 'preset-deny-format', 'deny 红线恒前置（不可被用户规则遮蔽）')
+  assert.ok(store2.get().rules.some((r) => r.id === 'u-1'), '用户规则保留')
   // 数组形态兼容
   store2.set([{ id: 'u-2', pattern: 'mkfs', kind: 'prefix', tier: 'deny' }] as never)
-  assert.equal(store2.get().rules[0]!.id, 'u-2')
+  assert.ok(store2.get().rules.some((r) => r.id === 'u-2'))
+  assert.equal(store2.get().rules[0]!.id, 'preset-deny-format', '用户 deny 也在红线块之后')
   // 损坏回退
   writeFileSync(join(ud, 'command-security.json'), '{ broken!!', 'utf8')
   const store3 = createCommandSecurityStore(ud)
-  assert.equal(store3.get().rules.length, 20, '损坏 = 回退出厂（禁 fail-open）')
+  assert.equal(store3.get().rules.length, 22, '损坏 = 回退出厂（禁 fail-open）')
   assert.ok(existsSync(join(ud, 'command-security.json')), '回退态写回')
   // reset
   store3.set({ version: 1, rules: [] })
+  assert.equal(store3.get().rules.length, 22, 'set 空表 = preset 全量恢复（M-7 抹除攻击面收口）')
   const r = store3.reset()
-  assert.equal(r.rules.length, 20)
+  assert.equal(r.rules.length, 22)
   // 非法 regex 拒绝（fail-visible，盘面不变）
   assert.throws(() => store3.set({ version: 1, rules: [{ id: 'x', pattern: 'rm ([-rf', kind: 'regex', tier: 'ask' }] }), /regex 编译失败/)
 })
@@ -352,19 +355,20 @@ test('W5-8 设置通道：get 出厂 / set 校验 fail-visible / reset', async (
   const env = await makeEnv([{ text: '无需任务' }])
   try {
     const st0 = (await env.svc.dispatch('commandSecurity:get', {})) as CommandSecuritySettings
-    assert.equal(st0.rules.length, 20, '出厂清单 20 条')
+    assert.equal(st0.rules.length, 22, '出厂清单 22 条（deny 6 + ask 16）')
     const st1 = (await env.svc.dispatch('commandSecurity:set', {
       version: 1,
       rules: [{ id: 'u-a', pattern: 'git push --force', kind: 'prefix', tier: 'ask' }],
     })) as CommandSecuritySettings
-    assert.equal(st1.rules.length, 1)
+    assert.equal(st1.rules.length, 23, 'M-7：用户 1 条 + preset 恢复（deny 6 前置 + ask 16 尾部）')
+    assert.equal(st1.rules[0]!.id, 'preset-deny-format')
     await assert.rejects(
       () => env.svc.dispatch('commandSecurity:set', { version: 1, rules: [{ id: 'x', pattern: 'rm ([-rf', kind: 'regex', tier: 'ask' }] }),
       (e: Error) => /regex 编译失败/.test(e.message),
       '非法 regex fail-visible',
     )
     const st2 = (await env.svc.dispatch('commandSecurity:reset', {})) as CommandSecuritySettings
-    assert.equal(st2.rules.length, 20)
+    assert.equal(st2.rules.length, 22)
   } finally {
     env.svc.closeAll?.()
   }

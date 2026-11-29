@@ -12,6 +12,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import {
+  enforceProtectedCommandPresets,
   factoryCommandSecuritySettings,
   validateCommandSecuritySettings,
   type CommandSecuritySettings,
@@ -21,7 +22,7 @@ export interface CommandSecurityStore {
   get(): CommandSecuritySettings
   /** 全量规则表替换（校验 fail-visible；返回规范态） */
   set(rules: unknown): CommandSecuritySettings
-  /** 重置为出厂预设（deny 6 + ask 14，D-V19-7 拍板清单） */
+  /** 重置为出厂预设（deny 6 + ask 16，D-V19-7 拍板清单 + H-5 补充） */
   reset(): CommandSecuritySettings
 }
 
@@ -50,7 +51,9 @@ export function createCommandSecurityStore(userDataDir: string): CommandSecurity
     set(input) {
       const p = (input ?? {}) as Record<string, unknown>
       const payload = Array.isArray(input) ? { version: 1, rules: input } : { version: p['version'] ?? 1, rules: p['rules'] }
-      current = persist(validateCommandSecuritySettings({ ...validateCommandSecuritySettings(payload), updatedAt: Date.now() }))
+      // M-7（安全复核 2026-11-29 P0）：preset 保护（「不可删、只能收紧」+ deny 红线前置锚定）
+      const validated = validateCommandSecuritySettings(payload)
+      current = persist({ ...validated, updatedAt: Date.now(), rules: enforceProtectedCommandPresets(validated.rules) })
       return current
     },
     reset() {

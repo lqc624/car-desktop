@@ -262,3 +262,41 @@ test('BT-8 孤儿收割：bash/start 无收口 → reapOrphans 补 stopped（幂
   assert.equal(reaped['stopped'], true)
   assert.equal(m.reapOrphans(), 0, '二次调用幂等')
 })
+
+// ── 安全复核 2026-11-29 §5：子进程 env 不含 *_API_KEY 族（H-4 P1 兑现的具名回归面） ──
+
+test('BT-9 子进程环境白名单：毒化密钥族 env 键全部不出进程边界（*_API_KEY/*TOKEN*/*SECRET*/*PASSWORD）', async () => {
+  // 毒化密钥族（sk- 串拆拼接——secrets-scan allow 面收敛）
+  const POISON_KEYS = ['OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'MY_SERVICE_TOKEN', 'DB_PASSWORD', 'AWS_SECRET_ACCESS_KEY', 'CAR_ALLOW_ENV_CREDENTIALS', 'CAR_LLM_API_KEY'] as const
+  const saved: Record<string, string | undefined> = {}
+  for (const k of POISON_KEYS) {
+    saved[k] = process.env[k]
+    process.env[k] = k === 'CAR_ALLOW_ENV_CREDENTIALS' ? '1' : 'poison-' + 'value-' + k.toLowerCase()
+  }
+  try {
+    const log = new SessionLog('S-bt9')
+    const m = new BashTaskManager({ parentLog: log, workspaceRoot: tmpDir('ws') })
+    // 空格 join 单行输出（'\n' 形态在运行时会成为脚本内真换行——经 cmd 转义链易碎，无反斜杠依赖）
+    const started = m.run(`node -e "console.log(Object.keys(process.env).join(' '))"`)
+    assert.equal(started.ok, true)
+    let tail = ''
+    for (let i = 0; i < 150; i++) {
+      await new Promise((r) => setTimeout(r, 40))
+      const out = m.output(started.taskId)
+      if (!out.running) {
+        tail = out.tail
+        break
+      }
+    }
+    assert.ok(tail.length > 0, 'env 键清单已回读')
+    for (const k of POISON_KEYS) {
+      assert.ok(!tail.includes(k), `密钥族键 ${k} 不出进程边界（H-4 白名单）`)
+    }
+    assert.match(tail, /\bPATH\b/, '白名单键在位（PATH）')
+  } finally {
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) delete process.env[k]
+      else process.env[k] = v
+    }
+  }
+})

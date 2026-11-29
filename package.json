@@ -26,6 +26,7 @@
     "directories": {
       "output": "release"
     },
+    "publisherName": "yicaifeng",
     "files": [
       "dist-electron/**",
       "dist/**",

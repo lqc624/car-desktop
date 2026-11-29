@@ -8,7 +8,7 @@
  */
 import { createHash, randomBytes } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
-import { isAbsolute, join, resolve, sep } from 'node:path'
+import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { forkInSession, loadSessionLog, MemoryStore, pendingSteerTurns, SessionLog } from '@lqc123qwe/car-runtime'
 import {
   IpcChannel,
@@ -121,6 +121,38 @@ export interface HostServiceOptions {
 }
 
 export type PushMessage = { topic: string; payload: unknown }
+
+// ── M-8（安全复核 2026-11-29 P0）：capability 导入文件面收紧 ─────────────────────
+// main 侧 dialog 交接令牌已收口「路径来源」；本面为宿主纵深：扩展名白名单（仅 .md——SKILL.md
+// 互认面）+ 大小上限（读盘前 stat 拒超大）+ fileSecurity.hardReject('read') 全语义（deny 规则 +
+// 工作区外均拒——与 fs_read 同口径：预览/导入不得成为安全周界外的读文件通道；复核原文口径）。
+// 行为注记：导入来源由此收紧为「工作区内 .md」——跨工作区 SKILL.md 复用走工作区文件复制。
+export const CAPABILITY_IMPORT_FILE_MAX_BYTES = 512 * 1024
+
+export interface CapabilityImportGateError {
+  ok: false
+  error: string
+}
+
+export function capabilityImportGate(
+  fileSecurity: FileSecurityEngine,
+  workspaceRoot: string,
+  file: string,
+): CapabilityImportGateError | null {
+  if (!/\.md$/i.test(file)) return { ok: false, error: '仅支持 .md（SKILL.md 互认面——其他扩展名一律拒绝）' }
+  let size = 0
+  try {
+    size = statSync(file).size
+  } catch {
+    return null // 不存在/不可 stat → 交给后续 readFileSync 自然 fail-visible（ENOENT 全文）
+  }
+  if (size > CAPABILITY_IMPORT_FILE_MAX_BYTES) {
+    return { ok: false, error: `文件超限（${size} > ${CAPABILITY_IMPORT_FILE_MAX_BYTES} 字节——导入面拒超大文件）` }
+  }
+  const reject = fileSecurity.hardReject('read', file, workspaceRoot)
+  if (reject) return { ok: false, error: reject.replace('fs_read', 'capability:import') }
+  return null
+}
 
 export interface HostService {
   dispatch(channel: string, payload: unknown): Promise<unknown>
@@ -1793,6 +1825,9 @@ export function createHostService(opts: HostServiceOptions): HostService {
         const results = p.paths.map((raw: unknown): { file: string; ok: boolean; id?: string; name?: string; chars?: number; error?: string } => {
           const file = String(raw)
           try {
+            // M-8：宿主纵深门（.md 白名单 + 大小上限 + deny 规则复校——来源信任由 main 侧交接令牌承载）
+            const gate = capabilityImportGate(fileSecurity, handle.workspaceRoot, file)
+            if (gate) return { file, ok: false, error: gate.error }
             const content = readFileSync(file, 'utf8')
             const cand = skillMdToCapability(content, file.split(/[\\/]/).pop() ?? file)
             if (!cand.ok) return { file, ok: false, error: cand.error }
@@ -1819,6 +1854,9 @@ export function createHostService(opts: HostServiceOptions): HostService {
         const results = p.paths.map((raw: unknown): { file: string; ok: boolean; id?: string; name?: string; chars?: number; predictedId?: string; conflict?: boolean; error?: string } => {
           const file = String(raw)
           try {
+            // M-8：与 import 同门（preview 是存在性/大小 oracle——同口径收紧防探测面）
+            const gate = capabilityImportGate(fileSecurity, handle.workspaceRoot, file)
+            if (gate) return { file, ok: false, error: gate.error }
             const content = readFileSync(file, 'utf8')
             const cand = skillMdToCapability(content, file.split(/[\\/]/).pop() ?? file)
             if (!cand.ok) return { file, ok: false, error: cand.error }
@@ -1939,6 +1977,16 @@ export function createHostService(opts: HostServiceOptions): HostService {
         const file = requireString(p.file, 'file')
         if (typeof p.manifest !== 'object' || p.manifest === null) {
           throw new Error('CAR-E-DESKTOP: plugins.add 缺少 manifest（{ name, version }）')
+        }
+        // H-3（安全复核 2026-11-29 P1）：插件源 = 持久代码执行原语，不得置于 agent 可写区——
+        // 登记路径必须位于全部已注册工作区之外（建议 userData/plugins）；指纹钉在
+        // pluginRegistry.add 内落（装载时指纹不一致 = 拒绝，agent 改写面收口）
+        for (const w of registry.list()) {
+          const root = registry.pathOf(w.id)
+          const rel = relative(resolve(root), resolve(file))
+          if (!rel.startsWith('..') && !isAbsolute(rel)) {
+            throw new Error(`CAR-E-DESKTOP: 插件须位于工作区外（H-3——${file} 在已注册工作区内；建议 userData/plugins）`)
+          }
         }
         pluginRegistry.add({ file, manifest: p.manifest })
         // C1：热更新开启时登记变更即刷新（states 不再陈旧至下次会话创建；关闭态维持原样）

@@ -112,7 +112,9 @@ function narrativeEvents(pushes: PushMessage[]): SessionEventDTO[] {
 
 test('capability:import E2E：逐文件写盘 + imported 叙事落链 + 冲突后缀 + 坏文件独立 error', async () => {
   const env = await makeEnv()
-  const dir = tmpDir('files')
+  // M-8（安全复核 2026-11-29 P0）：导入域收紧 = 工作区内（fileSecurity.hardReject('read') 与
+  // fs_read 同口径）——测试文件放工作区根
+  const dir = env.root
   const f1 = join(dir, 'code-review.md')
   writeFileSync(f1, ['---', 'name: code-review', 'description: 评审规范', 'tags: [review]', '---', '正文一'].join('\n'), 'utf8')
   const f2 = join(dir, 'deploy.md')

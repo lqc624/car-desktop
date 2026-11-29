@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
+import { MdBody } from '../MdBody'
 import type { RepoWikiManifestDTO, RepoWikiPush, WorkspaceInfo } from '../../shared/ipc-contract'
 
 /**
@@ -288,7 +289,7 @@ export function RepoWikiView({
           </div>
           <div className="rw-content">
             {currentMd != null ? (
-              <div className="fv-md rw-md" dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(marked.parse(currentMd, { async: false })) }} />
+              <MdBody className="fv-md rw-md" html={DOMPurify.sanitize(marked.parse(currentMd, { async: false }))} />
             ) : (
               <p className="dim">选择左侧页面查看正文。</p>
             )}

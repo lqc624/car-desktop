@@ -15,6 +15,7 @@ import { test } from 'node:test'
 import { createHostService, type HostService, type PushMessage } from '../src/host-core/service.ts'
 import { createFileSecurityEngine } from '../src/host-core/fileSecurity.ts'
 import { createFileSecurityStore } from '../src/host-core/fileSecurityStore.ts'
+import { pluginFileFingerprint } from '../src/host-core/toolSources.ts'
 import type { SessionEventDTO, SessionEventPush, WorkspaceInfo } from '../src/shared/ipc-contract.ts'
 import type { SessionHandle } from '../src/host-core/session-handle.ts'
 import type { HostModelFn, HostModelStep } from '../src/host-core/types.ts'
@@ -45,7 +46,8 @@ async function makeEnv(
   opts: { carConfigExtra?: string; priceProvider?: Parameters<typeof createHostService>[0]['priceProvider']; seedPlugin?: { file: string; manifest: { name: string; version: string } } } = {},
 ): Promise<Env> {
   const userData = tmpDir('ud')
-  if (opts.seedPlugin) writeFileSync(join(userData, 'plugin-paths.json'), JSON.stringify({ plugins: [{ id: 'p-test', ...opts.seedPlugin }] }, null, 2), 'utf8')
+  // H-3（安全复核 2026-11-29 P1）：登记行带指纹钉（与生产 registry.add 同求法）
+  if (opts.seedPlugin) writeFileSync(join(userData, 'plugin-paths.json'), JSON.stringify({ plugins: [{ id: 'p-test', sha256: pluginFileFingerprint(opts.seedPlugin.file), ...opts.seedPlugin }] }, null, 2), 'utf8')
   const root = tmpDir('ws')
   writeFileSync(
     join(root, 'car.config.ts'),

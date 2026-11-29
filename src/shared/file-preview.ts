@@ -41,17 +41,48 @@ export function imageMimeOf(name: string): string | null {
 }
 
 /**
- * 系统打开拒绝面（可执行/脚本——chat 产出路径双击 = 误执行面；查看器仅供预览，
- * 内容照常可读）。.js/.reg 等 Windows 可被解释执行的扩展一并拦。
+ * 系统打开白名单（H-2 安全复核 2026-11-29 P0：黑名单 → 白名单翻转）。
+ * 原黑名单仅 15 个扩展名，尾点/尾空格/未知可执行形态（.hta/.msix/.appinstaller/.url/.rdp/.msc
+ * 等）全部漏放。现口径 = **deny-by-default**：仅文档/数据类可系统打开（预览分类 text/csv/html/
+ * image 同域 + pdf/office 文档），其余扩展名一律拒绝——查看器仅供预览，内容照常可读。
  */
-const EXECUTABLE_OPEN_EXTS = new Set([
-  '.exe', '.bat', '.cmd', '.msi', '.ps1', '.scr', '.com', '.jar', '.vbs', '.vbe', '.js', '.jse', '.wsf', '.lnk', '.reg',
+const OPENABLE_EXTS = new Set([
+  ...TEXT_EXTS,
+  ...CSV_EXTS,
+  ...HTML_EXTS,
+  ...IMAGE_EXTS,
+  '.pdf', '.doc', '.docx', '.xls', '.xlsx', '.ppt', '.pptx', '.rtf', '.odt', '.ods', '.odp',
 ])
+
+/**
+ * 路径形态拒绝面（H-2 复现清单——白名单外的第二道闸，与扩展名判定叠加）：
+ *  - 尾部点/空格：Win32 路径规范化会剥离（`evil.exe.` 过黑名单 = 实锤绕过）；
+ *  - UNC / 设备路径：`\\`、`//` 前缀（`\\?\`、`\\.\` 同族）——UNC 触发 SMB 认证外泄面；
+ *  - 盘符内冒号（ADS 交换数据流）：`C:` 前缀剥离后 basename 残留 `:`（`x.md:stream`）；
+ *    盘符相对形态（`C:x.md`）同拒；
+ *  - 协议串：`ms-settings:privacy` 等非盘符 scheme——shell.openPath 的误用面。
+ */
+function isDangerousPathShape(target: string): boolean {
+  if (/[.\s]+$/u.test(target)) return true // 尾部点/空白（Win32 规范化剥离 = 后缀花招载体）
+  if (/^(\\\\|\/\/)/u.test(target)) return true // UNC / 设备路径（\\?\ 与 \\.\\ 同被 \\ 前缀覆盖）
+  const drive = /^[a-za-z]:(?![\\/])/iu.exec(target) // 盘符相对形态（C:x.md——冒号后无分隔符）
+  if (drive) return true
+  const afterDrive = /^[a-za-z]:[\\/]/iu.test(target) ? target.slice(2) : target
+  // 盘符外残留冒号 = ADS 交换数据流或裸协议串（ms-settings: 等——单字母 scheme 已被盘符前缀收编）
+  if (afterDrive.includes(':')) return true
+  return false
+}
 
 export function extOf(name: string): string {
   const base = name.split(/[\\/]/).pop() ?? name
   const i = base.lastIndexOf('.')
   return i <= 0 ? '' : base.slice(i).toLowerCase()
+}
+
+/** how:'browser' 服务端复校验（H-2：浏览器打开仅 HTML——原 IPC 层零校验，任意路径走 openExternal） */
+export function isOpenableInBrowser(name: string): boolean {
+  const ext = extOf(name)
+  return ext === '.html' || ext === '.htm'
 }
 
 export function classifyPreviewFile(name: string): FilePreviewKind {
@@ -63,8 +94,12 @@ export function classifyPreviewFile(name: string): FilePreviewKind {
   return 'binary'
 }
 
-export function isExecutableOpenBlocked(name: string): boolean {
-  return EXECUTABLE_OPEN_EXTS.has(extOf(name))
+/**
+ * 系统打开拒绝面（H-2 P0 双闸：白名单扩展名 + 路径形态；入参 = 完整目标路径或文件名）。
+ * 黑名单时代已废——deny-by-default：白名单外扩展与危险形态（尾点/UNC/ADS/协议串）全部拒。
+ */
+export function isExecutableOpenBlocked(target: string): boolean {
+  return isDangerousPathShape(target) || !OPENABLE_EXTS.has(extOf(target))
 }
 
 export function previewCsvDelimiter(name: string): string {

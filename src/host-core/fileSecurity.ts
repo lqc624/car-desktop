@@ -177,7 +177,9 @@ function canonicalTarget(raw: string, workspaceRoot: string): string {
     real = abs
   }
   let out = real.replace(/\\/g, '/')
-  if (process.platform === 'win32') out = out.toLowerCase()
+  // L-6（安全复核 2026-11-29 低危）：darwin 默认 APFS 大小写不敏感——折叠与 win32 同口径
+  // （deny 规则不可借大小写花招绕过；darwin 大小写敏感 FS 实例 = 收紧方向误伤可接受）
+  if (process.platform === 'win32' || process.platform === 'darwin') out = out.toLowerCase()
   return out.replace(/\/+$/, '') || '/'
 }
 
@@ -194,7 +196,8 @@ function canonicalRulePath(rulePath: string, env: FileSecurityEnv): { canonical:
     canonical = path.resolve(expanded)
   }
   canonical = canonical.replace(/\\/g, '/')
-  if (process.platform === 'win32') canonical = canonical.toLowerCase()
+  // L-6：darwin 默认大小写不敏感 FS——规则路径折叠与目标同口径
+  if (process.platform === 'win32' || process.platform === 'darwin') canonical = canonical.toLowerCase()
   return { canonical: canonical.replace(/\/+$/, '') || '/', isDir, unknown }
 }
 
@@ -304,4 +307,43 @@ export function createFileSecurityEngine(store: FileSecurityStoreLike): FileSecu
     },
     settings: () => store.get(),
   }
+}
+
+// ── M-7（安全复核 2026-11-29 P0）：preset 红线保护（「不可删、只能收紧」；commandSecurity 同构） ──
+
+const FILE_TIER_RANK: Record<FileTier, number> = { allow: 0, ask: 1, deny: 2 }
+
+/**
+ * preset 保护合并（store.set 消费面；factoryPresets = 出厂 preset 规则，工厂序）：
+ *  - 锚定：出厂 preset id 的 path 必须恒等，三轴 tier 只允许收紧（allow<ask<deny）——放宽/
+ *    改路径 = fail-visible 抛错（禁静默修正；flag-independent——payload 漏 preset 标记同受保护）；
+ *  - deny 红线（出厂含 deny 轴的 preset——preset-car-data / preset-workspace-car）恒前置整块
+ *    输出，不可被任何 payload 规则遮蔽（首中即停语义下「前置 allow 规则抹掉 .car deny」攻击面收口；
+ *    R-FS-7 具体在前序不变）；ask preset 缺席 = 工厂版尾部恢复——用户规则保留既有「前置遮蔽」
+ *    语义（file-security.spec 自定义规则场景不翻转）；
+ *  - 非出厂 id 声明 preset:true = 抛错（preset 标记不可伪造）。
+ */
+export function enforceProtectedFilePresets(rules: FileRule[], factoryPresets: readonly FileRule[]): FileRule[] {
+  const byId = new Map(factoryPresets.map((r) => [r.id, r] as const))
+  for (const r of rules) {
+    const f = byId.get(r.id)
+    if (!f) {
+      if (r.preset === true) throw new Error(`CAR-E-DESKTOP: preset 标记不可伪造（${r.id} 非出厂预设）`)
+      continue
+    }
+    if (r.path !== f.path) {
+      throw new Error(`CAR-E-DESKTOP: preset 规则锚定校验失败（${r.id}——path 不可改，只能收紧 tier）`)
+    }
+    for (const axis of ['read', 'write', 'delete'] as const) {
+      if (FILE_TIER_RANK[r[axis]] < FILE_TIER_RANK[f[axis]]) {
+        throw new Error(`CAR-E-DESKTOP: preset 规则放宽被拒（${r.id} ${axis}——${f[axis]} → ${r[axis]}，只能收紧）`)
+      }
+    }
+  }
+  const isRedLine = (f: FileRule): boolean => f.read === 'deny' || f.write === 'deny' || f.delete === 'deny'
+  const redLineIds = new Set(factoryPresets.filter(isRedLine).map((r) => r.id))
+  const redLineBlock = factoryPresets.filter(isRedLine).map((f) => rules.find((r) => r.id === f.id) ?? f)
+  const rest = rules.filter((r) => !redLineIds.has(r.id))
+  const restored = factoryPresets.filter((r) => !isRedLine(r) && !rules.some((r2) => r2.id === r.id))
+  return [...redLineBlock, ...rest, ...restored]
 }

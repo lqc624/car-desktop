@@ -87,15 +87,21 @@ test('规避矩阵：.. 穿越 / 大小写折叠 / 正反斜杠 / 尾分隔符 d
   // 3. 尾分隔符语义：目录规则（尾分隔符）子树命中；文件规则精确匹配
   assert.equal(engine.decide('read', join(sensitive, 'keys', 'k2.txt'), ws).rule?.id, 'r-first')
   assert.equal(engine.decide('read', join(ws, 'exact.txt'), ws).rule?.id, 'r-file')
-  assert.equal(engine.decide('read', join(ws, 'exact.txt.bak'), ws).tier, 'fallback-inside', '文件规则不前缀误命中')
+  // M-7：恢复的 preset-workspace（工作区 read allow）兜住未命中面——判据锚定在「文件规则不前缀误命中」
+  const bak = engine.decide('read', join(ws, 'exact.txt.bak'), ws)
+  assert.notEqual(bak.rule?.id, 'r-file', '文件规则不前缀误命中')
+  assert.ok(bak.tier === 'allow' || bak.tier === 'fallback-inside', '未命中文件规则 → 允许族档位（非 deny）')
 
   // 4. 未知变量规则 inert + 告警（fail-visible，禁静默失效）
   const inert = engine.decide('read', 'C:/whatever/x/y.txt', ws)
   assert.notEqual(inert.tier, 'deny', '未知变量规则不参与命中')
   assert.ok(inert.warnings.some((w) => w.includes('%NOTAVAR%')), '告警显性化')
 
-  // 5. fallback 双分支
-  assert.equal(engine.decide('write', join(ws, 'in.txt'), ws).tier, 'fallback-inside')
+  // 5. fallback 双分支（M-7：恢复的 preset-workspace 兜住工作区面——写 = 出厂 ask；
+  //    fallback-inside 分支在 preset 存续下不可达，由 sec-p0 spec 的遮蔽攻击用例承接）
+  const inside = engine.decide('write', join(ws, 'in.txt'), ws)
+  assert.equal(inside.rule?.id, 'preset-workspace', '工作区写 = 出厂 preset ask（恢复后兜底面）')
+  assert.equal(inside.tier, 'ask')
   assert.equal(engine.decide('write', tmpDir('elsewhere') + '\\x.txt', ws).tier, 'fallback-outside')
 
   // 6. hardReject 消息形态（run 兜底口径）
@@ -124,15 +130,19 @@ test('规避矩阵·符号链接逃逸：工作区内链接指向敏感目录 �
   assert.equal(d.tier, 'deny', 'realpath 展开后命中（逃逸不可达）')
 })
 
-test('store：set 校验 fail-visible / reset 还原出厂 / 损坏回退保守预设并写回', () => {
+test('store：set 校验 fail-visible / preset 红线保护（M-7）/ reset 还原出厂 / 损坏回退保守预设并写回', () => {
   const userData = tmpDir('store')
   const store = createFileSecurityStore(userData)
   assert.equal(store.get().rules.length, 8, '首启落出厂预设')
   assert.throws(() => store.set([{ id: 'x', path: 'a\\', read: 'maybe', write: 'ask', delete: 'ask' }]), /档位非法/)
   assert.throws(() => store.set([{ id: 'x', path: '', read: 'ask', write: 'ask', delete: 'ask' }]), /缺少 path/)
   assert.throws(() => store.set('not-an-array' as unknown), /缺少 rules/)
+  // M-7：抹除攻击面收口——set 自定义规则后 deny 红线前置保留 + 缺席 preset 尾部恢复
   const custom: FileSecuritySettings = store.set([{ id: 'r1', path: 'C:\\x\\', read: 'allow', write: 'allow', delete: 'allow' }])
-  assert.equal(custom.rules.length, 1)
+  assert.equal(custom.rules.length, 9, '自定义 1 条 + deny 红线 2 前置 + ask preset 6 尾部恢复')
+  assert.equal(custom.rules[0]!.id, 'preset-car-data', 'deny 红线恒前置（不可被用户规则遮蔽）')
+  assert.equal(custom.rules[1]!.id, 'preset-workspace-car', '审计链 .car deny 第二位')
+  assert.ok(custom.rules.some((r) => r.id === 'r1'), '用户规则保留')
   assert.ok(existsSync(join(userData, 'file-security.json')), '持久化落盘')
   assert.equal(store.reset().rules.length, 8, 'reset 还原出厂 8 条')
   // 损坏回退：手写垃圾 → 新 store 实例读回出厂并写回（不 fail-open）
@@ -386,7 +396,8 @@ test('E2E·设置面三通道：get 出厂 / set 校验与持久化 / reset 还�
   await assert.rejects(() => env.svc.dispatch('fileSecurity:set', { rules: [{ id: 'x', path: 'a\\', read: 'nope', write: 'ask', delete: 'ask' }] }), /档位非法/)
   await env.svc.dispatch('fileSecurity:set', { rules: [{ id: 'r-z', path: zDir + '\\', read: 'allow', write: 'allow', delete: 'allow' }] })
   const saved = JSON.parse(readFileSync(join(env.userData, 'file-security.json'), 'utf8')) as FileSecuritySettings
-  assert.equal(saved.rules.length, 1, 'set 已持久化（原子写）')
+  assert.equal(saved.rules.length, 9, 'set 已持久化（原子写；M-7 = r-z + deny 红线 2 前置 + ask preset 6 尾部恢复）')
+  assert.equal(saved.rules[0]!.id, 'preset-car-data')
   const t = await sendTurn(env, '写 z')
   const end = await waitForTurnEnd(env, t)
   assert.equal((end.meta as Record<string, unknown>)['reason'], 'completed')

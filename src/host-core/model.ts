@@ -5,8 +5,11 @@
  *  - 模型配置 = mergeLlmConfig(env, car.config llm)（桌面无 flag 层；优先级 env > config）；
  *  - RuntimeCore + bindContext(new Context()) + registerLlmAdapter({default:true})——
  *    cli.ts 同序（bindContext 先于 register，可逆注册分支）；
- *  - 凭据 = 内核 CredentialService（env OPENAI_API_KEY / ANTHROPIC_API_KEY；env fallback
- *    需 llm.allowEnvFallback / CAR_ALLOW_ENV_CREDENTIALS=1——内核侧 fail-visible，桌面不旁路）；
+ *  - 凭据 = 内核 CredentialService（H-4 安全复核 2026-11-29 P1：端点 Key 经注入 keychainReader
+ *    到位——**不再写 process.env**（env 注入通道被 bash/MCP/PTC 子进程整继承 = Key 外泄面；
+ *    reader 按内核 keychainService 命名 `car-runtime/<provider>` 定域，非本端点 provider 的
+ *    解析请求回落 env fallback / A080001 fail-visible）；env fallback 仍需显式
+ *    CAR_ALLOW_ENV_CREDENTIALS=1（用户自设环境，桌面不旁路）；
  *  - chatStep 契约：N1 断言 + 脱敏 + 投影推导全部内嵌（token 级旁路 = 红线，D-S2-1）；
  *  - 测试注入点：modelFactory 覆盖本模块（假模型脚本，内核 runTurn 仍真跑——行为证明）。
  */
@@ -54,8 +57,8 @@ export interface EndpointOverride {
 /**
  * 装载工作区 LLM 运行时；模型配置缺失/无效 fail-visible（引导配置，禁静默降级）。
  * endpoint 覆盖顺序 = 自定义端点 > car.config llm（R-D6：端点为 OpenAI 兼容形态——
- * adapter 强制 openai-compat；Key 经 process.env 注入内核 CredentialService 解析面，
- * 宿主 utilityProcess 内 env 变更进程内封闭、不落盘不打印）。
+ * adapter 强制 openai-compat；Key 经注入 keychainReader 到位（H-4 P1——不碰 process.env，
+ * 模型驱动的子进程继承不到），宿主 utilityProcess 内内存封闭、不落盘不打印）。
  * S5（D-S5-1）：car.config llm.modelPool 在场 → assembleModelPool 池适配器 default
  * （池压过 llm.baseUrl/model/adapterId——每次路由决策落链可解释）；routingSink = onDecide
  * 落链出口（sink holder 模式——RuntimeCore 先建、句柄 log 后建，服务层创建句柄后回填）。
@@ -76,15 +79,17 @@ export async function loadHostRuntime(
   const endpointPrimary = endpoint?.models[0]?.id ?? null
   const baseUrl = endpoint?.baseUrl ?? llm.baseUrl
   const model = endpointPrimary ?? llm.model
-  if (endpoint?.key) {
-    // K5-D（V2）：Key 通道随端点 adapterId 分流（anthropic 网关 = ANTHROPIC_API_KEY——内核
-    // credentials.ts provider 通道表；openai-compat 维持 OPENAI_API_KEY）
-    const keyEnv = endpoint.adapterId === 'anthropic' ? 'ANTHROPIC_API_KEY' : 'OPENAI_API_KEY'
-    process.env[keyEnv] = endpoint.key
-    // 端点 Key = 用户显式配置（safeStorage 面板）——env 通道开启（进程内封闭；
-    // 此前该通路依赖会话 env 残留的 CAR_ALLOW_ENV_CREDENTIALS 假绿——确定性前提修正）
-    process.env['CAR_ALLOW_ENV_CREDENTIALS'] = '1'
-  }
+  // H-4（安全复核 2026-11-29 P1）：端点 Key 走注入 keychainReader（按内核 keychainService
+  // 命名 `car-runtime/<provider>` 定域）——**禁写 process.env**（此前 process.env[keyEnv] =
+  // key + CAR_ALLOW_ENV_CREDENTIALS=1 的形态被 bash/MCP/PTC 子进程整继承 = Key 外泄面）；
+  // 非本端点 provider 的解析请求 reader 回 null → env fallback（用户自设显式键）或 A080001。
+  const credService = endpoint?.key
+    ? (() => {
+        const service = `car-runtime/${endpoint!.adapterId === 'anthropic' ? 'anthropic' : 'openai-compat'}`
+        const key = endpoint!.key
+        return new CredentialService({ keychainReader: (s) => (s === service ? key : null) })
+      })()
+    : new CredentialService()
   if (!poolCfg && (!baseUrl || !model)) {
     throw new Error(
       'CAR-E-LLM-CONFIG: 会话主旅程需要 llm.baseUrl + llm.model——' +
@@ -92,7 +97,6 @@ export async function loadHostRuntime(
         '或 env CAR_LLM_BASE_URL + CAR_LLM_MODEL（多端点用 llm.modelPool）',
     )
   }
-  const credService = new CredentialService()
   const core = new RuntimeCore(credService)
   core.bindContext(new Context())
   let adapter: LlmAdapter & { id: string }

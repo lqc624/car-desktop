@@ -160,12 +160,14 @@ test('K2: spawn→join 全链 E2E——编排事件父链可见 + 子链独立�
   const pushes: PushMessage[] = []
   autoAuthz(svc, pushes, (requestId) => (requestId.includes(':fs_read:') ? 'once' : 'session'))
   const w = await ws(svc)
-  // 出厂预设工作区读取=allow（规则面直批）；本测试要验证子链人审门——设 ask 目录让读取落入人审
+  // 出厂预设工作区读取=allow（规则面直批）；本测试要验证子链人审门——设 ask 目录让读取落入人审。
+  // M-7：出厂 preset id 的 path 不可改（锚定校验）——工作区兜底规则用自定义 id（恢复的 preset
+  // 尾部追加，被本组前置规则遮蔽的语义不变）
   await svc.dispatch('fileSecurity:set', {
     rules: [
       { id: 'r-ask-dir', path: join(root, 'askme') + '\\', read: 'ask', write: 'ask', delete: 'ask' },
       { id: 'r-car-deny', path: join(root, '.car') + '\\', read: 'deny', write: 'deny', delete: 'deny' },
-      { id: 'preset-workspace', path: root + '\\', read: 'allow', write: 'ask', delete: 'ask' },
+      { id: 'r-ws-baseline', path: root + '\\', read: 'allow', write: 'ask', delete: 'ask' },
     ],
   })
   mkdirSync(join(root, 'askme'), { recursive: true })

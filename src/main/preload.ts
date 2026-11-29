@@ -53,10 +53,14 @@ const bridge: CarBridge = {
   setSessionPolicy: (workspaceId, sessionId, policy) =>
     ipcRenderer.invoke(IpcChannel.SessionSetPolicy, { workspaceId, sessionId, policy }),
   openBackupDir: () => ipcRenderer.invoke(IpcChannel.BackupOpenDir),
+  // H-1：外链唯一出口（main 侧仅放行 http/https——主窗口导航全拦后的合法泄压阀）
+  openExternalUrl: (url) => ipcRenderer.invoke(IpcChannel.OpenExternalUrl, { url }),
   auditReport: (workspaceId, sessionId) => ipcRenderer.invoke(IpcChannel.AuditReport, { workspaceId, sessionId }),
   auditExport: (workspaceId, sessionId) => ipcRenderer.invoke(IpcChannel.AuditExport, { workspaceId, sessionId }),
   meteringSummary: (workspaceId) => ipcRenderer.invoke(IpcChannel.MeteringSummary, { workspaceId }),
   pluginsList: () => ipcRenderer.invoke(IpcChannel.PluginsList),
+  // H-3：插件文件选择器（main 侧 dialog——路径源收口为用户显式选取）
+  pluginsPick: () => ipcRenderer.invoke(IpcChannel.PluginsPick),
   pluginsAdd: (file, manifest) => ipcRenderer.invoke(IpcChannel.PluginsAdd, { file, manifest }),
   pluginsRemove: (id) => ipcRenderer.invoke(IpcChannel.PluginsRemove, { id }),
   mcpList: (workspaceId) => ipcRenderer.invoke(IpcChannel.McpList, { workspaceId }),
@@ -98,10 +102,10 @@ const bridge: CarBridge = {
   wikiPageRefAdd: (workspaceId, sessionId, pageId) => ipcRenderer.invoke(IpcChannel.WikiPageRefAdd, { workspaceId, sessionId, pageId }),
   wikiPageRefRemove: (workspaceId, sessionId, pageId) => ipcRenderer.invoke(IpcChannel.WikiPageRefRemove, { workspaceId, sessionId, pageId }),
   capabilityRefRemove: (workspaceId, sessionId, refId) => ipcRenderer.invoke(IpcChannel.CapabilityRefRemove, { workspaceId, sessionId, refId }),
-  // —— SKILL.md 导入互认（pick = main 侧 dialog；import = 宿主解析写盘落链） ——
+  // —— SKILL.md 导入互认（M-8：pick = main 侧 dialog 签发交接令牌；import/preview 只收令牌） ——
   capabilityImportPick: () => ipcRenderer.invoke(IpcChannel.CapabilityImportPick),
-  capabilityImport: (workspaceId, sessionId, paths) => ipcRenderer.invoke(IpcChannel.CapabilityImport, { workspaceId, sessionId, paths }),
-  capabilityImportPreview: (workspaceId, sessionId, paths) => ipcRenderer.invoke(IpcChannel.CapabilityImportPreview, { workspaceId, sessionId, paths }),
+  capabilityImport: (workspaceId, sessionId, token) => ipcRenderer.invoke(IpcChannel.CapabilityImport, { workspaceId, sessionId, token }),
+  capabilityImportPreview: (workspaceId, sessionId, token) => ipcRenderer.invoke(IpcChannel.CapabilityImportPreview, { workspaceId, sessionId, token }),
   // —— C1：工具源热更新开关（缺省关；Set 即时生效） ——
   toolSourceHotGet: () => ipcRenderer.invoke(IpcChannel.ToolSourceHotGet),
   toolSourceHotSet: (enabled) => ipcRenderer.invoke(IpcChannel.ToolSourceHotSet, { enabled }),
@@ -173,4 +177,11 @@ const bridge: CarBridge = {
   onUpdateStatus: (cb) => subscribe(IpcPushTopic.UpdateStatus, cb),
 }
 
-contextBridge.exposeInMainWorld('car', bridge)
+// H-1 纵深（安全复核 2026-11-29 P0）：桥只注入自家 file: 文档——webContents 导航到远端页面后
+// preload 重跑，非 file:（劫持面）不暴露（contextBridge 无「撤销暴露」语义，守卫必须在 expose 之前）。
+// 门禁断言见 test/gates.spec.ts（preload file: 协议守卫扫描）。
+// sandbox preload 环境有 window.location（渲染上下文）；main tsconfig 无 DOM lib——此处窄声明。
+declare const window: { location?: { protocol?: string } } | undefined
+if (typeof window === 'undefined' || window.location?.protocol === 'file:') {
+  contextBridge.exposeInMainWorld('car', bridge)
+}

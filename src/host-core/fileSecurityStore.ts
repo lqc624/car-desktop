@@ -11,6 +11,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import {
+  enforceProtectedFilePresets,
   factoryFileSecuritySettings,
   validateFileSecuritySettings,
   type FileSecuritySettings,
@@ -44,6 +45,8 @@ export function createFileSecurityStore(userDataDir: string): FileSecurityStore 
     }
   }
   let current = load()
+  // M-7（安全复核 2026-11-29 P0）：preset 红线锚 = 出厂 preset 规则（工厂序；userDataDir 定值——建店时冻结）
+  const protectedPresets = factoryFileSecuritySettings(userDataDir).rules.filter((r) => r.preset === true)
   return {
     get: () => current,
     set(input) {
@@ -58,7 +61,9 @@ export function createFileSecurityStore(userDataDir: string): FileSecurityStore 
           networkRules: Array.isArray(p['networkRules']) ? p['networkRules'] : p['version'] === 1 ? [] : current.networkRules,
         }
       }
-      current = persist(validateFileSecuritySettings({ ...validateFileSecuritySettings(payload), updatedAt: Date.now() }))
+      // M-7：preset 保护（「不可删、只能收紧」+ deny 红线前置锚定）——抹除攻击面收口
+      const validated = validateFileSecuritySettings(payload)
+      current = persist({ ...validated, updatedAt: Date.now(), rules: enforceProtectedFilePresets(validated.rules, protectedPresets) })
       return current
     },
     reset() {

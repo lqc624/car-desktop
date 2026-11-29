@@ -8,7 +8,7 @@ import type { PluginStateDTO, ToolSourceHotStateDTO, WorkspaceInfo } from '../..
  */
 
 export function PluginsView({ selected }: { selected: WorkspaceInfo | null }) {
-  const [registrations, setRegistrations] = useState<Array<{ id: string; file: string; manifest: unknown }>>([])
+  const [registrations, setRegistrations] = useState<Array<{ id: string; file: string; manifest: unknown; sha256?: string }>>([])
   const [states, setStates] = useState<PluginStateDTO[] | null>(null)
   const [file, setFile] = useState('')
   const [name, setName] = useState('')
@@ -41,6 +41,17 @@ export function PluginsView({ selected }: { selected: WorkspaceInfo | null }) {
       setHot(next)
       await load()
       setStatus(next.enabled ? `工具源热更新已开启${next.degraded ? '（watcher 降级——主功能不受影响）' : next.hasSnapshot ? '（last-good 快照已就绪）' : ''}` : '工具源热更新已关闭（回退会话创建时急装载）')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    }
+  }
+
+  const pick = async (): Promise<void> => {
+    setError(null)
+    setStatus(null)
+    try {
+      const picked = await window.car.pluginsPick()
+      if (picked) setFile(picked)
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
     }
@@ -115,11 +126,13 @@ export function PluginsView({ selected }: { selected: WorkspaceInfo | null }) {
 
       <h3>登记插件</h3>
       <div className="row wrap">
-        <input className="grow mono" placeholder="插件模块绝对路径（默认导出 (api) => void）" value={file} onChange={(e) => setFile(e.target.value)} />
+        {/* H-3：路径源 = main 侧 dialog（用户显式选取）；登记时宿主钉 sha256 指纹，装载时重算比对 */}
+        <button className="btn" onClick={() => void pick()}>选择文件…</button>
+        <input className="grow mono" placeholder="插件模块绝对路径（选择器填入——须位于工作区外，建议 userData/plugins）" value={file} onChange={(e) => setFile(e.target.value)} />
         <input placeholder="name" value={name} style={{ width: 140 }} onChange={(e) => setName(e.target.value)} />
         <input placeholder="version" value={version} style={{ width: 100 }} onChange={(e) => setVersion(e.target.value)} />
         <button className="btn primary" disabled={!file.trim() || !name.trim()} onClick={() => void add()}>
-          ＋ 登记
+          ＋ 登记（钉指纹）
         </button>
       </div>
 
@@ -142,6 +155,7 @@ export function PluginsView({ selected }: { selected: WorkspaceInfo | null }) {
           <tr>
             <th>id</th>
             <th>文件</th>
+            <th>指纹（sha256 前 12 位）</th>
             <th>manifest</th>
             <th></th>
           </tr>
@@ -149,7 +163,7 @@ export function PluginsView({ selected }: { selected: WorkspaceInfo | null }) {
         <tbody>
           {registrations.length === 0 && (
             <tr>
-              <td colSpan={4} className="dim">
+              <td colSpan={5} className="dim">
                 无登记
               </td>
             </tr>
@@ -158,6 +172,7 @@ export function PluginsView({ selected }: { selected: WorkspaceInfo | null }) {
             <tr key={p.id}>
               <td className="mono">{p.id}</td>
               <td className="mono dim2">{p.file}</td>
+              <td className="mono dim2">{p.sha256?.slice(0, 12) ?? '（无）'}</td>
               <td className="mono">{JSON.stringify(p.manifest)}</td>
               <td>
                 <button className="mini danger" onClick={() => void remove(p.id)}>
