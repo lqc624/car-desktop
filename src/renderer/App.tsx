@@ -94,7 +94,9 @@ function argsPreview(args: unknown): string {
   // v0.20.0：ask_user 卡预览（问题本体在提问卡/审计页——工具卡只留计数）
   const questions = p?.['questions']
   if (Array.isArray(questions)) return `提问 ${questions.length} 问（等待作答）`
-  return JSON.stringify(args ?? {}).slice(0, 80)
+  // F-P5（0.21.1）：无参工具卡（fileviewer_get_view 等零参面——「目标 {}」噪声收口）
+  if (!p || typeof p !== 'object' || Object.keys(p).length === 0) return '（无参数）'
+  return JSON.stringify(p).slice(0, 80)
 }
 
 /** v0.20.0 提问卡草稿态（requestId → 逐问选择/自由输入/附注；纯渲染层 UI 态不落链） */
@@ -904,11 +906,11 @@ export function App() {
   const [memInjectTick, setMemInjectTick] = useState(0)
   void memInjectTick
 
-  const send = async () => {
-    if (!selected || !openId || !input.trim()) return
+  /** F-P4（0.21.1）：发文本核心（input 框 send 与任务徽标一键接回复用——busy 时宿主自动走 steer FIFO） */
+  const sendText = async (raw: string): Promise<void> => {
+    if (!selected || !openId || !raw.trim()) return
     setError(null)
-    const text = input.trim()
-    setInput('')
+    const text = raw.trim()
     try {
       if (!busy) setBusy(true)
       const r = await window.car.sendTurn(selected.id, openId, text, memoryInjectOn)
@@ -916,7 +918,15 @@ export function App() {
     } catch (e) {
       if (!busy) setBusy(false)
       fail(e)
+      setInput(text) // 失败回填——文本不丢
     }
+  }
+
+  const send = async () => {
+    if (!selected || !openId || !input.trim()) return
+    const text = input.trim()
+    setInput('')
+    await sendText(text)
   }
 
   const stop = async () => {
@@ -1931,8 +1941,20 @@ export function App() {
                                   : `已完成 exit=${r.exitCode ?? '—'}${r.durationMs != null ? ` · ${formatDuration(r.durationMs)}` : ''}`}
                         </span>
                         <span className="sp-task" title={r.title}>{r.title.slice(0, 56) || '(无描述)'}</span>
-                        {/* C7（AD-2）：完成徽标（提醒档缺省面——收口后无 user 事件 = 结果待取回） */}
-                        {r.kind === 'bash' && r.state === 'done' && !r.consumed && <span className="tag ok">结果待取回</span>}
+                        {/* C7（AD-2）：完成徽标（提醒档缺省面）；F-P4：徽标可点 = 一键接回引导（显式用户动作，
+                            与自动唤醒开关无关——deny-by-default 精神：点击即授权） */}
+                        {r.kind === 'bash' && r.state === 'done' && !r.consumed && (
+                          <button
+                            className="tag ok sp-reclaim"
+                            title="一键接回：追加一条结果取回引导（busy 时走 steer FIFO 下一回合交付模型；落链与手打引导同形态）"
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              void sendText(`[后台任务结果取回] 后台任务 ${r.id} 已完成，请用 bash_output 读取其尾部输出并按任务语义继续。`)
+                            }}
+                          >
+                            结果待取回
+                          </button>
+                        )}
                         {r.kind === 'bash' && r.state === 'done' && r.exitCode != null && r.exitCode !== 0 && <span className="dim">exit={r.exitCode}</span>}
                         {r.joinReason && <span className="dim">reason={r.joinReason}</span>}
                         {r.state === 'active' && selected && openId && (

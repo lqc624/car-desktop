@@ -26,7 +26,6 @@
  *    事件以 stopped:true 收口。级联：abortTurn → abortAll（turn 中断杀全部任务）/ close → closeAll。
  */
 import { spawn, type ChildProcess } from 'node:child_process'
-import { StringDecoder } from 'node:string_decoder'
 import { isAbsolute, relative, resolve } from 'node:path'
 import { redact, type SessionLog } from '@lqc123qwe/car-runtime'
 import { buildChildEnv } from './childEnv.ts'
@@ -41,6 +40,92 @@ export const BASH_COMMAND_MAX_CHARS = 2000
 export const BASH_OUTPUT_CAP = 512 * 1024
 /** L-1：后台任务最长存活时间（0 = 不限）——无界存活 = 孤儿进程面 */
 export const BASH_TASK_MAX_LIFETIME_MS = 30 * 60_000
+
+/** F-P3（0.21.1，2026-11-30 真实使用反馈）：探测挂起字节上限——cap 内绝不误判，超限强制 utf8 终判 */
+const CONSOLE_SNIFF_CAP = 4096
+
+/**
+ * F-P3 控制台输出编码嗅探解码器（write/end 同 StringDecoder 接口——调用点零改）。
+ * 痛点：win32 cmd.exe 错误消息为 GBK（代码页 936）——固定 utf8 解码成替换符方块
+ * （「'ls' 不是内部或外部命令…」61B 读取面不可辨，K-FS-4 脱敏面正常但编码面失真）。
+ * 方案：字节级 UTF-8 严格校验（手写增量状态机，零依赖）→ 合法直通 utf8 流式解码；
+ * 无效序列 = GBK 判定（TextDecoder('gbk')，Electron/Node full-icu 恒可用，try/catch
+ * 兜底），挂起的原始字节全量重喂无损切换（ASCII 区间两编码同义——GB 首字节在
+ * utf8 探测期即抛无效，挂起残留仅限误入 lead 区间的极小概率字节）。
+ * posix 同用（合法 utf8 直通语义一致）。已知边界：同任务先 utf8 后 GBK 混流按
+ * 首判 utf8（后续 GBK 高位字节解为替换符——控制台整段同编码为主流形态，登记）。
+ */
+/** F-P3 控制台输出编码嗅探解码器（export 仅测试面 zb21-1——产品消费点仅本文件 onChunk/close 路径） */
+export class ConsoleDecoder {
+  private pending: Buffer[] = []
+  private pendingBytes = 0
+  /** utf8 校验状态机：>0 = 还需 n 个 continuation 字节（10xxxxxx） */
+  private needCont = 0
+  private decided: 'utf8' | 'gbk' | null = null
+  private utf8 = new TextDecoder('utf-8')
+  private gbk: TextDecoder | null = null
+
+  write(d: Buffer): string {
+    if (this.decided === 'utf8') return this.utf8.decode(d, { stream: true })
+    if (this.decided === 'gbk') return this.gbk!.decode(d, { stream: true })
+    this.pending.push(d)
+    this.pendingBytes += d.length
+    if (!this.checkUtf8(d)) {
+      this.decided = 'gbk'
+      if (!this.gbk) {
+        try { this.gbk = new TextDecoder('gbk') } catch { this.gbk = this.utf8 }
+      }
+      let out = ''
+      for (const p of this.pending) out += this.gbk!.decode(p, { stream: true })
+      this.pending = []
+      this.pendingBytes = 0
+      return out
+    }
+    if (this.pendingBytes > CONSOLE_SNIFF_CAP) {
+      this.decided = 'utf8'
+      let out = ''
+      for (const p of this.pending) out += this.utf8.decode(p, { stream: true })
+      this.pending = []
+      this.pendingBytes = 0
+      return out
+    }
+    return '' // 探测挂起——等待更多字节或 end() 终判
+  }
+
+  end(): string {
+    if (this.decided === null) {
+      this.decided = 'utf8' // 收口仍未判定 = 全程 ASCII / 尾前缀挂起——utf8 终判
+      let out = ''
+      for (const p of this.pending) out += this.utf8.decode(p, { stream: true })
+      this.pending = []
+      this.pendingBytes = 0
+      return out + this.utf8.decode()
+    }
+    return this.decided === 'gbk' ? this.gbk!.decode() : this.utf8.decode()
+  }
+
+  /** utf8 严格校验（增量——跨 chunk 挂起 continuation 正确持有） */
+  private checkUtf8(buf: Buffer): boolean {
+    for (let i = 0; i < buf.length; i++) {
+      const b = buf[i]!
+      if (this.needCont > 0) {
+        if ((b & 0xc0) !== 0x80) return false
+        this.needCont--
+      } else if (b < 0x80) {
+        continue
+      } else if ((b & 0xe0) === 0xc0) {
+        this.needCont = 1
+      } else if ((b & 0xf0) === 0xe0) {
+        this.needCont = 2
+      } else if ((b & 0xf8) === 0xf0) {
+        this.needCont = 3
+      } else {
+        return false // 悬空 continuation / 0xf8+ 非法 lead
+      }
+    }
+    return true
+  }
+}
 
 export interface BashOutputResult {
   taskId: string
@@ -82,8 +167,8 @@ interface TaskEntry {
   /** 环形缓冲（尾部语义——超上限从头部截除） */
   chunks: string[]
   bytes: number
-  /** L-1：多字节字符跨 chunk 边界的解码头（逐 chunk toString 切断 utf8 序列面收口） */
-  decoder: StringDecoder
+  /** L-1：多字节字符跨 chunk 边界的解码头；F-P3：编码嗅探（utf8 探测 → GBK 回退） */
+  decoder: ConsoleDecoder
   /** L-1：最长存活计时器（close/kill 收口清除） */
   lifetimeTimer: ReturnType<typeof setTimeout> | null
 }
@@ -116,7 +201,9 @@ export class BashTaskManager {
       declaredSideEffect: 'write',
       description:
         '后台执行系统 shell 命令（Windows=cmd /d/s/c；posix=sh -c），立即返回任务 id 不阻塞——输出尾部可查、可停止。' +
-        '参数：command（命令行）、cwd?（工作目录，必须在工作区内，缺省 = 工作区根）。启动/退出/停止均落审计链。',
+        'Windows 环境 = cmd.exe：用 dir/where/type/copy 等 cmd 语法（无 ls/grep/cat 等 Unix 命令——调用会报错）；' +
+        '输出编码自动嗅探（utf8/GBK）。参数：command（命令行）、cwd?（工作目录，必须在工作区内，缺省 = 工作区根）。' +
+        '启动/退出/停止均落审计链。',
       parameters: {
         type: 'object',
         properties: {
@@ -181,7 +268,8 @@ export class BashTaskManager {
       shell: isWin ? (process.env['ComSpec'] ?? 'cmd.exe') : '/bin/sh',
       ...(isWin ? {} : { detached: true }),
     })
-    const decoder = new StringDecoder('utf8')
+    // F-P3：编码嗅探解码头（utf8 探测 → GBK 回退——win32 cmd 错误消息面收口）
+    const decoder = new ConsoleDecoder()
     const entry: TaskEntry = {
       taskId,
       command,
@@ -213,8 +301,9 @@ export class BashTaskManager {
     const onChunk = (d: Buffer): void => {
       if (entry.finished) return
       entry.outputBytes += d.length
-      // L-1：StringDecoder 解码头——utf8 多字节序列跨 chunk 边界不再被切断成替换符
-      entry.chunks.push(decoder.write(d))
+      // L-1：流式解码头（多字节序列跨 chunk 边界不切断）；F-P3：探测挂起返回 '' 不推空串
+      const piece = decoder.write(d)
+      if (piece) entry.chunks.push(piece)
       entry.bytes += d.length
       while (entry.bytes > BASH_OUTPUT_CAP && entry.chunks.length > 1) {
         const drop = entry.chunks.shift()!

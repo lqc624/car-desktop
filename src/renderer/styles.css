@@ -403,6 +403,16 @@ body {
   background: var(--ok-soft);
   color: var(--ok);
 }
+/* F-P4（0.21.1）：任务行「结果待取回」一键接回按钮（tag.ok 外观 + 可点语义） */
+button.sp-reclaim {
+  border: none;
+  cursor: pointer;
+  font-family: inherit;
+}
+button.sp-reclaim:hover {
+  filter: brightness(0.92);
+  text-decoration: underline;
+}
 .tag.err {
   background: var(--danger-soft);
   color: var(--danger);
