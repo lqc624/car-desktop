@@ -181,6 +181,32 @@ export class SubagentManager {
     return n
   }
 
+  /** F-P6：孤儿收割（attach 时调用）——父链 subagent/spawn 无 join/kill/exit = 前宿主死任务，
+   *  补 exit stopped 收口（bash reapOrphans 同口径；存量僵尸行重启后自愈）。 */
+  reapOrphans(): number {
+    const started = new Map<string, boolean>()
+    for (const e of this.deps.parentLog.events) {
+      if (e.kind !== 'system') continue
+      const p = (e.payload ?? {}) as Record<string, unknown>
+      if (typeof p['subagentId'] !== 'string') continue
+      const type = String(p['type'] ?? '')
+      if (type === 'subagent/spawn') started.set(String(p['subagentId']), true)
+      else if (type === 'subagent/join' || type === 'subagent/kill' || type === 'subagent/exit') started.delete(String(p['subagentId']))
+    }
+    let n = 0
+    for (const subagentId of started.keys()) {
+      this.deps.parentLog.append('runtime', 'system', 'session', {
+        type: 'subagent/exit',
+        subagentId,
+        outcome: 'aborted',
+        stopped: true,
+        note: '宿主重启收割（subagent/spawn 无收口——K2 补记先例）',
+      })
+      n++
+    }
+    return n
+  }
+
   // ── T-K2-1：编排动作（父链编排事件 + 子链生命周期） ──
 
   spawn(task: string, id?: string, type?: string): { ok: true; subagentId: string; state: 'running'; note: string } {
@@ -320,10 +346,27 @@ export class SubagentManager {
     }).then(
       (r) => {
         child.settled = { reason: r.reason, steps: r.steps }
+        // F-P6（0.21.1 批内追加，2026-11-30 真实使用实锤）：子代理收口落父链——subagent/exit
+        // 对齐 bash/exit 先例（system kind + payload.type，EventKind 零新增）。此前收口事实
+        // 只在子链 settlement（子链文件），父链仅有 join/kill——主 turn 死亡无 join 时任务行
+        // 永挂「运行中」（三子代理秒级收口而 UI 运行中 33m16s 的僵尸行根因）。
+        // join 后到覆盖语义维持（closed 表后到优先——join 结论态不被 exit 冲掉）。
+        this.deps.parentLog.append('runtime', 'system', child.parentTurnId, {
+          type: 'subagent/exit',
+          subagentId,
+          outcome: r.reason,
+          steps: r.steps,
+        })
         return child.settled
       },
       (err) => {
         child.settled = { reason: 'error', steps: 0 }
+        this.deps.parentLog.append('runtime', 'system', child.parentTurnId, {
+          type: 'subagent/exit',
+          subagentId,
+          outcome: 'error',
+          note: (err instanceof Error ? err.message : String(err)).slice(0, 200),
+        })
         console.error(`[host] 子 Agent ${subagentId} 异常（内核已收口或落盘失败）：`, err instanceof Error ? err.message : err)
         return child.settled
       },

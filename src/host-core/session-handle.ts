@@ -308,6 +308,7 @@ export class SessionHandle {
   attachSubagents(m: SubagentManager): void {
     this.subagents = m
     this.attachTools(m.tools())
+    m.reapOrphans() // F-P6：接线即孤儿收割（bash attachBashTasks 同口径——存量僵尸行重启自愈）
   }
 
   /**

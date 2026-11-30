@@ -40,6 +40,15 @@ export function taskRowsFrom(events: ReadonlyArray<{ kind: string; ts: number; p
     const type = String(p['type'] ?? '')
     if (type === 'subagent/join') closed.set(id, { state: 'joined', ts: e.ts, reason: String(p['reason'] ?? '?'), exitCode: null })
     else if (type === 'subagent/kill') closed.set(id, { state: 'killed', ts: e.ts, reason: String(p['reason'] ?? '?'), exitCode: null })
+    // F-P6（0.21.1）：子代理收口事实落父链（subagent/exit——主 turn 死亡无 join 时僵尸行收口）。
+    // 链序覆盖语义：正常流 exit 先于 join（join 后到覆盖 = 结论态）；kill 流 exit 后到覆盖 = stopped。
+    else if (type === 'subagent/exit')
+      closed.set(id, {
+        state: p['stopped'] === true || p['outcome'] === 'aborted' ? 'stopped' : 'done',
+        ts: e.ts,
+        reason: typeof p['note'] === 'string' ? p['note'] : String(p['outcome'] ?? '?'),
+        exitCode: null,
+      })
     else if (type === 'bash/exit')
       closed.set(id, {
         state: p['stopped'] === true ? 'stopped' : 'done',

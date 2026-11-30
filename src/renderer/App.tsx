@@ -1938,7 +1938,9 @@ export function App() {
                                 ? '已终止'
                                 : r.state === 'stopped'
                                   ? '已停止'
-                                  : `已完成 exit=${r.exitCode ?? '—'}${r.durationMs != null ? ` · ${formatDuration(r.durationMs)}` : ''}`}
+                                  : r.kind === 'subagent'
+                                    ? '已收口·未汇合（主回合已结束——子链可查）'
+                                    : `已完成 exit=${r.exitCode ?? '—'}${r.durationMs != null ? ` · ${formatDuration(r.durationMs)}` : ''}`}
                         </span>
                         <span className="sp-task" title={r.title}>{r.title.slice(0, 56) || '(无描述)'}</span>
                         {/* C7（AD-2）：完成徽标（提醒档缺省面）；F-P4：徽标可点 = 一键接回引导（显式用户动作，
