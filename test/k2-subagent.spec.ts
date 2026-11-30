@@ -546,8 +546,8 @@ test('K2: spawn 子链文件已存在 = CAR-E-SUBAGENT-DUP fail-visible（跨会
 
 test('K2/K3: seam 门禁——1.16.0 运行时符号面无 subagent 加法（版本 + 计数 + 方向断言）', () => {
   const probe = probeSeam()
-  assert.equal(probe.seamVersion, '1.27.0', '1.27.0 消费基线（Q-D1 第二步 PTC 子链与 REPL D-QD1-1~8——createPtcRepl/bindReplToTool/PTC_FAILURE_KINDS；+1.26.0 forkInSession）')
-  assert.equal(probe.symbolCount, 49, '运行时符号计数与基线一致（1.27.0 +createPtcRepl/+bindReplToTool/+PTC_FAILURE_KINDS——seam 只增不删）')
+  assert.equal(probe.seamVersion, '1.27.2', '1.27.2 消费基线（D-A2b openai-form thinking pass-back——1.27.0 基线 +1.27.1 加固 +1.27.2 回传修复，均零 seam 加法）')
+  assert.equal(probe.symbolCount, 49, '运行时符号计数与基线一致（1.27.0 +createPtcRepl/+bindReplToTool/+PTC_FAILURE_KINDS——seam 只增不删；1.27.2 仅 toOpenAI 内部行为修复）')
   assert.ok(
     !probe.symbols.some((s) => /subagent/i.test(s)),
     'seam 无 subagent* 运行时符号（编排 = 宿主侧组合；若此处红 = 内核加了法但未走发布纪律）',
