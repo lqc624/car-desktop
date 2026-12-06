@@ -178,6 +178,17 @@ function activeAttachments(events: SessionEventDTO[]): AttachmentRowDTO[] {
   return [...state.values()]
 }
 
+/**
+ * 0.23.0（S-01/#3）：停止期望回合锚定——渲染层运行中回合推断（与 buildChatItems
+ * runningTurnId 同口径：busy 时 seq 最靠前的未闭合 T<n> user）。随 turn:abort 上送，
+ * 宿主不符不误停新回合（activeChanged/alreadySettled 语义在宿主侧裁决）。
+ */
+function runningTurnIdOf(events: SessionEventDTO[], busy: boolean): string | undefined {
+  if (!busy) return undefined
+  const closed = new Set(events.filter((e) => e.kind === 'turnEnd').map((e) => e.turnId))
+  return events.find((e) => e.kind === 'user' && !closed.has(e.turnId) && /^T\d+$/.test(e.turnId))?.turnId
+}
+
 function buildChatItems(events: SessionEventDTO[], busy = false, showThinking = true): { items: ChatItem[]; routing: RoutingEvent[] } {
   const items: ChatItem[] = []
   const cards = new Map<string, ToolCard>()
@@ -664,7 +675,8 @@ export function App() {
       setPendings((prev) => {
         if (!prev.some((x) => x.requestId === p.requestId)) return prev
         if (p.outcome === 'timeout') setStatus('授权超时——内核默认拒绝（timeout-default-deny）')
-        if (p.outcome === 'cancelled') setStatus('授权请求已取消（会话关闭）')
+        // 0.23.0（S-01）：cancelled = 停止终结等待卡或会话收口（0.23 前仅会话关闭一形）
+        if (p.outcome === 'cancelled') setStatus('授权请求已取消（回合停止或会话关闭）')
         return prev.filter((x) => x.requestId !== p.requestId)
       })
     })
@@ -932,8 +944,15 @@ export function App() {
   const stop = async () => {
     if (!selected || !openId) return
     try {
-      await window.car.abortTurn(selected.id, openId)
-      setStatus('已请求停止——等待内核 abort 收口')
+      // 0.23.0（S-01/#3）：期望回合锚定——渲染层推断的运行中回合随请求上送，宿主不符不误停新回合
+      const r = await window.car.abortTurn(selected.id, openId, runningTurnIdOf(events, busy))
+      setStatus(
+        r.settled === 'aborted'
+          ? '已请求停止——等待内核 abort 收口'
+          : r.settled === 'activeChanged'
+            ? '停止目标已换回合——当前回合未打断'
+            : '当前无运行中回合',
+      )
     } catch (e) {
       fail(e)
     }
@@ -943,7 +962,9 @@ export function App() {
     if (!selected || !openId) return
     try {
       // 0.12.0（D-V12-3）：附注随决策（内核 1.25.1 决策事件 payload +note 单事件审计面）
-      await window.car.respondAuthz(selected.id, openId, requestId, decision, note)
+      // 0.23.0（S-02）：迟到作答（等待卡已超时/已取消终结）= alreadySettled——零副作用，fail-visible 提示
+      const r = await window.car.respondAuthz(selected.id, openId, requestId, decision, note)
+      if (r.outcome === 'alreadySettled') setStatus('该授权请求已终结（超时/已取消）——本次作答未生效')
       setPendings((prev) => prev.filter((x) => x.requestId !== requestId))
       setAuthzSel((prev) => { const n = new Set(prev); n.delete(requestId); return n })
       setAuthzNotes((prev) => { const n = { ...prev }; delete n[requestId]; return n })
@@ -1775,7 +1796,8 @@ export function App() {
                       className="btn"
                       title="停止当前回合——全部问题按未答收口（toolResult「未答」落链，模型自行继续）"
                       onClick={() => {
-                        if (selected && openId) void window.car.abortTurn(selected.id, openId).catch(fail)
+                        // 0.23.0（S-01/#3）：期望回合锚定（提问卡停在 ask 所在回合——不符时宿主拒绝误停）
+                        if (selected && openId) void window.car.abortTurn(selected.id, openId, runningTurnIdOf(events, busy)).catch(fail)
                       }}
                     >
                       停止回合（全部未答收口）

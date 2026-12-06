@@ -198,15 +198,25 @@ test('授权门·超时：不响应 → 内核 timeout-default-deny（EXPIRED）
   assert.equal(resolvedOf(env).at(-1)?.outcome, 'timeout')
 })
 
-test('停止（abort）：pending 期间 abort+deny → turnEnd aborted、工具未执行', async () => {
+test('停止（abort）：pending 期间 abort + 迟到 deny → 等待卡已终结（alreadySettled）→ turnEnd aborted、工具未执行', async () => {
   const env = await makeEnv(toolThenStop())
   const sent = (await env.svc.dispatch('turn:send', { workspaceId: env.ws.id, sessionId: env.sess.sessionId, text: '写文件' })) as { turnId: string }
   const pending = await waitForPending(env)
-  await env.svc.dispatch('turn:abort', { workspaceId: env.ws.id, sessionId: env.sess.sessionId })
-  await env.svc.dispatch('authz:respond', { workspaceId: env.ws.id, sessionId: env.sess.sessionId, requestId: pending.requestId, decision: 'deny' })
+  const ab = (await env.svc.dispatch('turn:abort', { workspaceId: env.ws.id, sessionId: env.sess.sessionId })) as { ok: boolean; settled: string }
+  assert.equal(ab.settled, 'aborted')
+  // 0.23.0（S-01）：停止同步终结等待卡——迟到 deny 不再触发既有「拒绝留痕」路径（alreadySettled）
+  const late = (await env.svc.dispatch('authz:respond', { workspaceId: env.ws.id, sessionId: env.sess.sessionId, requestId: pending.requestId, decision: 'deny' })) as { outcome: string }
+  assert.equal(late.outcome, 'alreadySettled')
   const end = await waitForTurnEnd(env, sent.turnId)
   assert.equal((end.meta as Record<string, unknown> | null)?.['reason'], 'aborted')
   assert.ok(!existsSync(join(env.root, 'out', 'a.txt')), 'abort 后工具不应执行')
+  // 0.23.0（S-01）：内核二次取消检查——链上成对 aborted-before-dispatch（取消 ≠ 拒绝）
+  const tr = eventsOf(env).filter((e) => e.turnId === sent.turnId && e.kind === 'toolResult')
+  assert.ok(
+    tr.some((e) => (e.payload as Record<string, unknown>)['error'] === 'aborted-before-dispatch'),
+    '成对 aborted-before-dispatch 在链',
+  )
+  assert.ok(!tr.some((e) => (e.payload as Record<string, unknown>)['error'] === 'authorization-denied'), '无 authorization-denied（denies 不计）')
 })
 
 test('fs_write 沙盒（S3-S2 语义升级）：未命中规则+工作区外 → 授权层自动拒绝落链（不再弹窗、不进人审）', async () => {

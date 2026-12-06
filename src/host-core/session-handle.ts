@@ -53,7 +53,12 @@ import { buildPersonaText, type PersonalizationState } from '../shared/personali
 import { buildUserProfileText, type UserProfileState } from '../shared/userProfile.ts'
 import { assembleWikiPageRefText, type RepoWikiBackflowState, type WikiPageContent } from '../shared/repoWikiBackflow.ts'
 
-export type AuthzResponse = 'once' | 'session' | 'deny' | 'cancelled'
+/**
+ * 等待卡终结取值（宿主内部等待器解析面——渲染层作答仅 once/session/deny）。
+ * 0.23.0（S-02 / 2026-12-04 交互复核）：+'timeout'——宿主注册表镜像超时（与内核
+ * decideByUser 同源 timeoutMs）原子终结等待器的解析取值；'cancelled' = 停止/会话收口。
+ */
+export type AuthzResponse = 'once' | 'session' | 'deny' | 'cancelled' | 'timeout'
 
 // ── T-25（PRD C-3）：附件双形态分类（文本全文 ≤200KB / 路径登记） ──
 
@@ -111,6 +116,8 @@ export interface SessionHandleDeps {
   browserGrants?: BrowserGrantsStore
   /** 授权决策来源（生产 = 渲染层 authz:respond 等待；测试 = 脚本直答）；0.12.0（D-V12-3）：附注随决策返回 */
   waitAuthzDecision: (sessionId: string, requestId: string) => Promise<{ response: AuthzResponse; note?: string }>
+  /** 0.23.0（S-01）：回合级授权等待终结（abortTurn 锚定当前回合——迟到批准不得写 grant）；缺省 = 无终结通道（最小测试形态） */
+  cancelTurnAuthz?: (sessionId: string, turnId: string) => void
   /** Z-7（D-V12-2）：userData 目录（viewer-state.json 文件交接面——main 写入、fileviewer_get_view 读）；缺省 = 工具不注册 */
   userDataDir?: string
   /** 文件安全引擎（S3-S2；service 装配单例——规则面 > grant 面 > 人审门 编排入口） */
@@ -1044,14 +1051,27 @@ export class SessionHandle {
     }
   }
 
-  abortTurn(): void {
+  /**
+   * 停止当前回合。0.23.0（S-01/#3 / 2026-12-04 交互复核）：期望回合锚定——expectedTurnId
+   * 给出且与当前活动回合不符时不误停：空闲（无活动回合）= alreadySettled（不置旗标——
+   * idle 误置 aborted 会杀掉后续排队回合与下一回合）；busy 但已换道 = activeChanged
+   * （停止意图指向旧回合，新回合继续跑）。未给期望 = 既有无条件全量收口（旧调用方兼容）。
+   */
+  abortTurn(expectedTurnId?: string): 'aborted' | 'alreadySettled' | 'activeChanged' {
+    if (expectedTurnId !== undefined && (!this.busy || this.currentTurnIdValue !== expectedTurnId)) {
+      return this.busy ? 'activeChanged' : 'alreadySettled'
+    }
     this.abort.aborted = true
+    // 0.23.0（S-01/#2）：停止同步终结本回合授权等待卡（宿主注册表原子移除——迟到批准不得写
+    // grant；回调以 cancelled 归 false，内核二次取消检查补 aborted-before-dispatch）
+    this.deps.cancelTurnAuthz?.(this.sessionId, this.currentTurnIdValue)
     // v0.20.0：在途提问挂起即时收口（unanswered——run 返回后内核按 aborted 收口 turn）
     this.resolveAllQuestionsUnanswered()
     // T-K2-4：杀父级联——全部活跃子链 abort（内核以 aborted 收口）+ 在途子链人审即时取消
     this.subagents?.abortAll()
     // T-FV-2：bash 后台任务级联（turn 中断 = 全部运行中任务树杀）
     this.bashTasks?.abortAll()
+    return 'aborted'
   }
 
   /**
@@ -1353,31 +1373,36 @@ export class SessionHandle {
           ts: Date.now(),
         })
         answered.v = await this.deps.waitAuthzDecision(this.sessionId, authorizationId)
-        if (answered.v.response === 'session') {
-          if (grantOnSession) {
-            grantOnSession()
-          } else if (call.tool === 'browser_open') {
-            const url = typeof call.args['url'] === 'string' ? String(call.args['url']) : ''
-            const domain = url ? domainOfUrl(url) : null
-            if (domain) {
-              try {
-                this.deps.browserGrants?.grant(this.sessionId, `browser_open@${domain}`)
-              } catch (e) {
-                console.error(`[host] browser grant 持久化失败（${domain}）：`, e instanceof Error ? e.message : e)
-              }
-            }
-            // 无域名可解析（畸形 url）→ 不授予——下次派发仍人审（fail-visible）
-          } else {
-            this.grants.add(call.tool)
-          }
-        }
-        // cancelled = 会话关闭取消，归 false 无附注——决策 EXPIRED 同既有语义
+        // 0.23.0（S-02）：grant 写出移出回调——回调返回值在内核超时竞速落定后被丢弃，回调内写
+        // grant = 迟到「会话内允许」绕过超时判决留下会话级放行（复核复现 late-session-approval-
+        // after-timeout：第二回合免审执行实锤）。移出后 grant 与链上 APPROVED 单向绑定（下分支）。
+        // cancelled/timeout = 停止/会话收口/镜像超时，归 false 无附注——决策 EXPIRED 同既有语义
         return {
           approve: answered.v.response === 'once' || answered.v.response === 'session',
           ...(typeof answered.v.note === 'string' && answered.v.note.trim() ? { note: answered.v.note.trim().slice(0, 500) } : {}),
         }
       },
     )
+    // 0.23.0（S-02）：grant 写出 = 仅内核裁决 APPROVED 且本次实答 'session'（与链上决策单向绑定；
+    // 竞态窗口闭合——内核 EXPIRED 落链后迟到的 session 实答到此必为 answered.v 命中但 decision 非 APPROVED）
+    if (decision.decision === 'APPROVED' && answered.v?.response === 'session') {
+      if (grantOnSession) {
+        grantOnSession()
+      } else if (call.tool === 'browser_open') {
+        const url = typeof call.args['url'] === 'string' ? String(call.args['url']) : ''
+        const domain = url ? domainOfUrl(url) : null
+        if (domain) {
+          try {
+            this.deps.browserGrants?.grant(this.sessionId, `browser_open@${domain}`)
+          } catch (e) {
+            console.error(`[host] browser grant 持久化失败（${domain}）：`, e instanceof Error ? e.message : e)
+          }
+        }
+        // 无域名可解析（畸形 url）→ 不授予——下次派发仍人审（fail-visible）
+      } else {
+        this.grants.add(call.tool)
+      }
+    }
     // 内核 decideByUser 对「用户拒绝」与「超时」都记 EXPIRED/timeout——桌面以回调实答区分展示口径，
     // 链上记录以内核为真值（不旁路不改写）
     const outcome: AuthzResolvedPush['outcome'] =

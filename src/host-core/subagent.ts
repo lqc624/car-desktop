@@ -90,8 +90,10 @@ export interface SubagentManagerDeps {
   emitEvent: (sessionId: string, event: SessionEventDTO) => void
   emitAuthzPending: (p: AuthzPendingPush) => void
   emitAuthzResolved: (p: AuthzResolvedPush) => void
-  /** 0.12.0（D-V12-3）：附注随决策返回（对象形态——内核 1.25.1 落链） */
-  waitAuthzDecision: (sessionId: string, requestId: string) => Promise<{ response: 'once' | 'session' | 'deny' | 'cancelled'; note?: string }>
+  /** 0.12.0（D-V12-3）：附注随决策返回（对象形态——内核 1.25.1 落链）；0.23.0（S-02）：+'timeout' = 注册表镜像超时终结 */
+  waitAuthzDecision: (sessionId: string, requestId: string) => Promise<{ response: 'once' | 'session' | 'deny' | 'cancelled' | 'timeout'; note?: string }>
+  /** 0.23.0（S-02）：人审取消竞速胜出后的注册表终结（kill/abortAll/closeAll → 条目移除，迟到响应 alreadySettled）；缺省 = 无终结通道（最小测试形态） */
+  cancelAuthzWaiter?: (requestId: string) => void
   makeChildModelFn: (o: ChildModelFnOpts) => HostModelFn
   /** 子会话索引登记（spawn 时落 title——列表面徽标/parent 列数据源） */
   registerChildSession: (sessionId: string, title: string) => void
@@ -570,7 +572,7 @@ export class SubagentManager {
       // 0.12.0（D-V12-3）：waitAuthzDecision 对象形态 { response, note? }——附注随子链决策落链（内核 1.25.1）；
       // holder 形态（闭包 let 变量的 CFA 窄化在 decideByUser await 边界会把外层读点判成 never——属性读不受影响）
       const authorizationId = `${child.sessionId}:T1:${call.tool}:${call.id}`
-      const answered: { v: { response: 'once' | 'session' | 'deny' | 'cancelled'; note?: string } | null } = { v: null }
+      const answered: { v: { response: 'once' | 'session' | 'deny' | 'cancelled' | 'timeout'; note?: string } | null } = { v: null }
       const decision = await child.authz.decideByUser(
         { authorizationId, actor: 'user', capability, resource },
         async () => {
@@ -592,13 +594,20 @@ export class SubagentManager {
             }),
           ])
           child.cancelAuthz = null
-          if (answered.v?.response === 'session') child.grants.add(call.tool)
+          // 0.23.0（S-02）：取消竞速胜出 → 注册表条目同步终结（否则条目悬挂至镜像超时，期间迟到
+          // 响应仍被接受形似生效——副作用虽无，但违反「原 waiter 至多结算一次」）
+          if (answered.v?.response === 'cancelled') this.deps.cancelAuthzWaiter?.(authorizationId)
+          // 0.23.0（S-02）：grant 写出移出回调（下方 decideByUser 返回后）——回调内写 = 迟到
+          // session 实答绕过超时判决留下子会话放行（与主链 humanGate 同纪律同窗口闭合）
           return {
             approve: answered.v?.response === 'once' || answered.v?.response === 'session',
             ...(typeof answered.v?.note === 'string' && answered.v.note.trim() ? { note: answered.v.note.trim().slice(0, 500) } : {}),
           }
         },
       )
+      // 0.23.0（S-02）：grant 与链上 APPROVED 单向绑定（镜像超时 settle 'timeout' / cancel 竞速
+      // 'cancelled' 实答必非 session，或 decision 非 APPROVED——双保险）
+      if (decision.decision === 'APPROVED' && answered.v?.response === 'session') child.grants.add(call.tool)
       const outcome: AuthzResolvedPush['outcome'] =
         answered.v?.response === 'once' || answered.v?.response === 'session'
           ? 'approved'

@@ -29,7 +29,8 @@ const bridge: CarBridge = {
     ipcRenderer.invoke(IpcChannel.SessionOpen, { workspaceId, sessionId, ...(afterSeq != null ? { afterSeq } : {}) }),
   sendTurn: (workspaceId, sessionId, text, memoryInject) =>
     ipcRenderer.invoke(IpcChannel.TurnSend, { workspaceId, sessionId, text, ...(memoryInject !== undefined ? { memoryInject } : {}) }),
-  abortTurn: (workspaceId, sessionId) => ipcRenderer.invoke(IpcChannel.TurnAbort, { workspaceId, sessionId }),
+  abortTurn: (workspaceId, sessionId, expectedTurnId) =>
+    ipcRenderer.invoke(IpcChannel.TurnAbort, { workspaceId, sessionId, ...(expectedTurnId ? { expectedTurnId } : {}) }),
   /** Z-7（D-V12-2）：FileViewer 反向感知上报（渲染层 → main 单向；main 持态防抖写 viewer-state.json） */
   fileviewerReport: (state) => ipcRenderer.invoke(IpcChannel.FileviewerReport, state),
   /** Z-1（0.13.0 / D-Z13-3）：会话内分叉（upToSeq 缺省 = 整链——宿主侧派生） */

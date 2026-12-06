@@ -263,7 +263,54 @@ export function createHostService(opts: HostServiceOptions): HostService {
     }
   }
   const handles = new Map<string, SessionHandle>()
-  const authzWaiters = new Map<string, (d: { response: AuthzResponse; note?: string }) => void>()
+  // 0.23.0（S-02 / 2026-12-04 交互复核）：授权 waiter 原子终结注册表——裸 Promise 升级为
+  // {resolve, timer} 条目 + settle 单出口（删除 + 清计时器 + resolve，先到先决：答复/超时/取消
+  // 只能赢一次）。宿主侧镜像超时与内核 decideByUser 同源 authzTimeoutMs——内核竞速落定
+  // （EXPIRED 落链）时同步移除可答入口，迟到响应拿 alreadySettled（复现实锤：裸 Promise 在
+  // 超时后仍保留 → 迟到 session 写 grant → 下一回合免审执行）。
+  interface AuthzWaiterEntry {
+    resolve: (d: { response: AuthzResponse; note?: string }) => void
+    timer: ReturnType<typeof setTimeout>
+  }
+  const authzWaiters = new Map<string, AuthzWaiterEntry>()
+  /** 已终结授权 requestId 墓碑（迟到响应 alreadySettled 判别面；会话收口按前缀清理 + FIFO 封顶） */
+  const settledAuthz = new Set<string>()
+
+  function registerAuthzWaiter(requestId: string, resolve: (d: { response: AuthzResponse; note?: string }) => void): void {
+    const timer = setTimeout(() => {
+      if (authzWaiters.get(requestId)?.timer !== timer) return // 已被答复/取消先行 settle
+      authzWaiters.delete(requestId)
+      markAuthzSettled(requestId)
+      resolve({ response: 'timeout' })
+    }, authzTimeoutMs)
+    authzWaiters.set(requestId, { resolve, timer })
+  }
+
+  function markAuthzSettled(requestId: string): void {
+    settledAuthz.add(requestId)
+    if (settledAuthz.size > 2000) {
+      const oldest = settledAuthz.values().next().value
+      if (oldest !== undefined) settledAuthz.delete(oldest)
+    }
+  }
+
+  /** 原子 settle（答复/取消共用单出口）——false = 已终结（调用方回 alreadySettled） */
+  function settleAuthzWaiter(requestId: string, value: { response: AuthzResponse; note?: string }): boolean {
+    const entry = authzWaiters.get(requestId)
+    if (!entry) return false
+    authzWaiters.delete(requestId)
+    clearTimeout(entry.timer)
+    markAuthzSettled(requestId)
+    entry.resolve(value)
+    return true
+  }
+
+  function purgeSettledAuthzFor(sessionId: string): void {
+    for (const id of [...settledAuthz]) {
+      if (id.startsWith(sessionId + ':')) settledAuthz.delete(id)
+    }
+  }
+
   const pushHandlers = new Set<(m: PushMessage) => void>()
 
   const key = (workspaceId: string, sessionId: string): string => workspaceId + '::' + sessionId
@@ -940,8 +987,10 @@ export function createHostService(opts: HostServiceOptions): HostService {
       browserGrants,
       waitAuthzDecision: (_sessionId: string, requestId: string) =>
         new Promise<{ response: AuthzResponse; note?: string }>((resolve) => {
-          authzWaiters.set(requestId, resolve)
+          registerAuthzWaiter(requestId, resolve) // 0.23.0（S-02）：注册表镜像超时 + settle 单出口
         }),
+      // 0.23.0（S-01）：abortTurn 回合级授权等待终结（迟到批准不得写 grant）
+      cancelTurnAuthz: (sessionId, turnId) => cancelTurnAuthzWaiters(sessionId, turnId),
       fileSecurity,
       // WB-5（v0.19 C2）：命令安全引擎（bash_run 命令内容面——authorize ⓪⁴）
       commandSecurity,
@@ -968,17 +1017,37 @@ export function createHostService(opts: HostServiceOptions): HostService {
   }
 
   function cancelSessionAuthz(sessionId: string): void {
-    for (const [requestId, resolve] of [...authzWaiters]) {
+    for (const requestId of [...authzWaiters.keys()]) {
       if (!requestId.startsWith(sessionId + ':')) continue
-      authzWaiters.delete(requestId)
       const h = [...handles.values()].find((x) => x.sessionId === sessionId)
       const workspaceId = h?.workspaceId
-      resolve({ response: 'cancelled' })
+      settleAuthzWaiter(requestId, { response: 'cancelled' })
       emit(IpcPushTopic.AuthzResolved, {
         kind: 'resolved', sessionId, requestId, outcome: 'cancelled', decidedBy: 'host',
         ...(workspaceId ? { workspaceId } : {}),
       })
     }
+    purgeSettledAuthzFor(sessionId)
+  }
+
+  /**
+   * 0.23.0（S-01/#2）：回合级授权等待终结（abortTurn deps.cancelTurnAuthz 接线）——按
+   * `${sessionId}:${turnId}:` 前缀原子 settle（迟到批准不得写 grant）。resolved 推送不在此发：
+   * 等待卡属主 humanGate 在回调续体里恰好发一次（pending/resolved 一比一；此处再发 = 同卡
+   * 两条 resolved）。主链三处人审门（通用 ③ / browser-act-risk / command-rule ask）的
+   * authorizationId 回合 id 同位，前缀匹配全覆盖。子链等待卡 requestId 以子会话 id 开头不经此
+   * （子链取消走 subagents.abortAll → child.cancelAuthz → cancelAuthzWaiter）。
+   */
+  function cancelTurnAuthzWaiters(sessionId: string, turnId: string): void {
+    const prefix = `${sessionId}:${turnId}:`
+    for (const requestId of [...authzWaiters.keys()]) {
+      if (requestId.startsWith(prefix)) settleAuthzWaiter(requestId, { response: 'cancelled' })
+    }
+  }
+
+  /** 0.23.0（S-02）：子链人审取消竞速胜出后的注册表终结（条目移除 + 墓碑——迟到响应 alreadySettled） */
+  function cancelAuthzWaiter(requestId: string): void {
+    settleAuthzWaiter(requestId, { response: 'cancelled' })
   }
 
   /** 模型回调装配（session:create 与跨运行续写共用——modelFnOverride 优先，生产走 createChatModelFn） */
@@ -1125,8 +1194,10 @@ export function createHostService(opts: HostServiceOptions): HostService {
         emitAuthzResolved: (p) => emit(IpcPushTopic.AuthzResolved, p),
         waitAuthzDecision: (_sessionId: string, requestId: string) =>
           new Promise<{ response: AuthzResponse; note?: string }>((resolve) => {
-            authzWaiters.set(requestId, resolve)
+            registerAuthzWaiter(requestId, resolve) // 0.23.0（S-02）：子链同注册表——镜像超时 + settle 单出口
           }),
+        // 0.23.0（S-02）：子链人审被 kill/abortAll 取消后同步终结注册表条目（迟到响应 alreadySettled）
+        cancelAuthzWaiter: (requestId) => cancelAuthzWaiter(requestId),
         makeChildModelFn,
         registerChildSession: (sessionId, title) => {
           const idx = readSessionIndex(root)
@@ -1552,8 +1623,9 @@ export function createHostService(opts: HostServiceOptions): HostService {
       }
       case IpcChannel.TurnAbort: {
         const handle = requireAliveHandle(requireString(p.workspaceId, 'workspaceId'), requireString(p.sessionId, 'sessionId'))
-        handle.abortTurn()
-        return { ok: true }
+        // 0.23.0（S-01/#3）：期望回合锚定（expectedTurnId 给出且与当前活动回合不符 → 不误停新回合）
+        const settled = handle.abortTurn(typeof p.expectedTurnId === 'string' && p.expectedTurnId ? p.expectedTurnId : undefined)
+        return { ok: true, settled }
       }
       case IpcChannel.AuthzRespond: {
         const requestId = requireString(p.requestId, 'requestId')
@@ -1563,10 +1635,13 @@ export function createHostService(opts: HostServiceOptions): HostService {
         }
         // 0.12.0（D-V12-3）：附注随决策（≤500 字符 trim——空串/非串 = 不带；内核 1.25.1 落链）
         const rawNote = typeof p.note === 'string' ? p.note.trim().slice(0, 500) : ''
-        const w = authzWaiters.get(requestId)
-        if (!w) throw new Error(`CAR-E-DESKTOP: 授权请求不存在或已决（${requestId}）`)
-        authzWaiters.delete(requestId)
-        w({ response: decision as AuthzDecisionInput, ...(rawNote ? { note: rawNote } : {}) })
+        // 0.23.0（S-02）：settle 单出口 + 迟到响应 fail-safe——已终结（超时/取消/已答）=
+        // alreadySettled，不再触发 grant 副作用（waiter 已从注册表原子移除）；全新 id 维持
+        // fail-visible（卡片来自 pending 推送，正常流不会盲投）
+        if (!settleAuthzWaiter(requestId, { response: decision as AuthzDecisionInput, ...(rawNote ? { note: rawNote } : {}) })) {
+          if (!settledAuthz.has(requestId)) throw new Error(`CAR-E-DESKTOP: 授权请求不存在或已决（${requestId}）`)
+          return { outcome: 'alreadySettled' }
+        }
         return { outcome: decision }
       }
       // v0.20.0 提问窗口作答（ask_user——waiter 在 handle 上：abort/close 收口语义本地化）

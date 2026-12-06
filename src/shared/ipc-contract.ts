@@ -1107,7 +1107,8 @@ export interface IpcRequestMap {
   // C8（AD-3）：afterSeq 提供时 = 仅返回 seq > afterSeq 增量段（游标装载——eventCount 恒 = 链全长）
   [IpcChannel.SessionOpen]: { workspaceId: string; sessionId: string; afterSeq?: number }
   [IpcChannel.TurnSend]: { workspaceId: string; sessionId: string; text: string; memoryInject?: boolean }
-  [IpcChannel.TurnAbort]: { workspaceId: string; sessionId: string }
+  // 0.23.0（S-01/#3）：expectedTurnId = 渲染层推断的运行中回合（宿主锚定校验——不符不误停新回合）
+  [IpcChannel.TurnAbort]: { workspaceId: string; sessionId: string; expectedTurnId?: string }
   [IpcChannel.AuthzRespond]: { workspaceId: string; sessionId: string; requestId: string; decision: AuthzDecisionInput; note?: string }
   /** v0.20.0 提问窗口作答（answers 与 pending.questions 按序对齐——逐问 selected/other/note） */
   [IpcChannel.QuestionRespond]: { workspaceId: string; sessionId: string; requestId: string; answers: QuestionAnswerInput[] }
@@ -1220,7 +1221,8 @@ export interface CarBridge {
   /** C8（AD-3）：afterSeq 提供时 = 仅装载 seq > afterSeq 增量段（渲染层持投影缓存游标——首装全量） */
   openSession(workspaceId: string, sessionId: string, afterSeq?: number): Promise<SessionOpenResult>
   sendTurn(workspaceId: string, sessionId: string, text: string, memoryInject?: boolean): Promise<TurnSendResult>
-  abortTurn(workspaceId: string, sessionId: string): Promise<void>
+  /** 0.23.0（S-01）：expectedTurnId = 渲染层推断的运行中回合；settled = 宿主锚定裁决（aborted/alreadySettled/activeChanged） */
+  abortTurn(workspaceId: string, sessionId: string, expectedTurnId?: string): Promise<{ ok: boolean; settled: 'aborted' | 'alreadySettled' | 'activeChanged' }>
   /** Z-7（D-V12-2）：FileViewer 反向感知上报（渲染层 → main 单向；main 持态防抖写 viewer-state.json） */
   fileviewerReport(state: ViewerStateDTO): Promise<{ ok: boolean }>
   respondAuthz(workspaceId: string, sessionId: string, requestId: string, decision: AuthzDecisionInput, note?: string): Promise<{ outcome: string }>

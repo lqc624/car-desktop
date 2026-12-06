@@ -352,7 +352,7 @@ function registerIpc(): void {
   ipcMain.handle(IpcChannel.TurnSend, (_event, payload: { workspaceId: string; sessionId: string; text: string }) =>
     callHost(IpcChannel.TurnSend, payload),
   )
-  ipcMain.handle(IpcChannel.TurnAbort, (_event, payload: { workspaceId: string; sessionId: string }) =>
+  ipcMain.handle(IpcChannel.TurnAbort, (_event, payload: { workspaceId: string; sessionId: string; expectedTurnId?: string }) =>
     callHost(IpcChannel.TurnAbort, payload),
   )
   ipcMain.handle(
