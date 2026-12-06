@@ -23,7 +23,9 @@ import {
   type RepoWikiExportResultDTO,
   type RepoWikiManifestDTO,
   type SessionInfo,
+  type SessionEventDTO,
   type SessionOpenResult,
+  type SessionRuntimeState,
   type SessionUsageResult,
   type ToolSourceHotStateDTO,
   type WorkspaceInfo,
@@ -297,7 +299,17 @@ export function createHostService(opts: HostServiceOptions): HostService {
   function emitRuntimeFor(sessionId: string): void {
     const h = [...handles.values()].find((x) => x.sessionId === sessionId)
     if (!h) return
-    emit(IpcPushTopic.SessionRuntime, h.runtimeState(++runtimeRev))
+    emit(IpcPushTopic.SessionRuntime, runtimeSnapshotOf(h))
+  }
+
+  /** 批 C（S-06）：取一份新修订的运行时快照（push 与 turn:send 回包共用——两路同源同修订序） */
+  function runtimeSnapshotOf(handle: SessionHandle): SessionRuntimeState {
+    return handle.runtimeState(++runtimeRev)
+  }
+
+  /** 批 D（S-07）：宿主链头 seq（session:open 回包——渲染层投影对齐依据；空链 = null） */
+  function headSeqOf(events: readonly SessionEventDTO[]): number | null {
+    return events.length > 0 ? events[events.length - 1]!.seq : null
   }
 
   function emitRuntimeForAuthz(requestId: string): void {
@@ -1457,7 +1469,7 @@ export function createHostService(opts: HostServiceOptions): HostService {
           try {
             const plan = sessionPlanFor(workspaceId, registry.pathOf(workspaceId))
             const recon = collectChainDiskReconAcross(plan.scanDirs, registry.pathOf(workspaceId))
-            reconRow = summarizeChainDiskRecon(recon.rows, recon.sessions, recon.warnings)
+            reconRow = summarizeChainDiskRecon(recon.rows, recon.sessions, recon.warnings, recon.unavailable)
           } catch { /* 对账面失败不阻塞医生面（无此行容错） */ }
         }
         const rows = [
@@ -1578,6 +1590,7 @@ export function createHostService(opts: HostServiceOptions): HostService {
             workspaceId,
             exists: true,
             eventCount: known.length,
+            headSeq: headSeqOf(known),
             title: alive.title,
             model: alive.sessionModel,
             modelError: alive.modelError,
@@ -1607,7 +1620,8 @@ export function createHostService(opts: HostServiceOptions): HostService {
         }
         if (loaded) {
           const handle = await buildResumedHandle(workspaceId, sessionId, idx.sessions[sessionId]?.title ?? '未命名会话')
-          const pendingSteers = pendingSteerTurns(handle.log).length
+          // 1.27.4/0.23.0（S-10）：pendingSteers 更名 pendingAfterRecovery（恢复后仍排队——不自动重跑）
+          const pendingAfterRecovery = pendingSteerTurns(handle.log).length
           const rec = handle.recoveryReport
           // T-K2-4：父 open 恢复 = 父链补记（既有路径）+ 子链按载荷枚举逐一 recover（K1 POC 转正式）；
           // 断链子链只读跳过（broken 计数明示），不影响父链恢复
@@ -1617,7 +1631,8 @@ export function createHostService(opts: HostServiceOptions): HostService {
             handle.appendNarrative('session/recover', {
               interruptedTurns: rec?.turnsClosed ?? 0,
               syntheticToolResults: rec?.pairedCalls ?? 0,
-              pendingSteers,
+              pendingAfterRecovery,
+              ...(rec?.notExecutedTurns?.length ? { notExecutedTurns: rec.notExecutedTurns.length } : {}),
               ...(childRec.recovered > 0 || childRec.broken > 0 ? { childSessions: { recovered: childRec.recovered, broken: childRec.broken } } : {}),
             })
           }
@@ -1627,6 +1642,7 @@ export function createHostService(opts: HostServiceOptions): HostService {
             workspaceId,
             exists: true,
             eventCount: known.length,
+            headSeq: headSeqOf(known),
             title: handle.title,
             model: handle.sessionModel,
             modelError: handle.modelError,
@@ -1635,11 +1651,12 @@ export function createHostService(opts: HostServiceOptions): HostService {
             recovery: {
               interruptedTurns: rec?.turnsClosed ?? 0,
               syntheticToolResults: rec?.pairedCalls ?? 0,
-              pendingSteers,
+              pendingAfterRecovery,
+              ...(rec?.notExecutedTurns?.length ? { notExecutedTurns: rec.notExecutedTurns } : {}),
               ...(childRec.recovered > 0 || childRec.broken > 0 ? { childSessions: { recovered: childRec.recovered, broken: childRec.broken } } : {}),
             },
             // 批 B（S-03/S-04）：打开即恢复的句柄同样带快照——新进程内零等待卡、空闲（或 faulted）；
-            // 未执行引导在 queue 逐条可见（恢复不自动重跑——与 recovery.pendingSteers 同源）
+            // 未执行引导在 queue 逐条可见（恢复不自动重跑——与 recovery.pendingAfterRecovery 同源）
             runtime: handle.runtimeState(++runtimeRev),
           } satisfies SessionOpenResult
         }
@@ -1661,6 +1678,7 @@ export function createHostService(opts: HostServiceOptions): HostService {
           workspaceId,
           exists: true,
           eventCount: events.length,
+          headSeq: headSeqOf(events),
           title: idx.sessions[sessionId]?.title ?? '未命名会话',
           model,
           events: afterSeq != null ? events.filter((e) => e.seq > afterSeq) : events,
@@ -1671,6 +1689,11 @@ export function createHostService(opts: HostServiceOptions): HostService {
         const workspaceId = requireString(p.workspaceId, 'workspaceId')
         const sessionId = requireString(p.sessionId, 'sessionId')
         const text = requireString(p.text, 'text')
+        // 1.27.4/0.23.0（S-10）：retryOf = 重发为新回合（宿主校验来源回合在链且为 interrupted 态）
+        const retryOf = p.retryOf as { turnId?: unknown; seq?: unknown } | undefined
+        if (retryOf !== undefined && (typeof retryOf !== 'object' || retryOf === null || typeof retryOf.turnId !== 'string' || typeof retryOf.seq !== 'number')) {
+          throw new Error('CAR-E-DESKTOP: retryOf 非法（须为 { turnId: string; seq: number }——重发锚点）')
+        }
         let handle = handles.get(key(workspaceId, sessionId))
         if (!handle) {
           // 跨运行续写兜底（T-22 起 session:open 已即建句柄——本分支覆盖未打开直发形态）：
@@ -1682,7 +1705,13 @@ export function createHostService(opts: HostServiceOptions): HostService {
           }
           handle = await buildResumedHandle(workspaceId, sessionId, idx.sessions[sessionId]?.title ?? '未命名会话')
         }
-        return handle.sendTurn(text, { memoryInject: p.memoryInject === true })
+        // 批 C（S-06）：回包自带权威快照（普通回合 = beginActiveTurn 之后；引导 = 入队之后）——
+        // 渲染层忙态 / 队列的唯一写权是运行时快照，回包与推送不保序故两路同走新者胜
+        const sent = handle.sendTurn(text, {
+          memoryInject: p.memoryInject === true,
+          ...(retryOf !== undefined ? { retryOf: retryOf as { turnId: string; seq: number } } : {}),
+        })
+        return { ...sent, runtime: runtimeSnapshotOf(handle) }
       }
       case IpcChannel.TurnAbort: {
         const handle = requireAliveHandle(requireString(p.workspaceId, 'workspaceId'), requireString(p.sessionId, 'sessionId'))

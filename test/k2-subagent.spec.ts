@@ -546,8 +546,11 @@ test('K2: spawn 子链文件已存在 = CAR-E-SUBAGENT-DUP fail-visible（跨会
 
 test('K2/K3: seam 门禁——1.16.0 运行时符号面无 subagent 加法（版本 + 计数 + 方向断言）', () => {
   const probe = probeSeam()
-  assert.equal(probe.seamVersion, '1.27.3', '1.27.3 消费基线（D-A2b openai-form thinking pass-back——1.27.0 基线 +1.27.1 加固 +1.27.2 回传修复，均零 seam 加法）')
-  assert.equal(probe.symbolCount, 49, '运行时符号计数与基线一致（1.27.0 +createPtcRepl/+bindReplToTool/+PTC_FAILURE_KINDS——seam 只增不删；1.27.2 仅 toOpenAI 内部行为修复）')
+  // 0.23.0 批 D（S-08）：1.27.4 加法 +pairToolCalls（调用代次配对器出面——投影 / 恢复 / 结算 /
+  // 压缩 / 桌面链盘对账共用；runTurn.prepare 钩子为类型面加法零符号）。版本号在发版提交 bump 前
+  // 仍读 1.27.3（本地待发版构建）——两态皆合法，bump 后随 dep 升钉收敛到 1.27.4。
+  assert.match(probe.seamVersion, /^1\.27\.[34]$/, `seam 版本应为 1.27.3（待发版构建）/ 1.27.4（已发版），实际 ${probe.seamVersion}`)
+  assert.equal(probe.symbolCount, 50, '运行时符号计数与基线一致（1.27.4 +pairToolCalls——seam 只增不删；发布内核 1.27.3 上为 49：dep 钉 1.27.4 后转绿）')
   assert.ok(
     !probe.symbols.some((s) => /subagent/i.test(s)),
     'seam 无 subagent* 运行时符号（编排 = 宿主侧组合；若此处红 = 内核加了法但未走发布纪律）',

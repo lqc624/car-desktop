@@ -27,8 +27,14 @@ const bridge: CarBridge = {
   // C8（AD-3）：afterSeq 提供时 = 游标增量装载（渲染层投影缓存——首装全量）
   openSession: (workspaceId, sessionId, afterSeq) =>
     ipcRenderer.invoke(IpcChannel.SessionOpen, { workspaceId, sessionId, ...(afterSeq != null ? { afterSeq } : {}) }),
-  sendTurn: (workspaceId, sessionId, text, memoryInject) =>
-    ipcRenderer.invoke(IpcChannel.TurnSend, { workspaceId, sessionId, text, ...(memoryInject !== undefined ? { memoryInject } : {}) }),
+  sendTurn: (workspaceId, sessionId, text, memoryInject, retryOf) =>
+    ipcRenderer.invoke(IpcChannel.TurnSend, {
+      workspaceId,
+      sessionId,
+      text,
+      ...(memoryInject !== undefined ? { memoryInject } : {}),
+      ...(retryOf ? { retryOf } : {}), // 1.27.4/0.23.0（S-10）：重发为新回合（retryOf 锚点）
+    }),
   abortTurn: (workspaceId, sessionId, expectedTurnId) =>
     ipcRenderer.invoke(IpcChannel.TurnAbort, { workspaceId, sessionId, ...(expectedTurnId ? { expectedTurnId } : {}) }),
   /** Z-7（D-V12-2）：FileViewer 反向感知上报（渲染层 → main 单向；main 持态防抖写 viewer-state.json） */

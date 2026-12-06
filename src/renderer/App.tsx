@@ -23,11 +23,14 @@ import type {
   SessionUsageResult,
   UpdateStatusPush,
   WorkspaceInfo,
+  NotExecutedTurn,
 } from '../shared/ipc-contract'
 import { ABORTED_AT_LABEL, failureKindLabel } from '../shared/failure-kinds'
 import { settlementRow, type SettlementLite } from '../shared/settlement-rows'
 import { browserRow } from '../shared/browser-rows'
-import { addPendingCard, isTurnActive as isTurnActiveRuntime, mergeOpenEvents, runtimeIsNewer, settleOpenRuntime, type RuntimeFlightEntry, type RuntimeVersion } from './session-runtime'
+import { activeTurnOf, addPendingCard, optimisticRunningTurn, runtimeIsNewer, settleOpenRuntime, type RuntimeFlightEntry, type RuntimeVersion } from './session-runtime'
+import { alignProjection, createProjectionStore, type ProjectionStore } from './session-projection'
+import { createOpenLifecycle, type OpenLifecycle } from './session-open-lifecycle'
 import { AuditView } from './views/AuditView'
 import { CapabilityView } from './views/CapabilityView'
 import { DashView } from './views/DashView'
@@ -183,17 +186,6 @@ function activeAttachments(events: SessionEventDTO[]): AttachmentRowDTO[] {
 }
 
 /**
- * 0.23.0（S-01/#3）：停止期望回合锚定——渲染层运行中回合推断（与 buildChatItems
- * runningTurnId 同口径：busy 时 seq 最靠前的未闭合 T<n> user）。随 turn:abort 上送，
- * 宿主不符不误停新回合（activeChanged/alreadySettled 语义在宿主侧裁决）。
- */
-function runningTurnIdOf(events: SessionEventDTO[], busy: boolean): string | undefined {
-  if (!busy) return undefined
-  const closed = new Set(events.filter((e) => e.kind === 'turnEnd').map((e) => e.turnId))
-  return events.find((e) => e.kind === 'user' && !closed.has(e.turnId) && /^T\d+$/.test(e.turnId))?.turnId
-}
-
-/**
  * 批 B（0.23.0 / S-03）：打开在途日志——请求发出到响应落地之间到达的快照与卡片增删按到达序记下
  * （仅记目标会话）。纯函数入 ref：订阅 effect 只挂载一次，禁捕获过期闭包态。
  */
@@ -206,7 +198,11 @@ function flightRecord(
   if (f && f.key === ident.workspaceId + '::' + ident.sessionId) f.log.push(entry)
 }
 
-function buildChatItems(events: SessionEventDTO[], busy = false, showThinking = true): { items: ChatItem[]; routing: RoutingEvent[] } {
+/**
+ * @param runningTurnId 运行中回合（批 C / S-06：运行时快照 activeTurnId——权威；不再由
+ *        「busy 时 seq 最靠前的未闭合 user」推断：续跑中的 T2 会被标成待执行）；undefined = 无运行回合
+ */
+function buildChatItems(events: SessionEventDTO[], runningTurnId: string | undefined = undefined, showThinking = true): { items: ChatItem[]; routing: RoutingEvent[] } {
   const items: ChatItem[] = []
   const cards = new Map<string, ToolCard>()
   const routing: RoutingEvent[] = []
@@ -217,9 +213,8 @@ function buildChatItems(events: SessionEventDTO[], busy = false, showThinking = 
       .filter((e) => e.kind === 'user' && !closed.has(e.turnId) && /^T\d+$/.test(e.turnId))
       .map((e) => e.turnId),
   )
-  // 执行中的 turn 不是「排队」：busy 时 seq 最靠前的未闭合 turn = 正在跑，其消息不挂待执行徽标
-  // （徽标语义 = 引导排队；此前 T1 自身也挂徽标，S6 终验③ 实测量到 3 条而非 2 条）
-  const runningTurnId = busy ? [...pendingTurnIds][0] : undefined
+  // 执行中的 turn 不是「排队」：运行中回合的消息不挂待执行徽标（徽标语义 = 引导排队；
+  // 此前 T1 自身也挂徽标，S6 终验③ 实测量到 3 条而非 2 条）
   // v0.9.0（D-SD4）：thinking 叙事 chip——同 turn 聚合（内核一块一事件）；v0.20.0 双态：
   // 开关 ON = 可折叠思考块（原文自链聚合——用户显式选择的展示面）；OFF = 主面零原文
   // （D-C1 掩蔽纪律面——chip 只显计数，点击跳审计页看原文）
@@ -499,7 +494,17 @@ export function App() {
   const [update, setUpdate] = useState<UpdateStatusPush | null>(null)
   /** B-2（D-B2-4）：HITL 接管卡（detect 建 / resolved/timeout/aborted 收——受控窗口人工完成语义） */
   const [hitl, setHitl] = useState<BrowserHitlPush | null>(null)
-  const [busy, setBusy] = useState(false)
+  // 批 C（0.23.0 / S-06）：忙态的唯一写权 = 运行时快照——activeTurnId / activeSince / queue 直读，
+  // 渲染层不再从本地布尔量与 user / turnEnd 事件猜测运行态（T1 的 turnEnd 只结束 T1，不写全局
+  // 忙态；T1→T2 续跑无假 idle，停止入口不消失）。sendInFlight = 点击到回包之间的在途保持
+  // （回包自带权威快照——与推送同走新者胜，故无需任何本地保持态）
+  const [runtime, setRuntime] = useState<SessionRuntimeState | null>(null)
+  const [sendInFlight, setSendInFlight] = useState(false)
+  const active = activeTurnOf(runtime)
+  const activeTurnId = active.turnId
+  const turnQueue = active.queue
+  const turnStartTs = active.since
+  const busy = sendInFlight || activeTurnId !== null
   // 1.19.0：流式增量缓冲（发送后不空等——生成中实时上屏；assistant/turnEnd 事件收口清零）
   const [stream, setStream] = useState<StreamBuf | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -546,8 +551,21 @@ export function App() {
   const [contextWindow, setContextWindow] = useState<number | null>(null)
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const openRef = useRef<{ wsId: string; sessionId: string } | null>(null)
-  // C8（AD-3）：会话投影缓存（key = ws::sid → 全量事件；重开经 afterSeq 游标增量——链 append-only 纪律下安全）
-  const openCacheRef = useRef<Map<string, SessionEventDTO[]>>(new Map())
+  // 批 D（S-07）：会话投影存储——所有合并按 seq 去重保序、hash 冲突即报错（取代 C8 的裸数组缓存：
+  // 此前推送处理器直接 append、响应用 await 前的旧引用覆盖）。key = ws::sid → 该会话的事件投影
+  const projectionRef = useRef<ProjectionStore | null>(null)
+  const projection = (): ProjectionStore => {
+    if (!projectionRef.current) projectionRef.current = createProjectionStore()
+    return projectionRef.current
+  }
+  // 批 D（S-07）：打开票据 / 删除墓碑统一由无 React 依赖的生命周期模块承载（可行为测试）。
+  const openLifecycleRef = useRef<OpenLifecycle | null>(null)
+  const openLifecycle = (): OpenLifecycle => {
+    if (!openLifecycleRef.current) openLifecycleRef.current = createOpenLifecycle()
+    return openLifecycleRef.current
+  }
+  // 1.27.4/0.23.0（S-10）：恢复报告的未执行输入（重发为新回合的数据源——显式触发，不自动重跑）
+  const [retryableTurns, setRetryableTurns] = useState<NotExecutedTurn[]>([])
   // T-33（v0.3 终验 D2）：恢复横幅已显会话集（进程内幂等——重开不复显）
   const recoveryShownRef = useRef<Set<string>>(new Set())
   // 批 B（0.23.0 / S-03）：已应用的运行时快照版本（按会话 key——切换会话互不串）+ 打开在途日志
@@ -558,6 +576,21 @@ export function App() {
   const hostEpochSeenRef = useRef(0)
 
   const fail = useCallback((e: unknown) => setError(e instanceof Error ? e.message : String(e)), [])
+
+  /**
+   * 批 C（S-06）：应用一份运行时快照——(hostEpoch, rev) 新者胜（旧代次 / 旧修订丢弃）；
+   * push:session-runtime 与 turn:send 回包两路共用（两路不保证到达序）。当前会话过滤由调用方负责。
+   */
+  const applyRuntime = useCallback((r: SessionRuntimeState): void => {
+    if (r.hostEpoch < hostEpochSeenRef.current) return // 旧代次快照
+    const ck = r.workspaceId + '::' + r.sessionId
+    const applied = runtimeAppliedRef.current
+    if (applied && applied.key === ck && !runtimeIsNewer(applied.version, r)) return
+    runtimeAppliedRef.current = { key: ck, version: { hostEpoch: r.hostEpoch, rev: r.rev } }
+    setPendings(r.pendingAuthz)
+    setAskCards(r.pendingQuestions)
+    setRuntime(r)
+  }, [])
 
   const setDefaultModel = useCallback((m: string | null) => {
     setDefaultModelState(m)
@@ -642,13 +675,19 @@ export function App() {
       const cur = openRef.current
       const isCurrent = !!cur && p.workspaceId === cur.wsId && p.sessionId === cur.sessionId
       const ck = p.workspaceId + '::' + p.sessionId
-      // 批 B（S-03）：打开在途期间目标会话的现场事件同步进其既有投影缓存（尚未成为当前会话也不丢——
-      // 落地合并按 seq 去重）；非当前且非在途 = 丢弃（既有口径）
-      if (!isCurrent && runtimeFlightRef.current?.key !== ck) return
-      if (isCurrent) setEvents((prev) => [...prev, p.event])
-      // C8：推送事件同步进投影缓存（重开时游标增量与现场推送两侧一致）
-      const c = openCacheRef.current.get(ck)
-      if (c) openCacheRef.current.set(ck, [...c, p.event])
+      if (openLifecycle().isDeleted(ck)) return // 已删会话的残留推送不得重建投影
+      // 批 D（S-07）：现场推送 = 往该会话的投影里合并（seq 去重保序、hash 冲突 fail-visible）——
+      // 当前会话 / 打开在途目标 / 已有缓存的非当前会话（切回去时再对齐宿主 head）都并；
+      // 无缓存的非当前会话丢弃（既有口径）。当前视图直接取投影（不再 prev + append）
+      const store = projection()
+      if (!isCurrent && runtimeFlightRef.current?.key !== ck && !store.has(ck)) return
+      try {
+        const merged = store.merge(ck, [p.event])
+        if (isCurrent) setEvents(merged)
+      } catch (err) {
+        fail(err) // 投影冲突（同 seq 不同 hash）：fail-visible，不静默择一
+        return
+      }
       if (!isCurrent || !cur) return
       if (p.event.kind === 'assistant') {
         // 1.19.0：全文事件到达 = 流式缓冲收口（增量之和 ≡ 落链全文，屏幕无第二事实源）
@@ -665,7 +704,8 @@ export function App() {
       if (p.event.kind === 'turnEnd' && !p.event.turnId.startsWith('authz:')) {
         // 1.19.0：turn 收口（含 aborted/error）清残留增量——中断态不留下半截临时文本
         setStream((s) => (s && s.turnId === p.event.turnId ? null : s))
-        setBusy(false)
+        // 批 C（S-06）：turnEnd 不再写全局忙态——T1 收口只结束 T1；宿主可能已接续 T2 而没有
+        // 任何「turnStarted」推送。忙态唯一写权 = 运行时快照（activeTurnId）
         // v0.20.0：提问卡随 turn 收口全清（无限等待的收口面——宿主侧 waiter 已按 unanswered
         // 收口，禁留死卡；toolResult「未答」形态落链可查）
         setAskCards((prev) => {
@@ -709,16 +749,9 @@ export function App() {
     // 旧代次 / 旧修订一律丢弃
     const offRuntime = window.car.onSessionRuntime((r: SessionRuntimeState) => {
       flightRecord(runtimeFlightRef, r, { kind: 'snapshot', runtime: r })
-      if (r.hostEpoch < hostEpochSeenRef.current) return // 旧代次快照
       const cur = openRef.current
       if (!cur || r.workspaceId !== cur.wsId || r.sessionId !== cur.sessionId) return
-      const ck = cur.wsId + '::' + cur.sessionId
-      const applied = runtimeAppliedRef.current
-      if (applied && applied.key === ck && !runtimeIsNewer(applied.version, r)) return
-      runtimeAppliedRef.current = { key: ck, version: { hostEpoch: r.hostEpoch, rev: r.rev } }
-      setPendings(r.pendingAuthz)
-      setAskCards(r.pendingQuestions)
-      setBusy(isTurnActiveRuntime(r))
+      applyRuntime(r)
     })
     // 批 B（S-04）：宿主进程状态——exited = 阻塞性故障条 + 清临时态（在途回合与等待卡随进程消失；
     // 恢复走 session:open 的 recoverInterrupted，不伪造 completed、不自动重放副作用）
@@ -729,7 +762,8 @@ export function App() {
       if (p.status !== 'exited') return
       runtimeAppliedRef.current = null
       runtimeFlightRef.current = null
-      setBusy(false)
+      setRuntime(null) // 批 C（S-06）：快照作废 = 无运行回合（忙态随快照归零）
+      setSendInFlight(false)
       setStream(null)
       setPendings([])
       setAskCards([])
@@ -768,7 +802,7 @@ export function App() {
       offHitl()
       offUpdate()
     }
-  }, [fail])
+  }, [fail, applyRuntime])
 
   // 自动滚底
   useEffect(() => {
@@ -809,27 +843,38 @@ export function App() {
     }
   }
 
-  const selectWorkspace = async (w: WorkspaceInfo) => {
+  const selectWorkspace = async (
+    w: WorkspaceInfo,
+    opts: { preserveOpenGeneration?: boolean; isStale?: () => boolean } = {},
+  ) => {
+    // 批 D（S-07）：外部切换工作区 = 在途打开一律作废；openSessionById 内部切换保留其在入口
+    // 已取得的代次，避免「工作区加载完成先后」重新排列用户的打开顺序。
+    if (!opts.preserveOpenGeneration) openLifecycle().invalidate()
     setSelected(w)
     setOpenId(null)
+    openRef.current = null // 批 D（S-07）：当前会话作废——旧工作区旧会话的现场推送不得再写当前视图（只并入其自身投影）
     setEvents([])
+    setRetryableTurns([]) // S-10：重发列表随会话视图清空
     setStream(null) // 1.19.0：换工作区清流式缓冲（跨会话临时态禁串）
     setUsage(null)
     setPendings([])
     setAskCards([]) // v0.20.0：换工作区清提问卡（跨会话交互态禁串；宿主 waiter 随会话生命周期收口）
     setAskDrafts({})
-    setBusy(false)
+    setRuntime(null) // 批 C（S-06）：无打开会话 = 无运行时快照（忙态归零）
+    setSendInFlight(false)
     try {
       const list = await window.car.listSessions(w.id)
       setSessionsByWs((prev) => ({ ...prev, [w.id]: list }))
       void refreshCaps(w.id)
+      if (opts.isStale?.()) return
       // S5（D-S5-4）：池端点分组数据面（car.config modelPool——随工作区切换刷新）
       const m = await window.car.modelsMeta(w.id)
+      if (opts.isStale?.()) return
       setMeta(m.meta)
       setPoolMembers(m.pool)
       setEndpointMeta(m.endpoint)
     } catch (e) {
-      fail(e)
+      if (!opts.isStale?.()) fail(e) // 旧工作区加载失败不得覆盖新工作区的错误面
     }
   }
 
@@ -865,20 +910,32 @@ export function App() {
 
   const openSessionById = async (ws: WorkspaceInfo, sessionId: string) => {
     setError(null)
+    const cacheKey = ws.id + '::' + sessionId
+    // 批 D（S-07）：代次必须在任何 await 之前分配——跨工作区的 list/models 加载先后不得重排
+    // 用户的打开顺序。删除墓碑也纳入失效判定：删掉的会话即使迟到响应到达也不能复活。
+    const ticket = openLifecycle().begin(cacheKey)
+    const isStale = ticket.isStale
     try {
       // v0.3-R1：会话可从任意展开的工作区分组点开——跨工作区先切换选中（数据/模型面随组载入）
-      if (selected?.id !== ws.id) await selectWorkspace(ws)
-      // C8（AD-3）：游标装载——缓存命中 = afterSeq 增量段（eventCount 恒 = 链全长；链 append-only 下合并 ≡ 全量重放）
-      const cacheKey = ws.id + '::' + sessionId
-      const cached = openCacheRef.current.get(cacheKey)
-      const afterSeq = cached && cached.length > 0 ? cached[cached.length - 1]!.seq : undefined
+      if (selected?.id !== ws.id) await selectWorkspace(ws, { preserveOpenGeneration: true, isStale })
+      if (isStale()) return
+      const store = projection()
       // 批 B（S-03）：打开在途日志——请求发出到响应落地之间到达的快照与卡片增删按到达序记下
       runtimeFlightRef.current = { key: cacheKey, log: [] }
-      const r = await window.car.openSession(ws.id, sessionId, afterSeq)
-      // S-07 最小面：合并对象 = 应用响应时的**最新缓存**（在途期间的现场推送已在其中），禁用 await 前的旧引用；
-      // 按 seq 去重保序（空洞补拉与打开代次属批 D）
-      const mergedEvents = mergeOpenEvents(openCacheRef.current.get(cacheKey), r.events, r.eventCount)
-      openCacheRef.current.set(cacheKey, mergedEvents)
+      // 批 D（S-07）：打开对齐——以当前投影末位为游标增量打开（C8），响应与**应用响应时的最新投影**
+      // 合并（seq 去重保序，禁用 await 前的旧引用）；有空洞 / 缺尾则从缺口游标续拉到宿主 headSeq，
+      // 禁静默拼成假完整链。被更新一次打开取代的响应：事件仍并入该会话缓存，但不落地视图
+      const aligned = await alignProjection({
+        current: () => store.get(cacheKey),
+        // 删除成功后，旧 open 的 merge/replace 都不得把墓碑会话重新写回投影。
+        merge: (incoming) => openLifecycle().isDeleted(cacheKey) ? (store.get(cacheKey) ?? []) : store.merge(cacheKey, incoming),
+        replace: (events) => openLifecycle().isDeleted(cacheKey) ? (store.get(cacheKey) ?? []) : store.replace(cacheKey, events),
+        open: (afterSeq) => window.car.openSession(ws.id, sessionId, afterSeq),
+        isStale,
+      })
+      if (aligned.stale || !aligned.reply) return
+      const r = aligned.reply
+      const mergedEvents = aligned.events as SessionEventDTO[]
       // 批 B（S-03）：运行时快照落地——等待卡 / 忙态以宿主注册表为权威（刷新、切走再回来不丢作答入口，
       // 在途回合不被误报空闲）；在途日志重放到响应快照上。须先于任何后续 await（缩小快照与现场的距离）
       const flight = runtimeFlightRef.current
@@ -887,7 +944,8 @@ export function App() {
       runtimeAppliedRef.current = settled.version ? { key: cacheKey, version: settled.version } : null
       setPendings(settled.cards.pendings)
       setAskCards(settled.cards.askCards)
-      setBusy(settled.busy)
+      setRuntime(settled.runtime) // 批 C（S-06）：运行中回合 / 起点 / 队列自此直读快照
+      setSendInFlight(false) // 换会话：上一会话的发送在途保持作废
       openRef.current = { wsId: ws.id, sessionId }
       setView('chat')
       setOpenId(sessionId)
@@ -895,6 +953,7 @@ export function App() {
       setStream(null) // 1.19.0：换会话清流式缓冲（回放/重开会话不带上一会话临时态）
       // Z-1 延伸（0.15.0 / D-Z15-3）：子会话头分叉点行——fork-in 标记就在 open 返回 events 里，零额外请求
       setOpenForkPoint(forkPointFromEvents(mergedEvents))
+      setRetryableTurns(r.recovery?.notExecutedTurns ?? []) // S-10：重发列表随打开落地（陈旧打开已在上方 return）
       setSessionModel(r.model)
       setContextWindow(r.contextWindow ?? null)
       // 会话策略 = 链上最近一次 session/policy，无则回退安全中心默认值
@@ -910,21 +969,25 @@ export function App() {
       // S5（D-S5-3）：会话级思考档位 = 链上最近一次 model/set 的 reasoning 键
       const reEvent = [...mergedEvents].reverse().find((e) => e.kind === 'system' && (e.payload as Record<string, unknown>)['type'] === 'model/set' && typeof (e.payload as Record<string, unknown>)['reasoning'] === 'string')
       setSessionReasoning(reEvent ? ((reEvent.payload as Record<string, unknown>)['reasoning'] as 'off' | 'low' | 'medium' | 'high') : null)
-      setUsage(await window.car.sessionUsage(ws.id, sessionId))
+      const usage = await window.car.sessionUsage(ws.id, sessionId)
+      if (isStale()) return // 批 D（S-07）：用量拉取期间已被更新一次打开取代——旧会话的尾段不落到新会话视图
+      setUsage(usage)
       setAskDrafts({}) // 等待卡本体已在上方按运行时快照落地（批 B）——此处仅清上一会话的草稿态
       // T-22（D-S6-7）：打开即恢复明示（禁静默补记——恢复报告随 open 返回，动作落 session/recover 叙事）
       // T-33（v0.3 终验 D2）：恢复横幅仅本进程首次打开显示——重开同会话幂等回显不重复打扰（链真值不变）
-      if (r.recovery && (r.recovery.interruptedTurns > 0 || r.recovery.pendingSteers > 0)) {
+      if (r.recovery && (r.recovery.interruptedTurns > 0 || r.recovery.pendingAfterRecovery > 0)) {
         if (!recoveryShownRef.current.has(sessionId)) {
           recoveryShownRef.current.add(sessionId)
           setStatus(
-            `打开即恢复：补记 interrupted turn ×${r.recovery.interruptedTurns}（合成 toolResult ×${r.recovery.syntheticToolResults}）——待执行引导 ${r.recovery.pendingSteers} 条（session/recover 已落链）`,
+            `打开即恢复：补记 interrupted turn ×${r.recovery.interruptedTurns}（合成 toolResult ×${r.recovery.syntheticToolResults}）——恢复后仍排队引导 ${r.recovery.pendingAfterRecovery} 条（不自动重跑；未执行输入在重发条）`,
           )
         }
       }
       if (r.modelError) setError(`模型未装配（turn 发送将被拒绝）：${r.modelError}`)
     } catch (e) {
-      runtimeFlightRef.current = null // 打开失败：在途日志作废（下次打开重新起记）
+      // 被取代 / 已删除的打开只默默退出：不得清掉新打开的在途日志，也不得把旧错误盖到当前会话。
+      if (isStale()) return
+      runtimeFlightRef.current = null
       fail(e)
     }
   }
@@ -970,13 +1033,23 @@ export function App() {
 
   const removeSession = async (ws: WorkspaceInfo, sessionId: string) => {
     setError(null)
+    const deletedKey = ws.id + '::' + sessionId
     try {
       await window.car.deleteSession(ws.id, sessionId)
-      openCacheRef.current.delete(ws.id + '::' + sessionId) // C8：删除即弃投影缓存
-      if (openId === sessionId) {
+      // 先立墓碑再删投影：迟到响应 / 推送不能把它重建；不影响其它会话的在途打开。
+      openLifecycle().remove(deletedKey)
+      projection().delete(deletedKey) // C8：删除即弃投影缓存
+      if (runtimeFlightRef.current?.key === deletedKey) runtimeFlightRef.current = null
+      // 删除完成时重新读取当前 key：期间若已打开 B，绝不能用函数入口的旧 openId 清掉 B。
+      const current = openRef.current
+      if (current?.wsId === ws.id && current.sessionId === sessionId) {
+        openRef.current = null // 批 D（S-07）：已删会话的残留推送不得重建投影、不得写视图
         setOpenId(null)
         setEvents([])
+        setRetryableTurns([]) // S-10：已删会话的重发列表一并清空
         setStream(null)
+        setRuntime(null) // 批 C（S-06）：会话已删 = 运行时快照作废
+        setSendInFlight(false)
       }
       await refreshSessions(ws.id)
       setStatus('会话已删除（delete 留痕，JSONL 保留）')
@@ -998,19 +1071,42 @@ export function App() {
   const [memInjectTick, setMemInjectTick] = useState(0)
   void memInjectTick
 
-  /** F-P4（0.21.1）：发文本核心（input 框 send 与任务徽标一键接回复用——busy 时宿主自动走 steer FIFO） */
-  const sendText = async (raw: string): Promise<void> => {
-    if (!selected || !openId || !raw.trim()) return
+  /**
+   * F-P4（0.21.1）：发文本核心（input 框 send 与任务徽标一键接回复用——busy 时宿主自动走 steer FIFO）。
+   * 1.27.4/0.23.0（S-10）：retryOf 给出 = 重发为新回合（宿主落 turn/retry 叙事并校验 interrupted 态）；
+   * 返回 true = 宿主已受理（回包/steer 均算）——调用方可据此清理重发列表。
+   */
+  const sendText = async (raw: string, retryOf?: { turnId: string; seq: number }): Promise<boolean> => {
+    if (!selected || !openId || !raw.trim()) return false
     setError(null)
     const text = raw.trim()
+    const target = { wsId: selected.id, sessionId: openId }
+    // 批 C（S-06）：发送在途保持——点击到回包之间忙态不落空（禁双发；回包落地即由快照接管）
+    setSendInFlight(true)
     try {
-      if (!busy) setBusy(true)
-      const r = await window.car.sendTurn(selected.id, openId, text, memoryInjectOn)
+      const r = await window.car.sendTurn(target.wsId, target.sessionId, text, memoryInjectOn, retryOf)
+      // 回包自带权威快照（与推送不保序——两路同走新者胜）；已切走的会话回包不落地
+      // （其运行时态随下次 session:open 重建）——发送本身已被宿主受理
+      if (openRef.current?.wsId !== target.wsId || openRef.current.sessionId !== target.sessionId) return true
+      if (r.runtime) applyRuntime(r.runtime)
       if (r.steer) setStatus('引导会话，消息将被发出但模型不会中断（待当前 turn 收口后自动续跑）')
+      return true
     } catch (e) {
-      if (!busy) setBusy(false)
       fail(e)
-      setInput(text) // 失败回填——文本不丢
+      if (!retryOf) setInput(text) // 失败回填——文本不丢（重发原文留在重发列表，不回填输入框）
+      return false
+    } finally {
+      // 仍在目标会话才清在途标志（切走时 openSessionById 已清——不清掉新会话的在途发送）
+      if (openRef.current?.wsId === target.wsId && openRef.current.sessionId === target.sessionId) setSendInFlight(false)
+    }
+  }
+
+  /** S-10：重发为新回合——新 turnId + turn/retry 叙事锚定来源；原 interrupted 链不改写，不自动重跑 */
+  const retryTurn = async (item: NotExecutedTurn): Promise<void> => {
+    const ok = await sendText(item.text, { turnId: item.turnId, seq: item.seq })
+    if (ok) {
+      setRetryableTurns((prev) => prev.filter((x) => x.turnId !== item.turnId))
+      setStatus(`已重发为新回合（retryOf ${item.turnId}）——原中断链不改写`)
     }
   }
 
@@ -1024,8 +1120,9 @@ export function App() {
   const stop = async () => {
     if (!selected || !openId) return
     try {
-      // 0.23.0（S-01/#3）：期望回合锚定——渲染层推断的运行中回合随请求上送，宿主不符不误停新回合
-      const r = await window.car.abortTurn(selected.id, openId, runningTurnIdOf(events, busy))
+      // 0.23.0（S-01/#3）：期望回合锚定——批 C（S-06）起取自运行时快照 activeTurnId（权威；
+      // 此前由「最早的未闭合 user」推断）。宿主不符不误停新回合
+      const r = await window.car.abortTurn(selected.id, openId, activeTurnId ?? undefined)
       setStatus(
         r.settled === 'aborted'
           ? '已请求停止——等待内核 abort 收口'
@@ -1182,7 +1279,9 @@ export function App() {
   // v0.3-R1：派生——选中工作区的会话（审计页等视图数据源）+ 展开集合
   const sessions = selected ? (sessionsByWs[selected.id] ?? []) : []
   const expandedSet = new Set(expandedWs ?? workspaces.map((w) => w.id))
-  const { items, routing } = buildChatItems(events, busy, showThinking)
+  // 运行回合 = 快照 activeTurnId；仅发送在途且尚无活动回合时取乐观值（新消息的 user 事件可先于
+  // 快照到达——不让运行中的消息闪待执行徽标；回包/推送的快照一到即接管）
+  const { items, routing } = buildChatItems(events, activeTurnId ?? (sendInFlight ? optimisticRunningTurn(events) : undefined), showThinking)
   // v0.20.0：待办态（todo_write 链投影——最新调用全量覆写即真值；面板为纯展示面）
   const todoState: TodoState | null = todoRowsFrom(events)
   // T-MP：显示文件修改过程——过滤 fs_write/fs_delete 工具卡（fs_read 保留；pendingCount 只数 msg 不受影响）
@@ -1247,8 +1346,8 @@ export function App() {
   // T-FV-2：任务进程条行数据——统一派生（task-rows.ts：subagent/* + bash/* 合并，链即真值）
   const taskRows = taskRowsFrom(events)
   const activeTaskCount = taskRows.filter((r) => r.state === 'active').length
-  // 秒表数据源：busy 时回合起点 = 最近 user 事件 ts（steer 追加即换道——最后一条即当前回合）
-  const turnStartTs = busy ? (events.filter((e) => e.kind === 'user').at(-1)?.ts ?? null) : null
+  // 秒表数据源（批 C / S-06）：回合起点 = 运行时快照 activeSince（宿主在回合开始时登记）——
+  // 此前取「最后一条 user 事件」的 ts：排队消息一到就把当前回合计时换成排队消息的时间
   const taskPanelExpanded = taskPanelPolicy === 'always' ? true : taskPanelPolicy === 'collapsed' ? false : taskPanelOpen ?? (busy || activeTaskCount > 0)
 
   // 秒表/倒计时统一 ticker（展示口径；真值在内核）——R-K2-1 队列态 + T-FV-2 任务秒表/回合用时
@@ -1702,6 +1801,16 @@ export function App() {
                   引导会话，消息将被发出但模型不会中断——待执行 {pendingCount} 条（当前 turn 收口后 FIFO 续跑）
                 </div>
               )}
+              {retryableTurns.length > 0 && (
+                <div className="steer-banner" data-testid="retry-bar" role="status">
+                  恢复报告：{retryableTurns.length} 条未执行输入可重发为新回合（原中断链不改写——不自动重跑）
+                  {retryableTurns.map((t) => (
+                    <button key={t.turnId} className="btn" onClick={() => void retryTurn(t)} title={t.text}>
+                      重发 {t.turnId}（{t.dispatched === 'yes' ? '已派发中断' : t.dispatched === 'no' ? '从未派发' : '旧链未知'}）
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
             {showCtx && usage && (
               <div className="ctx-pop ctx-up ctx-float" data-pop-root>
@@ -1894,8 +2003,9 @@ export function App() {
                       className="btn"
                       title="停止当前回合——全部问题按未答收口（toolResult「未答」落链，模型自行继续）"
                       onClick={() => {
-                        // 0.23.0（S-01/#3）：期望回合锚定（提问卡停在 ask 所在回合——不符时宿主拒绝误停）
-                        if (selected && openId) void window.car.abortTurn(selected.id, openId, runningTurnIdOf(events, busy)).catch(fail)
+                        // 0.23.0（S-01/#3）：期望回合锚定（提问卡停在 ask 所在回合——不符时宿主拒绝误停）；
+                        // 批 C（S-06）：运行中回合取自运行时快照 activeTurnId
+                        if (selected && openId) void window.car.abortTurn(selected.id, openId, activeTurnId ?? undefined).catch(fail)
                       }}
                     >
                       停止回合（全部未答收口）
@@ -2010,6 +2120,7 @@ export function App() {
                   {(busy || activeTaskCount > 0) && <span className="sp-spin" />}
                   <b>状态</b>
                   {busy && turnStartTs != null && <span className="sp-elapsed">{formatDuration(nowTick - turnStartTs)}</span>}
+                  {turnQueue.length > 0 && <span className="sp-badge" title={turnQueue.map((q) => q.turnId).join(' → ')}>排队 {turnQueue.length}</span>}
                   {activeTaskCount > 0 && <span className="sp-badge">{activeTaskCount} 后台</span>}
                   {pendings.length > 0 && <span className="sp-badge warn">授权等待 {pendings.length}</span>}
                   {askCards.length > 0 && <span className="sp-badge warn">提问等待 {askCards.length}</span>}

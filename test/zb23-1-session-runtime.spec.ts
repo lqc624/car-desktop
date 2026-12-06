@@ -222,7 +222,7 @@ test('S-03 队列快照: 引导排队逐条可见（seq/enqueuedAt）；T1 收�
   const steerEvent = eventsOf(env).find((e) => e.kind === 'user' && e.turnId === t2.turnId)!
   assert.equal(opened.runtime!.queue[0]!.seq, steerEvent.seq, 'queue.seq = 引导 user 事件 seq')
   assert.equal(opened.runtime!.queue[0]!.enqueuedAt, steerEvent.ts, 'queue.enqueuedAt = 引导 user 事件 ts')
-  assert.equal(opened.recovery?.pendingSteers ?? 0, 0, '活句柄打开的恢复报告为 null（既有语义）')
+  assert.equal(opened.recovery?.pendingAfterRecovery ?? 0, 0, '活句柄打开的恢复报告为 null（既有语义）')
 
   release()
   await waitForTurnEnd(env, t1.turnId)
@@ -331,10 +331,18 @@ test('S-04 宿主重启: 提问挂起中进程消失 → 新代次重开 = 空�
   assert.deepEqual(reopened.runtime!.pendingQuestions, [], '上一代次的提问卡不复活')
   assert.deepEqual(reopened.runtime!.pendingAuthz, [])
   assert.equal(reopened.recovery?.interruptedTurns, 1, '未闭合回合补记 interrupted（既有恢复路径——不伪造 completed）')
-  // 注记（非本批判据，不断言缺陷行为）：此处 syntheticToolResults 为 0——内核 recover.ts /
-  // settlement.ts 把「门控留痕」（与调用同 id 的 toolResult {error:'authorization-denied',granted:true}）
-  // 当成已配对结果：批准后、出结果前崩溃的调用不补 recovered 结果，结算亦不标结果不明。
-  // S-08 族既有缺口（配对按全局 id），归批 D「调用代次配对器」统一处理。
+  // 批 D（S-08）验收：ask_user 的授权通过留痕不是结果。批准后、出结果前进程消失 → 补
+  // recovered 合成结果，结算把该调用标成结果不明；旧内核把留痕当结果，故 syntheticToolResults=0、
+  // hasUnknownOutcomes=false（发布内核 1.27.3 上此断言为红，dep 钉 1.27.4 后转绿）。
+  assert.equal(reopened.recovery?.syntheticToolResults, 1, '批准后出结果前崩溃的 ask_user 调用补 recovered 结果')
+  const recovered = reopened.events.filter((e) => e.kind === 'toolResult' && (e.payload as Record<string, unknown> | null)?.['recovered'] === true)
+  assert.deepEqual(recovered.map((e) => (e.payload as Record<string, unknown>)['id']), ['a1'], '合成结果归属挂起的 ask_user 调用')
+  const settlement = reopened.events.find((e) => e.kind === 'system' && e.turnId === 'T1' && (e.payload as Record<string, unknown> | null)?.['type'] === 'settlement')
+  assert.ok(settlement, '恢复补记结算回执')
+  const settlementPayload = settlement!.payload as Record<string, unknown>
+  const tool = settlementPayload['tool'] as Record<string, unknown>
+  assert.equal(tool['hasUnknownOutcomes'], true, '结算标结果不明（留痕不再冒充结果）')
+  assert.deepEqual(tool['unknownToolUseIds'], ['a1'])
   await new Promise((r) => setTimeout(r, 150))
   assert.equal(callsB.calls, 0, '恢复不自动重放——新代次零模型调用')
   assert.equal(readFileSync(file, 'utf8'), 'once', '副作用未重放（文件仍是退出前的内容）')

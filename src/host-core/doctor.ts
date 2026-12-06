@@ -122,9 +122,16 @@ export function summarizeRecentSettlements(settlements: readonly SettlementLite[
  * 浏览器写动作 / 进程外修改不经 fs 三件套账本。指纹两案（LF-3）：案 B 回执自含 / 案 A 链直推
  * 重放——reconciliation.ts 承载。无 fs 账面 = 绿行缺席事实（非缺陷）。
  */
-export function summarizeChainDiskRecon(rows: readonly ChainDiskReconRow[], sessions: number, warnings: readonly string[]): DoctorRow {
+export function summarizeChainDiskRecon(
+  rows: readonly ChainDiskReconRow[],
+  sessions: number,
+  warnings: readonly string[],
+  unavailable?: string,
+): DoctorRow {
   const blind = '盲区常驻：bash_run/浏览器写/进程外修改不经本对账'
   const warnPart = warnings.length > 0 ? ` · 告警 ${warnings.length}` : ''
+  // 批 D（S-08）：对账面不可用（内核未出配对器）= 红行如实陈述——禁落成「无 fs 账面」的绿行（静默空账）
+  if (unavailable) return { label: '链盘对账', ok: false, detail: unavailable }
   if (!rows.length) {
     return { label: '链盘对账', ok: true, detail: `${sessions} 链无 fs_write/fs_delete 账面（${blind}）${warnPart}` }
   }

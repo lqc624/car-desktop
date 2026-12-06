@@ -117,16 +117,16 @@ test('主旅程（无工具）：发送 → assistant 落链 → turnEnd complet
   const evts = eventsOf(env).filter((e) => e.turnId === sent.turnId)
   assert.deepEqual(
     evts.map((e) => e.kind),
-    ['user', 'assistant', 'system', 'turnEnd'],
-    '1.24-W2：turnEnd 前落 settlement 回执（system+payload.type——链形加法，消费面投影排除）',
+    ['user', 'system', 'assistant', 'system', 'turnEnd'],
+    '1.24-W2 settlement 回执 + 1.27.4/0.23.0（S-10）turn/dispatch 调度叙事（宿主调度侧——model_visible=0，消费面投影排除）',
   )
   assert.equal(
-    ((evts[2] as { payload?: { type?: string } }).payload as { type?: string } | undefined)?.type,
+    ((evts[3] as { payload?: { type?: string } }).payload as { type?: string } | undefined)?.type,
     'settlement',
-    '第三事件 = settlement 回执',
+    '第四事件 = settlement 回执（第二事件 = turn/dispatch 调度叙事）',
   )
   assert.equal(evts[0].payload, '打个招呼')
-  assert.equal(evts[1].payload, '你好，世界')
+  assert.equal(evts[2].payload, '你好，世界')
 })
 
 test('授权门·批准本次：pending 推送 → once 响应 → 工具放行落盘 → turnEnd completed', async () => {

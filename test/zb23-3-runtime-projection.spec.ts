@@ -3,11 +3,13 @@
  *
  *  - runtimeIsNewer：(hostEpoch, rev) 字典序新者胜——旧代次 / 旧修订丢弃
  *  - settleOpenRuntime：打开响应快照为基底，在途日志按到达序重放（RPC 响应与推送通道不保证到达序）
- *  - mergeOpenEvents：S-07 最小面——应用响应时的最新缓存合并 + seq 去重
+ *  - 事件合并（批 B 的 S-07 最小半件 mergeOpenEvents）：批 D 起本体迁入 session-projection
+ *    （mergeProjected / 投影存储），合并口径的用例原样随迁——见文件末尾
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { addPendingCard, cardsFromRuntime, isTurnActive, mergeOpenEvents, removePendingCard, runtimeIsNewer, settleOpenRuntime, type RuntimeFlightEntry } from '../src/renderer/session-runtime.ts'
+import { addPendingCard, cardsFromRuntime, isTurnActive, removePendingCard, runtimeIsNewer, settleOpenRuntime, type RuntimeFlightEntry } from '../src/renderer/session-runtime.ts'
+import { createProjectionStore, mergeProjected } from '../src/renderer/session-projection.ts'
 import type { AuthzPendingPush, QuestionPendingPush, SessionEventDTO, SessionRuntimeState } from '../src/shared/ipc-contract.ts'
 
 let revSeq = 100
@@ -110,13 +112,16 @@ test('S-03 settleOpenRuntime: 旧快照（同代次低修订）不拉低基底�
   assert.deepEqual([after.version, after.busy, after.cards], [{ hostEpoch: 2, rev: 1 }, false, { pendings: [], askCards: [] }])
 })
 
-test('S-07 最小面 mergeOpenEvents: 无缓存 = 响应为准；缓存 + 增量按 seq 去重保序；在途推送不丢不重', () => {
-  assert.deepEqual(mergeOpenEvents(undefined, [ev(1), ev(2)], 2).map((e) => e.seq), [1, 2])
-  assert.deepEqual(mergeOpenEvents([ev(1), ev(2), ev(3)], [ev(4), ev(5)], 5).map((e) => e.seq), [1, 2, 3, 4, 5])
+test('S-07 事件合并（批 B 最小半件随迁）：无缓存 = 响应为准；缓存 + 增量按 seq 去重保序；在途推送不丢不重', () => {
+  assert.deepEqual(mergeProjected(undefined, [ev(1), ev(2)]).map((e) => e.seq), [1, 2])
+  assert.deepEqual(mergeProjected([ev(1), ev(2), ev(3)], [ev(4), ev(5)]).map((e) => e.seq), [1, 2, 3, 4, 5])
   // 响应在途期间 seq 4 已由现场推送进缓存，响应增量又含 3..5 → 去重
-  assert.deepEqual(mergeOpenEvents([ev(1), ev(2), ev(3), ev(4)], [ev(3), ev(4), ev(5)], 5).map((e) => e.seq), [1, 2, 3, 4, 5])
+  assert.deepEqual(mergeProjected([ev(1), ev(2), ev(3), ev(4)], [ev(3), ev(4), ev(5)]).map((e) => e.seq), [1, 2, 3, 4, 5])
   // 响应快照之后的现场推送（seq 6）保留——旧形态会用 await 前的旧缓存覆盖掉它
-  assert.deepEqual(mergeOpenEvents([ev(1), ev(2), ev(6)], [ev(3)], 3).map((e) => e.seq), [1, 2, 3, 6])
-  // 服务端链短于缓存（append-only 下不应发生）= 服务端权威覆盖
-  assert.deepEqual(mergeOpenEvents([ev(1), ev(2), ev(3)], [ev(1), ev(2)], 2).map((e) => e.seq), [1, 2])
+  assert.deepEqual(mergeProjected([ev(1), ev(2), ev(6)], [ev(3)]).map((e) => e.seq), [1, 2, 3, 6])
+  // 服务端链短于缓存（append-only 下不应发生）= 服务端权威覆盖——批 D 起由投影存储的整链替换
+  // （打开对齐据此重拉，见 zb25-2「宿主权威覆盖」）承担
+  const store = createProjectionStore()
+  store.merge('S', [ev(1), ev(2), ev(3)])
+  assert.deepEqual(store.replace('S', [ev(1), ev(2)]).map((e) => e.seq), [1, 2])
 })

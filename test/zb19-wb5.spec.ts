@@ -291,7 +291,7 @@ test('W5-4 ask E2E：确认卡 session 决议 = 规则豁免（下一轮同规�
   }
 })
 
-test('W5-5 ask E2E：deny 决议 = authorization-denied + 零 bash/start（链上 EXPIRED 以内核为真值）', async () => {
+test('W5-5 ask E2E：deny 决议 = authorization-denied + 零 bash/start（1.27.4 S-09 起链上 DENIED/user）', async () => {
   const userData = tmpDir('ud')
   const root = tmpDir('ws')
   writeFileSync(join(root, 'car.config.ts'), "export default { llm: { baseUrl: 'http://127.0.0.1:9', model: 'test-model' } }\n", 'utf8')
@@ -307,10 +307,12 @@ test('W5-5 ask E2E：deny 决议 = authorization-denied + 零 bash/start（链�
     await waitForTurnEnd(env)
     assert.ok(toolErrorsOf(env).some((e) => e === 'authorization-denied'), '用户拒绝 = authorization-denied')
     assert.equal(sysPayloads(env, 'bash/start').length, 0)
-    // 用户拒绝链上形态 = EXPIRED/timeout（内核 decideByUser 归一——桌面 resolved push 区分展示口径，链以内核为真值）
+    // 1.27.4（S-09）：用户显式拒绝 = DENIED/user（tagged race——与真超时 EXPIRED/timeout 分离；
+    // resolved push 展示口径 denied 不变）
     const ev = authzEventsOf(env).find((e) => String((e.payload as Record<string, unknown>)['authorizationId']).includes(':command-rule:preset-ask-git-push-force:'))
     assert.ok(ev, 'ask 命中人审请求审计行在链（authorizationId 带规则 id）')
-    assert.equal(ev!.payload['decision'], 'EXPIRED')
+    assert.equal(ev!.payload['decision'], 'DENIED')
+    assert.equal(ev!.payload['decidedBy'], 'user')
     const resolved = env.pushes.find((m) => m.topic === 'push:authz-resolved')
     assert.ok(resolved && (resolved.payload as Record<string, unknown>)['outcome'] === 'denied', '桌面 resolved push = denied（展示口径区分）')
   } finally {

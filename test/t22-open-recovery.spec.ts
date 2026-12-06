@@ -117,7 +117,13 @@ test('T22-1 打开即恢复：授权挂起态跨运行 open → 补记 interrupt
     assert.ok(opened.recovery, '打开即恢复：recovery 报告随 open 返回')
     assert.equal(opened.recovery.interruptedTurns, 1, '未闭合 turn 补记 ×1')
     assert.equal(opened.recovery.syntheticToolResults, 1, '未配对 toolCall 合成 toolResult ×1')
-    assert.equal(opened.recovery.pendingSteers, 0)
+    assert.equal(opened.recovery.pendingAfterRecovery, 0, 'S-10：pendingSteers 更名（恢复后仍排队数）')
+    // S-10：恢复前未闭合输入清单——T1 已被调度执行（turn/dispatch 叙事在链）= 已派发中断
+    assert.deepEqual(
+      opened.recovery.notExecutedTurns,
+      [{ turnId: 'T1', seq: opened.events.find((e) => e.kind === 'user' && e.turnId === 'T1')!.seq, text: '待收口的一轮', dispatched: 'yes' }],
+      '重发数据源在报告（旧链无叙事 = unknown，不猜）',
+    )
     // 补记形态：turnEnd=interrupted（meta.recovered）+ session/recover 叙事在链
     const t1End = opened.events.find((e) => e.kind === 'turnEnd' && e.turnId === 'T1')!
     assert.ok(t1End, 'T1 turnEnd 已补记')
@@ -127,7 +133,7 @@ test('T22-1 打开即恢复：授权挂起态跨运行 open → 补记 interrupt
     assert.ok(recEvent, 'session/recover 叙事落链（禁静默补记）')
     const recPayload = recEvent!.payload as Record<string, unknown>
     assert.equal(recPayload['interruptedTurns'], 1)
-    assert.equal(recPayload['pendingSteers'], 0)
+    assert.equal(recPayload['pendingAfterRecovery'], 0, 'S-10：叙事键随报告更名')
     // 补记后链仍完整（只追加不改写红线）+ 打开即续写可用且不撞号
     const report = (await svc2.dispatch('audit:report', { workspaceId: ws2.id, sessionId: env1.sess.sessionId })) as AuditReport
     assert.equal(report.chain.intact, true, '补记后链完整')
@@ -159,14 +165,20 @@ test('T22-2 打开即恢复·引导定性锁定（R-8/s56）：崩溃前排队�
     const opened = (await svc2.dispatch('session:open', { workspaceId: ws2.id, sessionId: env1.sess.sessionId })) as SessionOpenResult
     assert.ok(opened.recovery)
     assert.equal(opened.recovery.interruptedTurns, 1, '排队 T2 补记 ×1（「已发未跑」定性终止）')
-    assert.equal(opened.recovery.pendingSteers, 0, '补记后无 pending（不重复消费）')
+    assert.equal(opened.recovery.pendingAfterRecovery, 0, '补记后无 pending（不重复消费）')
+    // S-10：T2 排队未跑（无叙事）但 T1 已执行（有叙事）→ dispatched='no'（从未派发——不猜旧链）
+    assert.deepEqual(
+      opened.recovery.notExecutedTurns?.map((t) => [t.turnId, t.dispatched]),
+      [['T2', 'no']],
+      '派发分类：链上有他回合叙事而本回合没有 = 从未派发',
+    )
     const t2End = opened.events.find((e) => e.kind === 'turnEnd' && e.turnId === 'T2')!
     assert.ok(t2End, 'T2 turnEnd 已补记（打开即消隐惰性徽标）')
     assert.equal((t2End.meta as Record<string, unknown>)['reason'], 'interrupted')
     assert.equal((t2End.meta as Record<string, unknown>)['recovered'], true)
     const recEvent = opened.events.find((e) => e.kind === 'system' && (e.payload as Record<string, unknown> | null)?.['type'] === 'session/recover')
     assert.ok(recEvent, 'session/recover 叙事落链')
-    assert.equal((recEvent!.payload as Record<string, unknown>)['pendingSteers'], 0)
+    assert.equal((recEvent!.payload as Record<string, unknown>)['pendingAfterRecovery'], 0)
     // 补记后链完整 + 续写不撞号 + 排队引导不被重新消费（其 turnEnd 已落，drainPending 扫描不到）
     const pushes2: PushMessage[] = []
     svc2.onPush((m) => pushes2.push(m))
@@ -243,7 +255,7 @@ test('T22-5 干净打开零追加：无恢复动作时事件数不变、无叙�
     const svc2 = createHostService({ userDataDir: tmpDir('ud2'), modelFnOverride: echoModel(0) })
     const ws2 = (await svc2.dispatch('workspace:register', { path: env.root })) as WorkspaceInfo
     const opened = (await svc2.dispatch('session:open', { workspaceId: ws2.id, sessionId: env.sess.sessionId })) as SessionOpenResult
-    assert.deepEqual(opened.recovery, { interruptedTurns: 0, syntheticToolResults: 0, pendingSteers: 0 }, '干净链 = 全零恢复报告')
+    assert.deepEqual(opened.recovery, { interruptedTurns: 0, syntheticToolResults: 0, pendingAfterRecovery: 0 }, '干净链 = 全零恢复报告')
     assert.equal(opened.events.length, before.eventCount, '干净打开零追加')
     assert.ok(!opened.events.some((e) => (e.payload as Record<string, unknown> | null)?.['type'] === 'session/recover'), '无恢复动作不写叙事（禁噪声写链）')
     const after = (await svc2.dispatch('audit:report', { workspaceId: ws2.id, sessionId: env.sess.sessionId })) as AuditReport

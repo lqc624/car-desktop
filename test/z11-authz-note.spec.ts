@@ -131,7 +131,9 @@ test('Z11-2 附注随拒绝决策落链 + 无附注字节兼容（payload 恰四
   })
   await waitForTurnEnd(env, t1.turnId)
   const denyDec = authzDecisionEvents(env).at(-1)!
-  assert.equal(denyDec.payload['decision'], 'EXPIRED', '拒绝档内核记 EXPIRED（既有语义——回调实答区分展示口径）')
+  // 1.27.4（S-09）：用户显式拒绝 = DENIED/user（tagged race 与真超时分离；旧链 EXPIRED 原样可读）
+  assert.equal(denyDec.payload['decision'], 'DENIED', '用户显式拒绝 = DENIED（旧形态 EXPIRED——公开语义变更已登记）')
+  assert.equal(denyDec.payload['decidedBy'], 'user', '拒绝也是用户实答')
   assert.equal(denyDec.payload['note'], '该路径未在白名单，先补规则', '附注落决策事件 payload（拒绝档）')
   // 卡 2：批准无附注 → payload 恰四键（1.25.1 前形态字节兼容）
   const t2 = (await env.svc.dispatch('turn:send', { workspaceId: env.ws.id, sessionId: env.sess.sessionId, text: '写 out-plain.txt' })) as { turnId: string }

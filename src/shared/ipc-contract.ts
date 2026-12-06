@@ -552,14 +552,24 @@ export interface SessionOpenResult {
   /** 全量回放（R-4：一次批量；此后增量经 IpcPushTopic.SessionEvent）。C8（AD-3）：请求带 afterSeq 时 = 仅 seq > afterSeq 增量段（eventCount 恒 = 链全长） */
   events: SessionEventDTO[]
   /**
+   * 批 D（0.23.0 / S-07）：宿主链头 seq（打开时刻已落的最后一条事件；空链 = null）。渲染层据此
+   * 判定本地投影是否对齐宿主——有空洞或缺尾则从缺口游标续拉，禁静默拼成假完整链。
+   * 缺省（旧宿主 / 测试桥）= 渲染层只按 eventCount 对齐。
+   */
+  headSeq?: number | null
+  /**
    * T-22（D-S6-7）打开即恢复报告（null = 无恢复动作——alive 句柄 / 只读回放 / 干净链）。
    * interruptedTurns = 补记 turnEnd=interrupted 数；syntheticToolResults = 未配对 toolCall
-   * 合成 toolResult 数；pendingSteers = 打开时待执行引导数（排队未跑——徽标数据源）。
+   * 合成 toolResult 数。
+   * 1.27.4/0.23.0（S-10）：pendingSteers 更名 pendingAfterRecovery（打开恢复后仍排队的引导数——
+   * 不自动重跑）；+notExecutedTurns（恢复前未闭合的用户输入清单——重发数据源，旧链
+   * dispatched='unknown' 不猜）。
    */
   recovery?: {
     interruptedTurns: number
     syntheticToolResults: number
-    pendingSteers: number
+    pendingAfterRecovery: number
+    notExecutedTurns?: NotExecutedTurn[]
     /** T-K2-4（1.16 K2）：子链恢复报告（仅在发生恢复/断链跳过时携带） */
     childSessions?: { recovered: number; broken: number }
   } | null
@@ -571,10 +581,27 @@ export interface SessionOpenResult {
   runtime?: SessionRuntimeState
 }
 
+/** 1.27.4/0.23.0（S-10）：恢复报告的未执行输入行（重发为新回合的数据源；turn/dispatch 叙事分类） */
+export interface NotExecutedTurn {
+  turnId: string
+  /** 未闭合回合首个 user 事件 seq（retryOf 锚点） */
+  seq: number
+  /** 原始用户输入 */
+  text: string
+  /** yes = 已派发中断；no = 从未派发（排队引导）；unknown = 旧链无叙事（不猜） */
+  dispatched: 'yes' | 'no' | 'unknown'
+}
+
 export interface TurnSendResult {
   turnId: string
   /** S6（D-S6-3）：true = 执行中引导发出（消息已落链排队，当前 turn 收口后 FIFO 续跑） */
   steer?: boolean
+  /**
+   * 批 C（0.23.0 / S-06）：回包自带的权威运行时快照（回合开始 / 入队之后的运行时态）。RPC 回包与
+   * push:session-runtime 不保证到达序——渲染层两路同走 (hostEpoch, rev) 新者胜，点击到回包之间
+   * 的忙态由发送在途标志保持，无需本地推断。旧宿主 / 测试桥缺省 = 渲染层只认推送。
+   */
+  runtime?: SessionRuntimeState
 }
 
 // ── 白盒记忆面（S6；内核 MemoryEntry 镜像——1.15 实查 id/text/tags/createdAt/updatedAt/sourceSession） ──
@@ -1178,7 +1205,7 @@ export interface IpcRequestMap {
   [IpcChannel.SessionList]: { workspaceId: string }
   // C8（AD-3）：afterSeq 提供时 = 仅返回 seq > afterSeq 增量段（游标装载——eventCount 恒 = 链全长）
   [IpcChannel.SessionOpen]: { workspaceId: string; sessionId: string; afterSeq?: number }
-  [IpcChannel.TurnSend]: { workspaceId: string; sessionId: string; text: string; memoryInject?: boolean }
+  [IpcChannel.TurnSend]: { workspaceId: string; sessionId: string; text: string; memoryInject?: boolean; retryOf?: { turnId: string; seq: number } }
   // 0.23.0（S-01/#3）：expectedTurnId = 渲染层推断的运行中回合（宿主锚定校验——不符不误停新回合）
   [IpcChannel.TurnAbort]: { workspaceId: string; sessionId: string; expectedTurnId?: string }
   [IpcChannel.AuthzRespond]: { workspaceId: string; sessionId: string; requestId: string; decision: AuthzDecisionInput; note?: string }
@@ -1292,7 +1319,8 @@ export interface CarBridge {
   listSessions(workspaceId: string): Promise<SessionInfo[]>
   /** C8（AD-3）：afterSeq 提供时 = 仅装载 seq > afterSeq 增量段（渲染层持投影缓存游标——首装全量） */
   openSession(workspaceId: string, sessionId: string, afterSeq?: number): Promise<SessionOpenResult>
-  sendTurn(workspaceId: string, sessionId: string, text: string, memoryInject?: boolean): Promise<TurnSendResult>
+  /** 1.27.4/0.23.0（S-10）：retryOf = 重发为新回合（来源回合锚点——宿主校验 interrupted 态） */
+  sendTurn(workspaceId: string, sessionId: string, text: string, memoryInject?: boolean, retryOf?: { turnId: string; seq: number }): Promise<TurnSendResult>
   /** 0.23.0（S-01）：expectedTurnId = 渲染层推断的运行中回合；settled = 宿主锚定裁决（aborted/alreadySettled/activeChanged） */
   abortTurn(workspaceId: string, sessionId: string, expectedTurnId?: string): Promise<{ ok: boolean; settled: 'aborted' | 'alreadySettled' | 'activeChanged' }>
   /** Z-7（D-V12-2）：FileViewer 反向感知上报（渲染层 → main 单向；main 持态防抖写 viewer-state.json） */

@@ -68,5 +68,5 @@ test('R-v03-1: steer drain under persistent model error stays bounded', async ()
   console.log('total events:', rep.events.length)
   // 有界断言：三条 turn 各恰一次收口；无重复消费
   assert.deepEqual(byTurn, { T1: 1, T2: 1, T3: 1 }, '每条 turn 恰一次收口（禁重复消费刷链）')
-  assert.ok(rep.events.length <= 12, `链事件总量有界（实际 ${rep.events.length}）`)
+  assert.ok(rep.events.length <= 15, `链事件总量有界（实际 ${rep.events.length}；1.27.4/0.23.0 S-10 起每执行回合 +1 条 turn/dispatch 调度叙事——3 回合 +3）`)
 })

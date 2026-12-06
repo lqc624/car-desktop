@@ -18,6 +18,28 @@
 import { createHash } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
+// 批 D（S-08）：配对规则 = 内核调用代次配对器（1.27.4 seam 出面）。命名空间取用而非命名导入——
+// 钉住在已发布 1.27.3（出面前的过渡态）时，命名导入会让整条 host-core 模块链加载即断；命名空间
+// 取用只令本面如实告「不可用」（见 kernelPairToolCalls），其余桌面功能不受牵连。
+import * as carRuntime from '@lqc123qwe/car-runtime'
+import type { SessionEvent } from '@lqc123qwe/car-runtime'
+
+/** 对账面视角下的调用代次（只取本面消费的字段——结构化声明：旧内核 d.ts 缺该类型亦不致 tsc 红） */
+interface ReconGeneration {
+  call: { seq: number; payload: unknown }
+  final?: { seq: number; ts: number; payload: unknown }
+}
+type PairFn = (events: readonly SessionEvent[]) => { generations: readonly ReconGeneration[] }
+
+/** 对账不可用告示（禁与「无 fs 账面」的绿行混同——那是静默空账） */
+export const RECON_NEEDS_KERNEL =
+  '对账不可用：当前内核未提供调用代次配对器（pairToolCalls，内核 1.27.4 seam 出面）——链盘对账需要内核 ≥ 1.27.4；禁自写配对规则、禁静默空账（升级内核依赖后恢复）'
+
+/** 内核配对器在位性：缺席 = null（钉住已发布 1.27.3 的过渡态——对账面如实告不可用，不退化成旧的自写规则） */
+export function kernelPairToolCalls(): PairFn | null {
+  const fn = (carRuntime as unknown as { pairToolCalls?: PairFn }).pairToolCalls
+  return typeof fn === 'function' ? fn : null
+}
 
 export interface ChainDiskReconRow {
   /** 相对路径（正斜杠归一） */
@@ -45,6 +67,8 @@ export interface ChainDiskReconResult {
   /** 扫描的链文件数（含无 fs 面链） */
   sessions: number
   warnings: string[]
+  /** 对账面不可用原因（非空 = 本面失效：内核未出配对器——禁与「无 fs 账面」的空结果混同） */
+  unavailable?: string
 }
 
 /**
@@ -52,12 +76,14 @@ export interface ChainDiskReconResult {
  * 各目录链文件互斥（每会话文件恰落一档——冻结原地语义），合并 = rows 拼接 / sessions 求和 /
  * warnings 拼接；目录不可读按 collectChainDiskRecon 单目录容错语义（warnings 显性化）。
  */
-export function collectChainDiskReconAcross(dirs: readonly string[], workspaceRoot: string): ChainDiskReconResult {
+export function collectChainDiskReconAcross(dirs: readonly string[], workspaceRoot: string, pair: PairFn | null = kernelPairToolCalls()): ChainDiskReconResult {
+  if (!pair) return { rows: [], sessions: 0, warnings: [], unavailable: RECON_NEEDS_KERNEL }
   const rows: ChainDiskReconRow[] = []
   const warnings: string[] = []
   let sessions = 0
   for (const dir of dirs) {
-    const r = collectChainDiskRecon(dir, workspaceRoot)
+    const r = collectChainDiskRecon(dir, workspaceRoot, pair)
+    if (r.unavailable) return { rows: [], sessions: 0, warnings: [], unavailable: r.unavailable }
     rows.push(...r.rows)
     sessions += r.sessions
     warnings.push(...r.warnings)
@@ -84,11 +110,12 @@ function diskState(workspaceRoot: string, relPath: string): { size: number; sha2
 }
 
 /**
- * 全链扫描 + 按路径聚合（一次遍历；配对 = toolCall(id) ↔ toolResult(id) last-wins）。
+ * 全链扫描 + 按路径聚合（一次遍历；配对 = 调用代次——内核 pairToolCalls，终局记录才算结果）。
  * 事件形态（内核 1.24 实查）：toolCall payload { id, tool, args }；toolResult payload
  * { id, ok?, error?, sha256? }——error 在场/ok false = 非成功操作（不入账）。
  */
-export function collectChainDiskRecon(sessionsDir: string, workspaceRoot: string): ChainDiskReconResult {
+export function collectChainDiskRecon(sessionsDir: string, workspaceRoot: string, pair: PairFn | null = kernelPairToolCalls()): ChainDiskReconResult {
+  if (!pair) return { rows: [], sessions: 0, warnings: [], unavailable: RECON_NEEDS_KERNEL }
   const warnings: string[] = []
   let sessions = 0
   interface LastOp {
@@ -117,68 +144,75 @@ export function collectChainDiskRecon(sessionsDir: string, workspaceRoot: string
       warnings.push(`会话 ${sessionId} 读取失败跳过：${err instanceof Error ? err.message : err}`)
       continue
     }
-    /** callId → pending call（tool 摘要 + args 摘要——案 A 重放素材） */
-    const calls = new Map<string, { tool: string; path: string; content?: string }>()
+    /** 行解析（半行容错）——只留配对所需字段 */
+    const events: Array<{ seq: number; ts: number; kind: unknown; turnId: string; payload: unknown }> = []
     for (const line of lines) {
       if (!line.trim()) continue
-      let e: { seq?: unknown; ts?: unknown; kind?: unknown; payload?: unknown }
+      let e: { seq?: unknown; ts?: unknown; kind?: unknown; turnId?: unknown; payload?: unknown }
       try {
         e = JSON.parse(line)
       } catch {
         continue // 半行容错
       }
       if (e.kind !== 'toolCall' && e.kind !== 'toolResult') continue
-      const p = (e.payload ?? {}) as Record<string, unknown>
-      const id = typeof p['id'] === 'string' ? p['id'] : null
-      if (!id) continue
-      const seq = typeof e.seq === 'number' ? e.seq : 0
-      const ts = typeof e.ts === 'number' ? e.ts : 0
-      if (e.kind === 'toolCall') {
-        const tool = typeof p['tool'] === 'string' ? p['tool'] : ''
-        const args = (p['args'] ?? {}) as Record<string, unknown>
-        const rawPath = typeof args['path'] === 'string' ? args['path'] : null
-        if (!rawPath) continue
-        calls.set(id, {
-          tool,
-          path: norm(rawPath),
-          ...(tool === 'fs_write' && typeof args['content'] === 'string' ? { content: args['content'] } : {}),
-        })
-        continue
-      }
-      // toolResult：成功判定（error 在场 = 非成功；ok === false 同——顶面与 result 嵌套面双读）。
-      // 内核形态实查（1.27）：成功 = { id, result: {…工具返回} }（授权台账行 = { id, error, granted }）；
-      // 对账面双兼容（嵌套 result 优先——真实链形态；平铺 = 测试/历史构造面）。
-      const inner = (p['result'] ?? null) as Record<string, unknown> | null
+      events.push({
+        seq: typeof e.seq === 'number' ? e.seq : 0,
+        ts: typeof e.ts === 'number' ? e.ts : 0,
+        kind: e.kind,
+        turnId: typeof e.turnId === 'string' ? e.turnId : '',
+        payload: e.payload,
+      })
+    }
+    // 配对 = 调用代次（内核 1.27.4 pairToolCalls——与内核投影 / 恢复 / 结算 / 压缩同一规则，
+    // 禁自写一套漂移）：结果归入其之前最近的同 id 调用，**终局记录才算结果**。授权通过留痕
+    // {error:'authorization-denied', granted:true} 是中间记录不是结果——桌面所有工具过授权门
+    // （authorizeAll + confirm），fs_write 先落留痕再落执行结果：此前按「首条结果即终」把留痕
+    // 当成失败结果吃掉调用，执行结果成孤儿 → 受门控的写入全部不入账（2026-12-06 批 D 探针实锤）
+    const pairing = pair(events as unknown as readonly SessionEvent[])
+    for (const g of pairing.generations) {
+      const cp = (g.call.payload ?? {}) as Record<string, unknown>
+      const tool = typeof cp.tool === 'string' ? cp.tool : ''
+      if (tool !== 'fs_write' && tool !== 'fs_delete') continue
+      const args = (cp.args ?? {}) as Record<string, unknown>
+      const rawPath = typeof args.path === 'string' ? args.path : null
+      if (!rawPath) continue
+      const fin = g.final // 缺席 = 未配对（出结果前崩溃 / 仅有授权通过留痕）——不入账
+      if (!fin) continue
+      const seq = fin.seq
+      const ts = fin.ts
+      // 终局记录：成功判定（error 在场 = 非成功；ok === false 同——顶面与 result 嵌套面双读）。
+      // 内核形态实查（1.27）：成功 = { id, result: {…工具返回} }；对账面双兼容（嵌套 result
+      // 优先——真实链形态；平铺 = 测试/历史构造面）。
+      const p = (fin.payload ?? {}) as Record<string, unknown>
+      const inner = (p.result ?? null) as Record<string, unknown> | null
       const readReceipt = (k: string): unknown => {
         if (inner && inner[k] !== undefined) return inner[k]
         return p[k]
       }
-      const failed =
-        typeof p['error'] === 'string' || p['ok'] === false || (inner != null && inner['ok'] === false)
-      const call = calls.get(id)
-      calls.delete(id)
-      if (!call || failed) continue
-      if (call.tool !== 'fs_write' && call.tool !== 'fs_delete') continue
-      const prev = byPath.get(call.path)
+      const failed = typeof p.error === 'string' || p.ok === false || (inner != null && inner.ok === false)
+      if (failed) continue
+      const path = norm(rawPath)
+      const prev = byPath.get(path)
       if (prev && (prev.ts > ts || (prev.ts === ts && prev.seq >= seq))) continue // 非末次（跨链 ts 定序）
-      if (call.tool === 'fs_write') {
+      if (tool === 'fs_write') {
         const receiptSha = typeof readReceipt('sha256') === 'string' ? (readReceipt('sha256') as string) : null
         const bytes = typeof readReceipt('bytes') === 'number' ? (readReceipt('bytes') as number) : null
-        byPath.set(call.path, {
+        const content = typeof args.content === 'string' ? args.content : undefined
+        byPath.set(path, {
           sessionId,
           seq,
           ts,
-          path: call.path,
+          path,
           bytes,
-          sha256: receiptSha ?? (call.content != null ? sha256Of(call.content) : null), // 案 B 主 / 案 A 兜底
+          sha256: receiptSha ?? (content != null ? sha256Of(content) : null), // 案 B 主 / 案 A 兜底
           lastOp: 'fs_write',
         })
       } else {
-        byPath.set(call.path, {
+        byPath.set(path, {
           sessionId,
           seq,
           ts,
-          path: call.path,
+          path,
           bytes: typeof readReceipt('deletedBytes') === 'number' ? (readReceipt('deletedBytes') as number) : null,
           sha256: typeof readReceipt('deletedSha256') === 'string' ? (readReceipt('deletedSha256') as string) : null,
           lastOp: 'fs_delete',

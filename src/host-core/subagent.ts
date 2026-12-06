@@ -597,6 +597,12 @@ export class SubagentManager {
           // 0.23.0（S-02）：取消竞速胜出 → 注册表条目同步终结（否则条目悬挂至镜像超时，期间迟到
           // 响应仍被接受形似生效——副作用虽无，但违反「原 waiter 至多结算一次」）
           if (answered.v?.response === 'cancelled') this.deps.cancelAuthzWaiter?.(authorizationId)
+          // 1.27.4（S-09）：timeout / cancelled 不走「用户实答 false」形态——reject 短路内核竞速
+          //（同主链 humanGate——链上 EXPIRED/timeout 字节不变）；用户显式拒绝 = {approve:false}
+          // → 内核 DENIED/user。answered.v 已定格，下方 resolved push 口径不变。
+          if (answered.v?.response === 'timeout' || answered.v?.response === 'cancelled') {
+            throw new Error(`CAR-E-DESKTOP-AUTHZ-SHORTCIRCUIT: ${answered.v?.response}（default-deny 通道——非用户实答）`)
+          }
           // 0.23.0（S-02）：grant 写出移出回调（下方 decideByUser 返回后）——回调内写 = 迟到
           // session 实答绕过超时判决留下子会话放行（与主链 humanGate 同纪律同窗口闭合）
           return {
