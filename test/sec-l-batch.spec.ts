@@ -109,10 +109,14 @@ test('L-5 ReDoS 启发式：嵌套量词 validate 拒绝 + 引擎 inert + 出厂
   assert.equal(eng.hardReject('(a+a+a+)$'), null, 'ReDoS 规则不参与硬拒')
 })
 
-test('L-4/L-7 静态门：数据根拒 UNC + callHost 响应即 clearTimeout', () => {
+test('L-4/L-7 静态门：数据根拒 UNC + 宿主 RPC 响应即 clearTimeout', () => {
   const main = readFileSync(join(import.meta.dirname, '..', 'src', 'main', 'main.ts'), 'utf8')
   assert.match(main, /数据根不支持 UNC\/远程共享路径/, 'UNC 拒绝缺失（L-4）')
-  assert.match(main, /clearTimeout\(timer\)/, 'callHost 定时器清理缺失（L-7）')
+  // 批 B（0.23.0 / S-04）：callHost 的在途表与计时器迁入宿主监督器（纯逻辑可测）——门禁目标随代码迁移，
+  // 断言强度不变（响应 / 退出路径均清计时器；行为面另见 zb23-2 超时与在途归零用例）
+  const supervisor = readFileSync(join(import.meta.dirname, '..', 'src', 'main', 'host-supervisor.ts'), 'utf8')
+  assert.match(supervisor, /clearTimeout\(entry\.timer\)/, '宿主 RPC 定时器清理缺失（L-7）')
+  assert.match(main, /supervisor\.call<T>\(channel, payload\)/, 'main 须经监督器走宿主 RPC（禁旁路自建在途表）')
   const fsSec = readFileSync(join(import.meta.dirname, '..', 'src', 'host-core', 'fileSecurity.ts'), 'utf8')
   assert.match(fsSec, /process\.platform === 'win32' \|\| process\.platform === 'darwin'/, 'darwin 大小写折叠缺失（L-6）')
 })

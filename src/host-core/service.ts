@@ -14,6 +14,7 @@ import {
   IpcChannel,
   IpcPushTopic,
   type AuthzDecisionInput,
+  type AuthzPendingPush,
   type FileOpenResultDTO,
   type FilePreviewResultDTO,
   type HostProbeResult,
@@ -97,6 +98,11 @@ export interface HostServiceOptions {
   userDataDir: string
   /** 默认 120_000（内核 AuthzService 同值）；测试注入短超时 */
   authzTimeoutMs?: number
+  /**
+   * 批 B（0.23.0 / S-04）：宿主代次——main 每次拉起宿主 +1 并经 CAR_HOST_EPOCH 注入（host-entry 读取）；
+   * 运行时快照携带此值，渲染层据此丢弃旧代次快照。缺省 0 = 未注入（裸宿主 / 测试形态）。
+   */
+  hostEpoch?: number
   /**
    * 价目 Provider（S3-S5 / R-D5）：缺省 null Provider——金额「价目未同步」（禁 0 禁估算）；
    * 平台 t_model_price 同步可用后注入实现
@@ -275,6 +281,39 @@ export function createHostService(opts: HostServiceOptions): HostService {
   const authzWaiters = new Map<string, AuthzWaiterEntry>()
   /** 已终结授权 requestId 墓碑（迟到响应 alreadySettled 判别面；会话收口按前缀清理 + FIFO 封顶） */
   const settledAuthz = new Set<string>()
+  /**
+   * 批 B（0.23.0 / S-03）：在途授权卡卡面元数据（requestId → AuthzPendingPush）——运行时快照
+   * pendingAuthz 的重建数据源。emitAuthzPending 时登记、settle/镜像超时时移除；sessionId 为卡片
+   * 展示所在的会话（子链卡携父会话 id → 归入父快照）。
+   */
+  const authzPendingMeta = new Map<string, AuthzPendingPush>()
+  /** 批 B（S-03）：运行时修订号——每份快照 +1（宿主进程内单调；渲染层按 (hostEpoch, rev) 新者胜） */
+  let runtimeRev = 0
+
+  /**
+   * 运行时快照推送（批 B / S-03）：修订号递增 + push:session-runtime。会话无活句柄（已关闭 / 已删除 /
+   * 宿主重启后尚未重开）= 无运行时可报，静默跳过。
+   */
+  function emitRuntimeFor(sessionId: string): void {
+    const h = [...handles.values()].find((x) => x.sessionId === sessionId)
+    if (!h) return
+    emit(IpcPushTopic.SessionRuntime, h.runtimeState(++runtimeRev))
+  }
+
+  function emitRuntimeForAuthz(requestId: string): void {
+    const push = authzPendingMeta.get(requestId)
+    if (push) emitRuntimeFor(push.sessionId)
+  }
+
+  /** 会话在途授权卡（批 B / S-03）——以注册表 authzWaiters 为准、meta 供卡面：已终结条目恒不在册 */
+  function pendingAuthzCardsFor(sessionId: string): AuthzPendingPush[] {
+    const out: AuthzPendingPush[] = []
+    for (const requestId of authzWaiters.keys()) {
+      const push = authzPendingMeta.get(requestId)
+      if (push && push.sessionId === sessionId) out.push(push)
+    }
+    return out
+  }
 
   function registerAuthzWaiter(requestId: string, resolve: (d: { response: AuthzResponse; note?: string }) => void): void {
     const timer = setTimeout(() => {
@@ -282,8 +321,11 @@ export function createHostService(opts: HostServiceOptions): HostService {
       authzWaiters.delete(requestId)
       markAuthzSettled(requestId)
       resolve({ response: 'timeout' })
+      emitRuntimeForAuthz(requestId) // 批 B（S-03）：镜像超时 = 等待卡收口变更点
+      authzPendingMeta.delete(requestId)
     }, authzTimeoutMs)
     authzWaiters.set(requestId, { resolve, timer })
+    emitRuntimeForAuthz(requestId) // 批 B（S-03）：等待卡登记变更点（pending 推送已先于注册发出）
   }
 
   function markAuthzSettled(requestId: string): void {
@@ -302,6 +344,9 @@ export function createHostService(opts: HostServiceOptions): HostService {
     clearTimeout(entry.timer)
     markAuthzSettled(requestId)
     entry.resolve(value)
+    // 批 B（S-03）：等待卡收口变更点——同步先于回调续体（resolve 续体在微任务），快照不带该卡
+    emitRuntimeForAuthz(requestId)
+    authzPendingMeta.delete(requestId)
     return true
   }
 
@@ -977,10 +1022,19 @@ export function createHostService(opts: HostServiceOptions): HostService {
       // v0.20 批三：会话冻结目录——新会话 = primary（数据根改道后），续跑会话 = 原文件所在目录（链不断）
       sessionsDir: sessionPlanFor(workspaceId, workspaceRoot).dirFor(sessionId),
       emitEvent: (sessionId, event) => emit(IpcPushTopic.SessionEvent, { workspaceId, sessionId, event }),
-      emitAuthzPending: (p) => emit(IpcPushTopic.AuthzPending, p),
+      emitAuthzPending: (p) => {
+        authzPendingMeta.set(p.requestId, p) // 批 B（S-03）：卡面登记（运行时快照 pendingAuthz 数据源）
+        emit(IpcPushTopic.AuthzPending, p)
+      },
       emitAuthzResolved: (p) => emit(IpcPushTopic.AuthzResolved, p),
       // v0.20.0 提问窗口推送（ask_user 挂起即推——渲染层内联卡；收答走 handle.respondQuestion）
       emitQuestionPending: (p) => emit(IpcPushTopic.QuestionPending, p),
+      // 批 B（S-03）：提问收口显式推送 + 运行时快照（修订号递增；无活句柄 = 静默跳过）
+      emitQuestionResolved: (p) => emit(IpcPushTopic.QuestionResolved, p),
+      onRuntimeChange: () => emitRuntimeFor(sessionId),
+      pendingAuthzFor: (sid) => pendingAuthzCardsFor(sid),
+      // 批 B（S-04）：宿主代次（main 拉起时经 env 注入——0 = 未注入）
+      hostEpoch: opts.hostEpoch ?? 0,
       // B-2：浏览器 HITL 接管推送 + 窗口重建触发 + consent grants 持久化（§4.7）
       emitBrowserHitl: (p) => emit(IpcPushTopic.BrowserHitl, p),
       emitBrowserNeedWindow: () => emit(IpcPushTopic.BrowserNeedWindow, { ts: Date.now() }),
@@ -1190,7 +1244,10 @@ export function createHostService(opts: HostServiceOptions): HostService {
         subagent: subCfg ? { ...subCfg, model: overrideable ? subCfg.model : undefined } : undefined,
         fileSecurity,
         emitEvent: (sessionId, event) => emit(IpcPushTopic.SessionEvent, { workspaceId, sessionId, event }),
-        emitAuthzPending: (p) => emit(IpcPushTopic.AuthzPending, p),
+        emitAuthzPending: (p) => {
+          authzPendingMeta.set(p.requestId, p) // 批 B（S-03）：子链卡同登记（携父会话 id → 归入父快照）
+          emit(IpcPushTopic.AuthzPending, p)
+        },
         emitAuthzResolved: (p) => emit(IpcPushTopic.AuthzResolved, p),
         waitAuthzDecision: (_sessionId: string, requestId: string) =>
           new Promise<{ response: AuthzResponse; note?: string }>((resolve) => {
@@ -1527,6 +1584,9 @@ export function createHostService(opts: HostServiceOptions): HostService {
             contextWindow: alive.sessionWindow ?? alive.contextWindow,
             events: afterSeq != null ? known.filter((e) => e.seq > afterSeq) : known,
             recovery: null,
+            // 批 B（S-03）：活句柄 = 运行时快照随打开返回（在途授权/提问卡、活动回合、引导队列——
+            // 刷新/切会话再回来不丢作答入口；同步取在返回点，无 await 间隙）
+            runtime: alive.runtimeState(++runtimeRev),
           } satisfies SessionOpenResult
         }
         // T-22（D-S6-7）打开即恢复：链完整且未删除 → open 即建可续写句柄——恢复补记
@@ -1578,6 +1638,9 @@ export function createHostService(opts: HostServiceOptions): HostService {
               pendingSteers,
               ...(childRec.recovered > 0 || childRec.broken > 0 ? { childSessions: { recovered: childRec.recovered, broken: childRec.broken } } : {}),
             },
+            // 批 B（S-03/S-04）：打开即恢复的句柄同样带快照——新进程内零等待卡、空闲（或 faulted）；
+            // 未执行引导在 queue 逐条可见（恢复不自动重跑——与 recovery.pendingSteers 同源）
+            runtime: handle.runtimeState(++runtimeRev),
           } satisfies SessionOpenResult
         }
         // 只读回放（D-S2-6 保留面）：文件必须存在，无句柄无追加。

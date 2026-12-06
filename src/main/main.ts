@@ -13,13 +13,15 @@
  * webContents.send，主题白名单 = IpcPushTopic）。
  */
 import { app, BrowserWindow, dialog, ipcMain, shell, session, utilityProcess } from 'electron'
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { activateEndpoint, clearEndpoint, listEndpoints, loadEndpointMeta, removeEndpoint, revealEndpointKey, saveEndpoint } from './credentials.ts'
 import { checkForUpdates, downloadUpdate, initUpdater, installUpdate, openReleases } from './updater.ts'
-import { IpcChannel, IpcPushTopic, type IpcChannelName, type IpcPushTopicName, type ViewerStateDTO, type WorkspaceInfo, type CapabilityImportPickResult } from '../shared/ipc-contract.ts'
+import { IpcChannel, IpcPushTopic, type HostStatusPush, type IpcChannelName, type ViewerStateDTO, type WorkspaceInfo, type CapabilityImportPickResult } from '../shared/ipc-contract.ts'
+import { createHostSupervisor, type HostProcessLike } from './host-supervisor.ts'
 import { isOpenableInBrowser, isExecutableOpenBlocked } from '../shared/file-preview.ts'
 import { fetchReleases } from './deployInfo.ts'
 import { createBrowserStore } from '../host-core/browserStore.ts'
@@ -40,7 +42,15 @@ const HOST_TIMEOUT_OVERRIDES: Partial<Record<IpcChannelName, number>> = {
 }
 
 // 验收缝：CAR_USER_DATA_OVERRIDE = 隔离 userData（终验/多实例并行——正式形态不设置走默认档）
-if (process.env.CAR_USER_DATA_OVERRIDE) app.setPath('userData', process.env.CAR_USER_DATA_OVERRIDE)
+let smokeUserData: string | null = null
+if (process.env.CAR_USER_DATA_OVERRIDE) {
+  app.setPath('userData', process.env.CAR_USER_DATA_OVERRIDE)
+} else if (process.env.CAR_SMOKE === '1') {
+  // 无头冒烟自隔离：冒烟会注册临时工作区 / 建会话，禁写入开发态真实 profile（与 ensureHost 注记
+  // 「smoke 形态下 main 已重定向到临时目录」对齐——此前只靠环境变量）。残留由下次冒烟启动时清理
+  smokeUserData = mkdtempSync(path.join(tmpdir(), 'car-smoke-ud-'))
+  app.setPath('userData', smokeUserData)
+}
 
 // ── C3-B1：受控浏览器（提案模块 A——缺省关 D-V10-2；main 进程窗口面） ─────────────
 const browserStore = createBrowserStore(app.getPath('userData'))
@@ -227,75 +237,56 @@ function browserStateDTO(): { enabled: boolean; cdpPortActive: boolean; restartR
   }
 }
 
-let hostProc: ReturnType<typeof utilityProcess.fork> | null = null
-const pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>()
-let reqSeq = 0
+/**
+ * 宿主状态广播留痕（main 侧权威观测——冒烟断言数据源）。渲染层订阅时序晚于应用自身的首个 RPC
+ * （页面挂载即发初始化请求，宿主随之拉起），starting 只能在 main 侧可靠断言。
+ */
+const hostStatusLog: HostStatusPush[] = []
 
-function ensureHost(): ReturnType<typeof utilityProcess.fork> {
-  if (hostProc) return hostProc
-  hostProc = utilityProcess.fork(path.join(__dirname, 'host-entry.cjs'), [], {
-    serviceName: 'car-host',
-    // 宿主 stderr/stdout 显式接管：宿主崩溃原因必须可见（此前默认形态下崩溃零线索）
-    stdio: 'pipe',
-    // D-S1-4：工作区索引/后续加密凭据落 userData；smoke 形态下 main 已重定向到临时目录
-    env: { ...process.env, CAR_USER_DATA: app.getPath('userData') },
-  })
-  hostProc.stdout?.on('data', (d: Buffer) => console.log('[host:out]', String(d).trimEnd()))
-  hostProc.stderr?.on('data', (d: Buffer) => console.error('[host:err]', String(d).trimEnd()))
-  hostProc.on('message', (raw: unknown) => {
-    const msg = raw as { reqId?: number; result?: unknown; error?: string; push?: boolean; topic?: string; payload?: unknown }
-    // S2 推送面：宿主 emit → 全部窗口广播（主题白名单校验——非契约主题丢弃）
-    if (msg?.push === true) {
-      if (typeof msg.topic !== 'string' || !Object.values(IpcPushTopic).includes(msg.topic as IpcPushTopicName)) return
-      // B-2（D-B2-6）：受控窗口重建触发——main 侧动作主题（广播前拦截执行，渲染层无订阅者）
-      if (msg.topic === IpcPushTopic.BrowserNeedWindow) {
-        ensureControlledBrowserWindow()
-        return
-      }
-      broadcastToMainWindows(msg.topic, msg.payload)
+/**
+ * 宿主进程监督器（批 B · 0.23.0 / S-04）：代次 hostEpoch + starting/ready/exited 三态广播 +
+ * 旧代次隔离——纯逻辑在 host-supervisor.ts（node:test 可测），此处只做 Electron 接线。
+ * 此前形态：exit 仅拒绝在途 RPC，渲染层毫不知情（空闲等待中的会话永久假忙/等待）。
+ */
+const supervisor = createHostSupervisor({
+  fork: (hostEpoch) => {
+    const proc = utilityProcess.fork(path.join(__dirname, 'host-entry.cjs'), [], {
+      serviceName: 'car-host',
+      // 宿主 stderr/stdout 显式接管：宿主崩溃原因必须可见（此前默认形态下崩溃零线索）
+      stdio: 'pipe',
+      // D-S1-4：工作区索引/后续加密凭据落 userData；smoke 形态下 main 已重定向到临时目录
+      // 批 B（S-04）：CAR_HOST_EPOCH = 本次拉起的宿主代次（宿主运行时快照携带）
+      env: { ...process.env, CAR_USER_DATA: app.getPath('userData'), CAR_HOST_EPOCH: String(hostEpoch) },
+    })
+    proc.stdout?.on('data', (d: Buffer) => console.log('[host:out]', String(d).trimEnd()))
+    proc.stderr?.on('data', (d: Buffer) => console.error('[host:err]', String(d).trimEnd()))
+    // Electron UtilityProcess.on 为重载签名——按事件分别转发到监督器的最小接口
+    const like: HostProcessLike = {
+      on: (event, cb) => {
+        if (event === 'message') return proc.on('message', cb)
+        return proc.on('exit', cb)
+      },
+      postMessage: (msg) => proc.postMessage(msg),
+    }
+    return like
+  },
+  onPush: (topic, payload) => {
+    // B-2（D-B2-6）：受控窗口重建触发——main 侧动作主题（广播前拦截执行，渲染层无订阅者）
+    if (topic === IpcPushTopic.BrowserNeedWindow) {
+      ensureControlledBrowserWindow()
       return
     }
-    if (typeof msg?.reqId !== 'number' || !pending.has(msg.reqId)) return
-    const p = pending.get(msg.reqId)!
-    pending.delete(msg.reqId)
-    if (msg.error) p.reject(new Error(msg.error))
-    else p.resolve(msg.result)
-  })
-  hostProc.on('exit', () => {
-    // 宿主进程退出：所有在途请求 fail-visible（禁悬挂）
-    hostProc = null
-    for (const [, p] of pending) p.reject(new Error('CAR-E-DESKTOP: 宿主进程退出（在途请求中止）'))
-    pending.clear()
-  })
-  return hostProc
-}
+    broadcastToMainWindows(topic, payload)
+  },
+  onStatus: (p) => {
+    hostStatusLog.push(p)
+    broadcastToMainWindows(IpcPushTopic.HostStatus, p)
+  },
+  timeoutMsFor: (channel) => HOST_TIMEOUT_OVERRIDES[channel as IpcChannelName] ?? HOST_TIMEOUT_MS,
+})
 
 function callHost<T>(channel: string, payload?: unknown): Promise<T> {
-  const hp = ensureHost()
-  const reqId = ++reqSeq
-  // M-14：慢通道超时覆盖（20s 全局恒值会丢弃仍在执行的慢结果）
-  const timeoutMs = HOST_TIMEOUT_OVERRIDES[channel as IpcChannelName] ?? HOST_TIMEOUT_MS
-  return new Promise<T>((resolve, reject) => {
-    // L-7（安全复核 2026-11-29 低危）：响应到达即 clearTimeout（原形态每请求挂满 20s 定时器
-    // 不清理——高频通道下定时器堆积面收口）
-    const timer = setTimeout(() => {
-      if (pending.has(reqId)) {
-        pending.delete(reqId)
-        reject(new Error(`CAR-E-DESKTOP: 宿主响应超时（${channel}，>${timeoutMs}ms）`))
-      }
-    }, timeoutMs)
-    pending.set(reqId, {
-      resolve: (v: unknown) => {
-        clearTimeout(timer)
-        ;(resolve as (v: unknown) => void)(v)
-      },
-      reject: (e: Error) => {
-        clearTimeout(timer)
-        reject(e)
-      },
-    })
-    hp.postMessage({ reqId, channel, payload })
-  })
+  return supervisor.call<T>(channel, payload)
 }
 
 /** M-6（安全复核 2026-11-29 P2）：push 只发带桥主窗口——受控浏览器窗口无 preload（现态无害，
@@ -759,19 +750,60 @@ app.whenReady().then(async () => {
   if (smoke) {
     // 无头冒烟（CAR_SMOKE=1，窗口 show:false）：桥在位 + probe 全链
     // （renderer preload 桥 → ipcMain → utilityProcess → host-core → seam 顶层入口）
+    // 上次冒烟的残留：宿主进程持工作区目录句柄（监视线程）、Chromium 持 profile 文件锁——存活期间
+    // Windows 不允许删；进程已退出，本次启动时清（每跑一次清上一次的，不累积；并发冒烟占用 = 跳过）
+    for (const name of readdirSync(tmpdir())) {
+      const isWsLeftover = name.startsWith('car-smoke-ws-')
+      const isUdLeftover = name.startsWith('car-smoke-ud-') && name !== smokeUserData // 本次自隔离 profile 在用，不删
+      if (!isWsLeftover && !isUdLeftover) continue
+      try {
+        rmSync(path.join(tmpdir(), name), { recursive: true, force: true, maxRetries: 3, retryDelay: 50 })
+      } catch { /* 被占用 = 跳过 */ }
+    }
+    const smokeWs = mkdtempSync(path.join(tmpdir(), 'car-smoke-ws-'))
+    // 宿主进程仍在写/持有工作区——带重试删除，失败只告警不判红（残留由下次冒烟启动时清理；
+    // 自隔离 profile 在进程存活期间恒被 Chromium 锁住，不在退出路径做无用功，同由下次启动时清理）
+    const cleanupSmokeWs = (): void => {
+      try {
+        rmSync(smokeWs, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+      } catch (err) {
+        console.error(`[main] 冒烟临时工作区清理失败（下次冒烟启动时清理）：${smokeWs}`, err instanceof Error ? err.message : err)
+      }
+    }
     try {
       const bridgeOk = await win.webContents.executeJavaScript(
-        "!!window.car && typeof window.car.probe === 'function' && typeof window.car.sendTurn === 'function' && typeof window.car.onSessionEvent === 'function' && typeof window.car.auditReport === 'function' && typeof window.car.meteringSummary === 'function' && typeof window.car.fileSecurityGet === 'function' && typeof window.car.commandSecurityGet === 'function' && typeof window.car.repoWikiSettingsGet === 'function' && typeof window.car.filePreview === 'function' && typeof window.car.fileShellOpen === 'function' && typeof window.car.killSubagent === 'function' && typeof window.car.bashOutput === 'function' && typeof window.car.memoryEvolve === 'function' && typeof window.car.personalizationGet === 'function' && typeof window.car.userProfileGet === 'function' && typeof window.car.repoWikiGet === 'function' && typeof window.car.deployInfo === 'function'",
+        "!!window.car && typeof window.car.probe === 'function' && typeof window.car.sendTurn === 'function' && typeof window.car.onSessionEvent === 'function' && typeof window.car.auditReport === 'function' && typeof window.car.meteringSummary === 'function' && typeof window.car.fileSecurityGet === 'function' && typeof window.car.commandSecurityGet === 'function' && typeof window.car.repoWikiSettingsGet === 'function' && typeof window.car.filePreview === 'function' && typeof window.car.fileShellOpen === 'function' && typeof window.car.killSubagent === 'function' && typeof window.car.bashOutput === 'function' && typeof window.car.memoryEvolve === 'function' && typeof window.car.personalizationGet === 'function' && typeof window.car.userProfileGet === 'function' && typeof window.car.repoWikiGet === 'function' && typeof window.car.deployInfo === 'function' && typeof window.car.onSessionRuntime === 'function' && typeof window.car.onQuestionResolved === 'function' && typeof window.car.onHostStatus === 'function'",
       )
+      // 批 B（S-04）真链：宿主状态推送——渲染层侧订阅（晚于应用自身的首个 RPC，starting 不保证可见，
+      // 只断言「收到过同代次的状态推送」= main → 渲染层推送链通）；starting → ready 全序以 main 侧广播留痕为准
+      await win.webContents.executeJavaScript('window.__carHostStatus = []; window.car.onHostStatus((p) => window.__carHostStatus.push(p)); true')
       const probe = (await win.webContents.executeJavaScript('window.car.probe()')) as {
         seamVersion?: string
         symbolCount?: number
       } | null
-      const ok = bridgeOk === true && typeof probe?.seamVersion === 'string' && /^\d+\.\d+\.\d+/.test(probe.seamVersion)
-      console.log(`CAR_SMOKE_OK ${JSON.stringify({ bridgeOk, seamVersion: probe?.seamVersion, symbolCount: probe?.symbolCount })}`)
+      const rendererHostStatus = (await win.webContents.executeJavaScript('window.__carHostStatus')) as Array<{ hostEpoch: number; status: string }>
+      // 批 B（S-03/S-04）真链：代次注入（main → fork env → host-entry → 宿主）——临时工作区建会话并打开，
+      // 打开结果必带运行时快照且 hostEpoch 与广播代次一致
+      const runtimeCheck = (await win.webContents.executeJavaScript(
+        `(async () => {
+          const ws = await window.car.registerWorkspaceByPath(${JSON.stringify(smokeWs)})
+          const sess = await window.car.createSession(ws.id)
+          const opened = await window.car.openSession(ws.id, sess.sessionId)
+          return { hasRuntime: !!opened.runtime, hostEpoch: opened.runtime ? opened.runtime.hostEpoch : null, phase: opened.runtime ? opened.runtime.phase : null, activeTurnId: opened.runtime ? opened.runtime.activeTurnId : null }
+        })()`,
+      )) as { hasRuntime: boolean; hostEpoch: number | null; phase: string | null; activeTurnId: string | null }
+      const epoch = hostStatusLog[0]?.hostEpoch ?? null
+      const hostOk =
+        hostStatusLog.map((s) => s.status).join(',') === 'starting,ready' && hostStatusLog.every((s) => s.hostEpoch === epoch) &&
+        rendererHostStatus.length > 0 && rendererHostStatus.every((s) => s.hostEpoch === epoch) &&
+        runtimeCheck.hasRuntime && runtimeCheck.hostEpoch === epoch && runtimeCheck.phase === 'idle' && runtimeCheck.activeTurnId === null
+      const ok = bridgeOk === true && typeof probe?.seamVersion === 'string' && /^\d+\.\d+\.\d+/.test(probe.seamVersion) && hostOk
+      cleanupSmokeWs()
+      console.log(`CAR_SMOKE_OK ${JSON.stringify({ bridgeOk, seamVersion: probe?.seamVersion, symbolCount: probe?.symbolCount, hostStatus: hostStatusLog, rendererHostStatus, runtimeCheck })}`)
       app.exit(ok ? 0 : 1)
     } catch (err) {
       console.error(`CAR_SMOKE_FAIL ${String(err)}`)
+      cleanupSmokeWs()
       app.exit(1)
     }
     return

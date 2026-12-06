@@ -34,7 +34,7 @@ import {
   type CompactionConfig,
   type MemoryStore,
 } from '@lqc123qwe/car-runtime'
-import type { AskQuestion, AuthzPendingPush, AuthzResolvedPush, QuestionPendingPush, QuestionAnswerInput, SessionEventDTO, SessionUsageResult } from '../shared/ipc-contract.ts'
+import type { AskQuestion, AuthzPendingPush, AuthzResolvedPush, QuestionPendingPush, QuestionResolvedPush, QuestionAnswerInput, SessionEventDTO, SessionRuntimeState, SessionUsageResult } from '../shared/ipc-contract.ts'
 import { parseEventLine } from './model.ts'
 import { askUserTool, builtinTools, fileActionOf } from './tools.ts'
 import { mergeToolSources } from './toolSources.ts'
@@ -118,6 +118,17 @@ export interface SessionHandleDeps {
   waitAuthzDecision: (sessionId: string, requestId: string) => Promise<{ response: AuthzResponse; note?: string }>
   /** 0.23.0（S-01）：回合级授权等待终结（abortTurn 锚定当前回合——迟到批准不得写 grant）；缺省 = 无终结通道（最小测试形态） */
   cancelTurnAuthz?: (sessionId: string, turnId: string) => void
+  /**
+   * 批 B（0.23.0 / S-03）：运行时快照变更通知——service 实现 = 修订号递增 + push:session-runtime。
+   * 挂点 = 回合开始/收口、引导入队、提问/授权等待卡登记与收口、回合故障；缺省 = 无推送（最小测试形态）。
+   */
+  onRuntimeChange?: () => void
+  /** 批 B（S-03）：本会话在途授权卡（service 注册表权威——子链卡携父会话 id 归入父快照） */
+  pendingAuthzFor?: (sessionId: string) => AuthzPendingPush[]
+  /** 批 B（S-04）：宿主代次（main 拉起时经 env 注入；缺省 0 = 未注入） */
+  hostEpoch?: number
+  /** 批 B（S-03）：提问卡收口显式推送（answered / unanswered）；缺省 = 不推 */
+  emitQuestionResolved?: (p: QuestionResolvedPush) => void
   /** Z-7（D-V12-2）：userData 目录（viewer-state.json 文件交接面——main 写入、fileviewer_get_view 读）；缺省 = 工具不注册 */
   userDataDir?: string
   /** 文件安全引擎（S3-S2；service 装配单例——规则面 > grant 面 > 人审门 编排入口） */
@@ -203,9 +214,14 @@ export class SessionHandle {
    *  grant，防一豁免放行全部命令；handle 生命周期内存态，会话关闭即失效） */
   private readonly commandGrants = new Set<string>()
   /** v0.20.0 提问窗口等待器（ask_user 桥——requestId = `q:<sessionId>:<n>`；无限等待用户裁决：
-   *  respondQuestion 收答 / abortTurn·close 全量收口为 unanswered，禁静默代答） */
-  private readonly questionWaiters = new Map<string, (r: QuestionResolution) => void>()
+   *  respondQuestion 收答 / abortTurn·close 全量收口为 unanswered，禁静默代答）。
+   *  批 B（S-03）：条目携带卡面载荷——运行时快照 pendingQuestions 的重建数据源 */
+  private readonly questionWaiters = new Map<string, { resolve: (r: QuestionResolution) => void; push: QuestionPendingPush }>()
   private questionSeq = 0
+  /** 批 B（S-03）：活动回合开始时刻（runtime.activeSince；空闲 = null） */
+  activeSince: number | null = null
+  /** 批 B（S-03）：连 turnEnd 都无法落链的回合故障（runtime.lastFault——内核可落链的 error 仍走 turnEnd）；下回合开始清除 */
+  lastFault: { turnId?: string; code: string; message: string } | null = null
   /** 模型可见工具面（活引用）：attachRuntimeModel 以此为 toolDefs——attachSubagents 后置 push
    *  对每请求可见（R-DRILL-1：此前生产快照分叉致真模型看不见编排三工具）。
    *  C3（WB-1）：readonly 策略 = 本数组**原位裁剪**写声明工具（setPolicy 时 splice/rebuild——
@@ -524,6 +540,7 @@ export class SessionHandle {
     if (this.busy) {
       const steerId = 'T' + String(++this.turnSeq)
       this.log.append('user', 'user', steerId, text)
+      this.deps.onRuntimeChange?.() // 批 B（S-03）：引导入队 = 队列变更点
       return { turnId: steerId, steer: true }
     }
     if (!this.modelFn) {
@@ -625,8 +642,49 @@ export class SessionHandle {
     const turnId = 'T' + String(++this.turnSeq)
     this.currentTurnIdValue = turnId
     this.log.append('user', 'user', turnId, text)
+    this.beginActiveTurn()
     this.runTurnFor(turnId)
     return { turnId }
+  }
+
+  /** 批 B（S-03）：活动回合起点登记 + 快照推送（普通回合与引导消费共用——禁两处漂移）；上回合故障在此清除 */
+  private beginActiveTurn(): void {
+    this.activeSince = Date.now()
+    this.lastFault = null
+    this.deps.onRuntimeChange?.()
+  }
+
+  /**
+   * 运行时快照（批 B / S-03——复核 §3 SessionRuntimeState）：活动回合 / 队列 / 等待卡 / 故障。
+   * 只读投影宿主注册表现状（等待卡以注册表为权威），不落链不持久——不是第二份会话历史；
+   * rev 由 service 递增后盖入（渲染层按 (hostEpoch, rev) 新者胜）。
+   */
+  runtimeState(rev: number): SessionRuntimeState {
+    const pendingAuthz = this.deps.pendingAuthzFor?.(this.sessionId) ?? []
+    const pendingQuestions = [...this.questionWaiters.values()].map((w) => w.push)
+    const queue = pendingSteerTurns(this.log, this.busy ? { excludeTurnId: this.currentTurnIdValue } : {})
+      .map((s) => ({ turnId: s.turnId, seq: s.seq, enqueuedAt: s.ts }))
+    const phase: SessionRuntimeState['phase'] = !this.busy
+      ? (this.lastFault ? 'faulted' : 'idle')
+      : pendingQuestions.length > 0
+        ? 'waiting-question'
+        : pendingAuthz.length > 0
+          ? 'waiting-authz'
+          : 'running'
+    return {
+      workspaceId: this.workspaceId,
+      sessionId: this.sessionId,
+      hostEpoch: this.deps.hostEpoch ?? 0,
+      rev,
+      phase,
+      activeTurnId: this.busy ? this.currentTurnIdValue : null,
+      activeSince: this.busy ? this.activeSince : null,
+      queue,
+      pendingAuthz,
+      pendingQuestions,
+      ...(this.lastFault ? { lastFault: this.lastFault } : {}),
+      ts: Date.now(),
+    }
   }
 
   /** 链上是否已有记忆注入行（0.12.0 D-V12-7：双 meta 键判重——legacy 'memory' 与索引 'memory-index' 皆算已注入，旧会话升级防双注入） */
@@ -954,10 +1012,17 @@ export class SessionHandle {
         // S6（D-S6-3）：turn 收口后 FIFO 续跑——扫描引导排队逐条消费（引导 turn 的 user 事件
         // 已在链上，消费 = 以其自身 turnId 开 runTurn，模型读 sessionModel 现值 = 末次 model/set）
         void this.drainPending()
+        // 批 B（S-03）：回合收口 = 快照变更点。drainPending 同步段若已接续下一引导回合，其
+        // beginActiveTurn 已推过快照（T1 收口不把运行态误报为空闲——T1→T2 无假 idle）；未接续才在此推空闲
+        if (!this.busy) this.deps.onRuntimeChange?.()
       },
       (err) => {
         this.busy = false
         console.error(`[host] turn ${turnId} 异常（内核已收口）：`, err instanceof Error ? err.message : err)
+        // 批 B（S-03）：内核 runTurn 之外的异常路径（turnEnd 未能落链的故障）——不伪造链上事件，
+        // 只进运行时快照 lastFault（渲染层故障条 + 审计页可查宿主日志）
+        this.lastFault = { turnId, code: 'turn-run-failed', message: err instanceof Error ? err.message : String(err) }
+        this.deps.onRuntimeChange?.()
       },
     )
   }
@@ -982,6 +1047,7 @@ export class SessionHandle {
       attempted.add(next.turnId)
       this.currentTurnIdValue = next.turnId
       this.busy = true
+      this.beginActiveTurn()
       this.runTurnFor(next.turnId)
       // runTurnFor 是 void 触发——等待收口：轮询 busy 翻转（收口后 then 里 busy=false + 触发下一轮 drain）
       await new Promise<void>((resolve) => {
@@ -1009,15 +1075,19 @@ export class SessionHandle {
     const n = ++this.questionSeq
     const requestId = `q:${this.sessionId}:${n}`
     return new Promise<QuestionResolution>((resolve) => {
-      this.questionWaiters.set(requestId, resolve)
-      emit({
+      const push: QuestionPendingPush = {
         kind: 'pending',
         workspaceId: this.workspaceId,
         sessionId: this.sessionId,
         requestId,
         questions,
         ts: Date.now(),
-      })
+      }
+      this.questionWaiters.set(requestId, { resolve, push })
+      emit(push)
+      // 批 B（S-03）：等待卡登记 = 快照变更点（宿主注册表为权威——pending 推送只是增量通知；
+      // 刷新/切会话后由 session:open 的 runtime.pendingQuestions 重建同一张卡）
+      this.deps.onRuntimeChange?.()
     }).then((r) => {
       if (r.kind === 'unanswered') return { answered: false, aborted: true }
       // 答复按序对齐 + 防御式净化（selected 须命中选项 label——链上不进未知标签；other/note 500 封顶）
@@ -1040,15 +1110,33 @@ export class SessionHandle {
     const w = this.questionWaiters.get(requestId)
     if (!w) throw new Error(`CAR-E-DESKTOP: 提问 requestId 未在等（${requestId}）——已答/已收口/异会话`)
     this.questionWaiters.delete(requestId)
-    w({ kind: 'answered', answers })
+    w.resolve({ kind: 'answered', answers })
+    // 批 B（S-03）：收口显式推送 + 快照变更点（条目已先移除——原 waiter 至多结算一次）
+    this.emitQuestionResolved(w.push, 'answered')
+    this.deps.onRuntimeChange?.()
+  }
+
+  /** 提问卡收口显式推送（批 B / S-03——渲染层据此清卡，不再依赖提交动作或任意 turnEnd） */
+  private emitQuestionResolved(push: QuestionPendingPush, outcome: QuestionResolvedPush['outcome']): void {
+    this.deps.emitQuestionResolved?.({
+      kind: 'resolved',
+      workspaceId: push.workspaceId,
+      sessionId: push.sessionId,
+      requestId: push.requestId,
+      outcome,
+    })
   }
 
   /** 提问等待器全量收口（abortTurn/close 入口——unanswered 交回模型，工具错误是结果非中断） */
   private resolveAllQuestionsUnanswered(): void {
+    let resolved = 0
     for (const [id, w] of [...this.questionWaiters]) {
       this.questionWaiters.delete(id)
-      w({ kind: 'unanswered', aborted: true })
+      w.resolve({ kind: 'unanswered', aborted: true })
+      this.emitQuestionResolved(w.push, 'unanswered')
+      resolved++
     }
+    if (resolved > 0) this.deps.onRuntimeChange?.() // 批 B（S-03）：等待卡全清 = 快照变更点
   }
 
   /**

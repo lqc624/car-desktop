@@ -271,6 +271,19 @@ export const IpcPushTopic = {
    * （用户裁决 2026-11-28——停止回合 = 兜底逃生）；卡生命周期 = 提交/turnEnd/会话切换。
    */
   QuestionPending: 'push:question-pending',
+  /**
+   * 批 B（0.23.0 / 2026-12-04 会话交互复核 S-03）：提问卡收口显式推送——不再只依赖提交动作或
+   * 任意 turnEnd 清卡（outcome = answered 用户作答 / unanswered 停止·会话关闭）。
+   */
+  QuestionResolved: 'push:question-resolved',
+  /**
+   * 批 B（S-03）：会话运行时快照（宿主权威——活动回合 / 队列 / 等待卡 / 故障）。仅在活动回合、
+   * 队列、等待卡或故障状态变化时推送；载荷 = SessionRuntimeState（带 hostEpoch + rev，渲染层
+   * 新者胜）。不是第二份会话历史——历史仍以 JSONL 为准。
+   */
+  SessionRuntime: 'push:session-runtime',
+  /** 批 B（S-04）：宿主进程状态（main 每次拉起宿主分配新代次：starting → ready → exited）——main 侧产生，不经宿主 */
+  HostStatus: 'push:host-status',
   /** T-23：自动更新状态机推送（available/downloading/downloaded/error——fail-visible 横幅数据源） */
   UpdateStatus: 'push:update-status',
   /** RepoWiki 生成进度（workspaceId 过滤——多工作区并行互不阻塞） */
@@ -438,6 +451,59 @@ export interface QuestionPendingPush {
   ts: number
 }
 
+/** 提问卡收口推送（批 B / S-03）：answered = 用户作答交回模型；unanswered = 停止回合 / 会话关闭（禁静默代答） */
+export interface QuestionResolvedPush {
+  kind: 'resolved'
+  workspaceId: string
+  sessionId: string
+  requestId: string
+  outcome: 'answered' | 'unanswered'
+}
+
+// —— 批 B（0.23.0 / 2026-12-04 会话交互复核 §3）：SessionRuntimeState 目标合同 ——
+
+export type SessionRuntimePhase = 'idle' | 'running' | 'waiting-authz' | 'waiting-question' | 'faulted'
+
+/**
+ * 会话运行时快照——回答「现在正在执行什么、排队什么、等待什么、是否故障」（哈希链回答的是
+ * 「历史上发生过什么」，两者互补，不互为副本）。宿主注册表为权威：session:open 随返回，
+ * 此后仅状态变化时经 push:session-runtime 推送；不持久化、不落链。
+ */
+export interface SessionRuntimeState {
+  workspaceId: string
+  sessionId: string
+  /**
+   * 宿主代次（S-04）：main 每次拉起宿主 +1，经 env 注入宿主。渲染层按 (hostEpoch, rev) 字典序
+   * 新者胜——旧代次快照一律忽略；0 = 未注入（裸宿主 / 测试形态）。
+   */
+  hostEpoch: number
+  /** 运行时修订号（宿主进程内每份快照 +1，单调递增） */
+  rev: number
+  phase: SessionRuntimePhase
+  /** 活动回合（busy 时有值；空闲 = null） */
+  activeTurnId: string | null
+  /** 活动回合开始时刻（ms；空闲 = null） */
+  activeSince: number | null
+  /** 引导排队（未执行的已落链 user 消息——FIFO 序） */
+  queue: Array<{ turnId: string; seq: number; enqueuedAt: number }>
+  /** 在途授权卡（含子链卡——sessionId 为其展示所在的父会话） */
+  pendingAuthz: AuthzPendingPush[]
+  /** 在途提问卡 */
+  pendingQuestions: QuestionPendingPush[]
+  /** 连 turnEnd 都无法落链的回合故障（内核可落链的 error 仍走 turnEnd，不进此处）；下回合开始清除 */
+  lastFault?: { turnId?: string; code: string; message: string }
+  ts: number
+}
+
+/** 宿主进程状态推送（批 B / S-04）：exited 带退出码——渲染层清临时态并显示阻塞性故障条 */
+export interface HostStatusPush {
+  hostEpoch: number
+  status: 'starting' | 'ready' | 'exited'
+  /** exited：utilityProcess 退出码（不可得 = null） */
+  exitCode: number | null
+  ts: number
+}
+
 /** 逐问作答（QuestionRespond 通道载荷——selected 命中选项 label；other = 自由输入；note = 附注） */
 export interface QuestionAnswerInput {
   selected?: string[]
@@ -497,6 +563,12 @@ export interface SessionOpenResult {
     /** T-K2-4（1.16 K2）：子链恢复报告（仅在发生恢复/断链跳过时携带） */
     childSessions?: { recovered: number; broken: number }
   } | null
+  /**
+   * 批 B（S-03）：运行时快照——打开即返回在途等待卡 / 活动回合 / 队列（刷新、切会话再回来
+   * 不丢作答入口）。仅在会话有活句柄时携带（alive / 打开即恢复）；只读回放（断链 / 已删除）
+   * 无运行时面 = 缺省，渲染层按空闲零卡处理。
+   */
+  runtime?: SessionRuntimeState
 }
 
 export interface TurnSendResult {
@@ -1381,6 +1453,12 @@ export interface CarBridge {
   /** v0.20.0 提问窗口等待推送订阅（ask_user 挂起即推——渲染层内联卡数据源） */
   onQuestionPending(cb: (p: QuestionPendingPush) => void): () => void
   onAuthzResolved(cb: (p: AuthzResolvedPush) => void): () => void
+  /** 批 B（S-03）：提问卡收口订阅（answered / unanswered——渲染层据此清卡，不再依赖任意 turnEnd） */
+  onQuestionResolved(cb: (p: QuestionResolvedPush) => void): () => void
+  /** 批 B（S-03）：会话运行时快照订阅（宿主权威——等待卡 / 活动回合 / 队列；按 (hostEpoch, rev) 新者胜） */
+  onSessionRuntime(cb: (r: SessionRuntimeState) => void): () => void
+  /** 批 B（S-04）：宿主进程状态订阅（starting / ready / exited——exited 清临时态 + 阻塞性故障条） */
+  onHostStatus(cb: (p: HostStatusPush) => void): () => void
   // —— T-23：自动更新（main 侧能力；状态经 onUpdateStatus 推送） ——
   checkUpdate(): Promise<void>
   downloadUpdate(): Promise<void>

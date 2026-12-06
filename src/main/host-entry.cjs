@@ -28,7 +28,11 @@ process.on('uncaughtException', (err) => {
 function getService() {
   if (!servicePromise) {
     servicePromise = import('./host-core.mjs').then((mod) => {
-      const svc = mod.createHostService({ userDataDir: process.env.CAR_USER_DATA || '' })
+      // 批 B（S-04）：宿主代次经 env 注入（main 拉起时写入 CAR_HOST_EPOCH；运行时快照携带）
+      const svc = mod.createHostService({
+        userDataDir: process.env.CAR_USER_DATA || '',
+        hostEpoch: Number(process.env.CAR_HOST_EPOCH) || 0,
+      })
       // 推送出口：宿主 emit → parentPort → main → webContents.send → preload 订阅
       svc.onPush((m) => process.parentPort.postMessage({ push: true, topic: m.topic, payload: m.payload }))
       return svc

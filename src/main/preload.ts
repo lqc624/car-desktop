@@ -168,6 +168,10 @@ const bridge: CarBridge = {
   questionRespond: (workspaceId, sessionId, requestId, answers) =>
     ipcRenderer.invoke(IpcChannel.QuestionRespond, { workspaceId, sessionId, requestId, answers }),
   onQuestionPending: (cb) => subscribe(IpcPushTopic.QuestionPending, cb),
+  // 批 B（0.23.0 / S-03·S-04）：提问收口 + 运行时快照 + 宿主状态（推送面——无 invoke，不进 zb19 配对门）
+  onQuestionResolved: (cb) => subscribe(IpcPushTopic.QuestionResolved, cb),
+  onSessionRuntime: (cb) => subscribe(IpcPushTopic.SessionRuntime, cb),
+  onHostStatus: (cb) => subscribe(IpcPushTopic.HostStatus, cb),
   // B-2：HITL 接管卡（detect/resolved/timeout/aborted 四相）
   onBrowserHitl: (cb) => subscribe(IpcPushTopic.BrowserHitl, cb),
   // —— T-23：自动更新（main 侧能力；状态经 onUpdateStatus 推送） ——

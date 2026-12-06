@@ -4,6 +4,7 @@ import type {
   AuthzResolvedPush,
   BashOutputResultDTO,
   HostProbeResult,
+  HostStatusPush,
   ModelMetaDTO,
   AskQuestion,
   AttachmentRowDTO,
@@ -11,12 +12,14 @@ import type {
   CapabilityEntryDTO,
   QuestionPendingPush,
   QuestionAnswerInput,
+  QuestionResolvedPush,
   RepoWikiPageDTO,
   SessionDeltaPush,
   SessionEventDTO,
   SessionEventPush,
   SessionInfo,
   SessionPolicyDTO,
+  SessionRuntimeState,
   SessionUsageResult,
   UpdateStatusPush,
   WorkspaceInfo,
@@ -24,6 +27,7 @@ import type {
 import { ABORTED_AT_LABEL, failureKindLabel } from '../shared/failure-kinds'
 import { settlementRow, type SettlementLite } from '../shared/settlement-rows'
 import { browserRow } from '../shared/browser-rows'
+import { addPendingCard, isTurnActive as isTurnActiveRuntime, mergeOpenEvents, runtimeIsNewer, settleOpenRuntime, type RuntimeFlightEntry, type RuntimeVersion } from './session-runtime'
 import { AuditView } from './views/AuditView'
 import { CapabilityView } from './views/CapabilityView'
 import { DashView } from './views/DashView'
@@ -187,6 +191,19 @@ function runningTurnIdOf(events: SessionEventDTO[], busy: boolean): string | und
   if (!busy) return undefined
   const closed = new Set(events.filter((e) => e.kind === 'turnEnd').map((e) => e.turnId))
   return events.find((e) => e.kind === 'user' && !closed.has(e.turnId) && /^T\d+$/.test(e.turnId))?.turnId
+}
+
+/**
+ * 批 B（0.23.0 / S-03）：打开在途日志——请求发出到响应落地之间到达的快照与卡片增删按到达序记下
+ * （仅记目标会话）。纯函数入 ref：订阅 effect 只挂载一次，禁捕获过期闭包态。
+ */
+function flightRecord(
+  ref: { current: { key: string; log: RuntimeFlightEntry[] } | null },
+  ident: { workspaceId: string; sessionId: string },
+  entry: RuntimeFlightEntry,
+): void {
+  const f = ref.current
+  if (f && f.key === ident.workspaceId + '::' + ident.sessionId) f.log.push(entry)
 }
 
 function buildChatItems(events: SessionEventDTO[], busy = false, showThinking = true): { items: ChatItem[]; routing: RoutingEvent[] } {
@@ -533,6 +550,12 @@ export function App() {
   const openCacheRef = useRef<Map<string, SessionEventDTO[]>>(new Map())
   // T-33（v0.3 终验 D2）：恢复横幅已显会话集（进程内幂等——重开不复显）
   const recoveryShownRef = useRef<Set<string>>(new Set())
+  // 批 B（0.23.0 / S-03）：已应用的运行时快照版本（按会话 key——切换会话互不串）+ 打开在途日志
+  const runtimeAppliedRef = useRef<{ key: string; version: RuntimeVersion } | null>(null)
+  const runtimeFlightRef = useRef<{ key: string; log: RuntimeFlightEntry[] } | null>(null)
+  // 批 B（S-04）：宿主进程状态（null = 未收到任何状态广播——视为就绪）；所见最新代次（旧代次状态丢弃）
+  const [hostStatus, setHostStatus] = useState<HostStatusPush | null>(null)
+  const hostEpochSeenRef = useRef(0)
 
   const fail = useCallback((e: unknown) => setError(e instanceof Error ? e.message : String(e)), [])
 
@@ -617,12 +640,16 @@ export function App() {
       .catch(() => setBashWakeup(false))
     const offEvent = window.car.onSessionEvent((p: SessionEventPush) => {
       const cur = openRef.current
-      if (!cur || p.workspaceId !== cur.wsId || p.sessionId !== cur.sessionId) return
-      setEvents((prev) => [...prev, p.event])
-      // C8：推送事件同步进投影缓存（重开时游标增量与现场推送两侧一致）
+      const isCurrent = !!cur && p.workspaceId === cur.wsId && p.sessionId === cur.sessionId
       const ck = p.workspaceId + '::' + p.sessionId
+      // 批 B（S-03）：打开在途期间目标会话的现场事件同步进其既有投影缓存（尚未成为当前会话也不丢——
+      // 落地合并按 seq 去重）；非当前且非在途 = 丢弃（既有口径）
+      if (!isCurrent && runtimeFlightRef.current?.key !== ck) return
+      if (isCurrent) setEvents((prev) => [...prev, p.event])
+      // C8：推送事件同步进投影缓存（重开时游标增量与现场推送两侧一致）
       const c = openCacheRef.current.get(ck)
       if (c) openCacheRef.current.set(ck, [...c, p.event])
+      if (!isCurrent || !cur) return
       if (p.event.kind === 'assistant') {
         // 1.19.0：全文事件到达 = 流式缓冲收口（增量之和 ≡ 落链全文，屏幕无第二事实源）
         setStream((s) => (s && s.turnId === p.event.turnId ? null : s))
@@ -660,18 +687,57 @@ export function App() {
       setStream((prev) => applyStreamDelta(prev, p))
     })
     const offPending = window.car.onAuthzPending((p: AuthzPendingPush) => {
+      flightRecord(runtimeFlightRef, p, { kind: 'authz-add', card: p }) // 批 B（S-03）：在途日志
       const cur = openRef.current
       if (!cur || p.workspaceId !== cur.wsId || p.sessionId !== cur.sessionId) return
       // R-K2-1：队列化（requestId 幂等去重——多子 Agent/父请求并发在途各自成卡）
-      setPendings((prev) => (prev.some((x) => x.requestId === p.requestId) ? prev : [...prev, p]))
+      setPendings((prev) => addPendingCard(prev, p))
     })
-    // v0.20.0 提问窗口卡订阅（ask_user 挂起即推——当前会话过滤；收口 = 提交/turnEnd/会话切换）
+    // v0.20.0 提问窗口卡订阅（ask_user 挂起即推——当前会话过滤；收口 = question-resolved 显式推送）
     const offQuestion = window.car.onQuestionPending((p: QuestionPendingPush) => {
+      flightRecord(runtimeFlightRef, p, { kind: 'question-add', card: p }) // 批 B（S-03）：在途日志
       const cur = openRef.current
       if (!cur || p.workspaceId !== cur.wsId || p.sessionId !== cur.sessionId) return
-      setAskCards((prev) => (prev.some((x) => x.requestId === p.requestId) ? prev : [...prev, p]))
+      setAskCards((prev) => addPendingCard(prev, p))
+    })
+    // 批 B（S-03）：提问卡收口显式订阅——逐卡清除（不再只靠提交动作或任意 turnEnd）
+    const offQuestionResolved = window.car.onQuestionResolved((p: QuestionResolvedPush) => {
+      flightRecord(runtimeFlightRef, p, { kind: 'question-remove', requestId: p.requestId })
+      setAskCards((prev) => (prev.some((x) => x.requestId === p.requestId) ? prev.filter((x) => x.requestId !== p.requestId) : prev))
+    })
+    // 批 B（S-03）：运行时快照——宿主注册表为权威：等待卡与忙态整体对齐；(hostEpoch, rev) 新者胜，
+    // 旧代次 / 旧修订一律丢弃
+    const offRuntime = window.car.onSessionRuntime((r: SessionRuntimeState) => {
+      flightRecord(runtimeFlightRef, r, { kind: 'snapshot', runtime: r })
+      if (r.hostEpoch < hostEpochSeenRef.current) return // 旧代次快照
+      const cur = openRef.current
+      if (!cur || r.workspaceId !== cur.wsId || r.sessionId !== cur.sessionId) return
+      const ck = cur.wsId + '::' + cur.sessionId
+      const applied = runtimeAppliedRef.current
+      if (applied && applied.key === ck && !runtimeIsNewer(applied.version, r)) return
+      runtimeAppliedRef.current = { key: ck, version: { hostEpoch: r.hostEpoch, rev: r.rev } }
+      setPendings(r.pendingAuthz)
+      setAskCards(r.pendingQuestions)
+      setBusy(isTurnActiveRuntime(r))
+    })
+    // 批 B（S-04）：宿主进程状态——exited = 阻塞性故障条 + 清临时态（在途回合与等待卡随进程消失；
+    // 恢复走 session:open 的 recoverInterrupted，不伪造 completed、不自动重放副作用）
+    const offHost = window.car.onHostStatus((p: HostStatusPush) => {
+      if (p.hostEpoch < hostEpochSeenRef.current) return // 旧代次状态丢弃
+      hostEpochSeenRef.current = p.hostEpoch
+      setHostStatus(p)
+      if (p.status !== 'exited') return
+      runtimeAppliedRef.current = null
+      runtimeFlightRef.current = null
+      setBusy(false)
+      setStream(null)
+      setPendings([])
+      setAskCards([])
+      setAskDrafts({})
+      setStatus(`宿主进程已退出（退出码 ${p.exitCode ?? '不可得'}）——在途回合与等待卡已中断；恢复不会自动重放任何操作`)
     })
     const offResolved = window.car.onAuthzResolved((p: AuthzResolvedPush) => {
+      flightRecord(runtimeFlightRef, p, { kind: 'authz-remove', requestId: p.requestId }) // 批 B（S-03）：在途日志
       setPendings((prev) => {
         if (!prev.some((x) => x.requestId === p.requestId)) return prev
         if (p.outcome === 'timeout') setStatus('授权超时——内核默认拒绝（timeout-default-deny）')
@@ -694,6 +760,10 @@ export function App() {
       offEvent()
       offDelta()
       offPending()
+      offQuestion() // S-11：v0.20.0 起创建未退订——同处补齐（重挂载/热更新后重复收卡防线）
+      offQuestionResolved()
+      offRuntime()
+      offHost()
       offResolved()
       offHitl()
       offUpdate()
@@ -802,10 +872,22 @@ export function App() {
       const cacheKey = ws.id + '::' + sessionId
       const cached = openCacheRef.current.get(cacheKey)
       const afterSeq = cached && cached.length > 0 ? cached[cached.length - 1]!.seq : undefined
+      // 批 B（S-03）：打开在途日志——请求发出到响应落地之间到达的快照与卡片增删按到达序记下
+      runtimeFlightRef.current = { key: cacheKey, log: [] }
       const r = await window.car.openSession(ws.id, sessionId, afterSeq)
-      const delta = afterSeq != null && r.events.length > 0 && r.events[0]!.seq > afterSeq && r.eventCount >= (cached?.length ?? 0)
-      const mergedEvents = afterSeq != null && cached && r.eventCount >= cached.length ? (delta ? [...cached, ...r.events] : cached) : r.events
+      // S-07 最小面：合并对象 = 应用响应时的**最新缓存**（在途期间的现场推送已在其中），禁用 await 前的旧引用；
+      // 按 seq 去重保序（空洞补拉与打开代次属批 D）
+      const mergedEvents = mergeOpenEvents(openCacheRef.current.get(cacheKey), r.events, r.eventCount)
       openCacheRef.current.set(cacheKey, mergedEvents)
+      // 批 B（S-03）：运行时快照落地——等待卡 / 忙态以宿主注册表为权威（刷新、切走再回来不丢作答入口，
+      // 在途回合不被误报空闲）；在途日志重放到响应快照上。须先于任何后续 await（缩小快照与现场的距离）
+      const flight = runtimeFlightRef.current
+      runtimeFlightRef.current = null
+      const settled = settleOpenRuntime(r.runtime, flight && flight.key === cacheKey ? flight.log : [])
+      runtimeAppliedRef.current = settled.version ? { key: cacheKey, version: settled.version } : null
+      setPendings(settled.cards.pendings)
+      setAskCards(settled.cards.askCards)
+      setBusy(settled.busy)
       openRef.current = { wsId: ws.id, sessionId }
       setView('chat')
       setOpenId(sessionId)
@@ -829,10 +911,7 @@ export function App() {
       const reEvent = [...mergedEvents].reverse().find((e) => e.kind === 'system' && (e.payload as Record<string, unknown>)['type'] === 'model/set' && typeof (e.payload as Record<string, unknown>)['reasoning'] === 'string')
       setSessionReasoning(reEvent ? ((reEvent.payload as Record<string, unknown>)['reasoning'] as 'off' | 'low' | 'medium' | 'high') : null)
       setUsage(await window.car.sessionUsage(ws.id, sessionId))
-      setPendings([])
-      setAskCards([]) // v0.20.0：换会话清提问卡（同 selectWorkspace 口径）
-      setAskDrafts({})
-      setBusy(false)
+      setAskDrafts({}) // 等待卡本体已在上方按运行时快照落地（批 B）——此处仅清上一会话的草稿态
       // T-22（D-S6-7）：打开即恢复明示（禁静默补记——恢复报告随 open 返回，动作落 session/recover 叙事）
       // T-33（v0.3 终验 D2）：恢复横幅仅本进程首次打开显示——重开同会话幂等回显不重复打扰（链真值不变）
       if (r.recovery && (r.recovery.interruptedTurns > 0 || r.recovery.pendingSteers > 0)) {
@@ -845,6 +924,7 @@ export function App() {
       }
       if (r.modelError) setError(`模型未装配（turn 发送将被拒绝）：${r.modelError}`)
     } catch (e) {
+      runtimeFlightRef.current = null // 打开失败：在途日志作废（下次打开重新起记）
       fail(e)
     }
   }
@@ -1500,6 +1580,24 @@ export function App() {
               <button className="btn" onClick={() => void window.car.openReleases()}>
                 打开发布页（手动下载）
               </button>
+            )}
+          </div>
+        )}
+        {/* 批 B（S-04）：宿主进程状态条——exited = 阻塞性故障（在途回合与等待卡已中断；恢复不自动重放副作用）；
+            ready 不显（常态）；旧代次状态在订阅处已丢弃 */}
+        {hostStatus && hostStatus.status !== 'ready' && (
+          <div className="update-banner danger" role="alert">
+            {hostStatus.status === 'starting' ? (
+              <span>宿主进程启动中…</span>
+            ) : (
+              <>
+                <span>宿主进程已退出（退出码 {hostStatus.exitCode ?? '不可得'}）——在途回合与等待卡已中断，恢复不会自动重放任何操作。</span>
+                {selected && openId && (
+                  <button className="btn primary" onClick={() => void openSessionById(selected, openId)}>
+                    重新打开并恢复
+                  </button>
+                )}
+              </>
             )}
           </div>
         )}
