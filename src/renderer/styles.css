@@ -452,6 +452,19 @@ button.sp-reclaim:hover {
 .line.warn {
   color: #b97d10;
 }
+/* 0.23.1：回合失败块——fail-visible（2026-12-06 真实使用反馈「会话断掉没反应」：居中小字失败行被
+   整屏工具结果淹没）。沿用 .line.warn 既有琥珀色；左对齐独立块，带原始成因与处置提示 */
+.line.turn-failed {
+  align-self: stretch;
+  text-align: left;
+  margin: 6px 0;
+  padding: 7px 10px;
+  border-left: 3px solid #b97d10;
+  background: rgba(185, 125, 16, 0.08);
+  border-radius: 6px;
+  line-height: 1.5;
+  word-break: break-all;
+}
 .chat-input {
   display: flex;
   gap: 8px;

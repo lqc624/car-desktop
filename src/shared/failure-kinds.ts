@@ -34,5 +34,71 @@ export function failureKindLabel(kind: string | undefined | null): string | null
   return FAILURE_KIND_LABEL[kind] ?? null
 }
 
+/**
+ * 回合失败可见面（0.23.1 · 2026-12-06 真实使用反馈「会话断掉没反应」）
+ *
+ * 缺口：turnEnd(reason=error) 此前只压成一条居中 12px 的审计行（「turn 收口：error · 失败细类：…」）——
+ * 内核 turnEnd meta.detail（原始报错，含 provider HTTP 状态与 error.message）、userHint、retryable 均未
+ * 上屏。工具结果动辄整屏（fs_read 全文）时失败行被淹没。实例（S-mx31w2if）：T8/T9 续轮 HTTP 400
+ * 「reasoning_content … must be passed back」，用户感知为「会话断掉没反应」；T7 max-steps 收口同因不可辨。
+ *
+ * 口径：纯函数零运行时依赖（与 FAILURE_KIND_LABEL 同文件——单一真源）；detail 归一 = 去内核重复
+ * 前缀（CAR-E-X: CAR-E-X: ）+ 抽 provider 状态行与 error.message（内核错误体截 200 字符——message 尾部
+ * 可能被截断，按开引号起截取）+ 限长；max-steps 给可操作提示；未知形态原文回退（禁静默吞）。
+ */
+export interface TurnFailureView {
+  /** 行首标签（max-steps = 中止而非故障） */
+  label: '回合失败' | '回合中止'
+  /** 一句话成因（error 回合必有；非 error 回合 null） */
+  cause: string | null
+  /** 内核 userHint（缺席 null） */
+  hint: string | null
+  /** 内核 retryable */
+  retryable: boolean
+}
+
+/** 成因限长（字符）——超长截断加省略号 */
+export const MAX_CAUSE_CHARS = 240
+
+/** 内核错误 detail 归一（去重复前缀 + 抽 provider 状态行与 error.message + 限长） */
+export function normalizeFailureDetail(detail: string): string {
+  let s = detail.trim()
+  // 内核 providerUnreachable 前缀重复形态：CAR-E-X: CAR-E-X: 文案 —— 去重并抽出错误码
+  let code: string | null = null
+  s = s.replace(/^(CAR-E-[A-Z0-9-]+): \1: /, (_all, c: string) => {
+    code = c
+    return ''
+  })
+  // provider HTTP 状态行 + JSON error.message（内核截 200 字符体——闭引号可能缺席，按开引号起截取）
+  const m = s.match(/provider (HTTP \d+)：\{[\s\S]*?"message"\s*:\s*"([^"]*)/)
+  if (m) {
+    const text = m[2]!
+      .replace(/\s*\(request_id:[^)]*\)/g, '') // 网关请求号（审计可凭 request_id 追查——屏面不占位）
+      .replace(/\s*\(request id:[\s\S]*$/, '')
+      .trim()
+    const cut = text && !/[.!?'）)]$/.test(text) // 截断体：句末标点缺席 = 文案被截
+    s = [code, text ? `${m[1]} · ${text}${cut ? '…' : ''}` : m[1]].filter(Boolean).join(' · ')
+  } else {
+    const status = s.match(/provider (HTTP \d+)/)
+    if (status) s = [code, status[1]].filter(Boolean).join(' · ') // provider 形态无 message 字段：错误码 + 状态行
+    else if (code) s = `${code}: ${s}`
+  }
+  return s.length > MAX_CAUSE_CHARS ? s.slice(0, MAX_CAUSE_CHARS) + '…' : s
+}
+
+/** turnEnd meta → 失败可见面（非 error 回合 cause=null——调用方沿用既有行） */
+export function turnFailureView(meta: Record<string, unknown>): TurnFailureView {
+  const reason = String(meta['reason'] ?? '')
+  if (reason !== 'error') return { label: '回合失败', cause: null, hint: null, retryable: false }
+  const detail = typeof meta['detail'] === 'string' ? meta['detail'] : ''
+  const hasDetail = detail.trim().length > 0
+  const hint = typeof meta['userHint'] === 'string' && meta['userHint'] ? meta['userHint'] : null
+  const retryable = meta['retryable'] === true
+  if (detail.trim() === 'max-steps') {
+    return { label: '回合中止', cause: '已达单回合步数上限（max-steps）——发送「继续」可从当前进度接着跑', hint, retryable }
+  }
+  return { label: '回合失败', cause: hasDetail ? normalizeFailureDetail(detail) : '内核未给出错误详情（审计页查 turnEnd）', hint, retryable }
+}
+
 /** 内核注册表对拍（9 类全在表——漏项 fail-visible 供测试钉死） */
 export const FAILURE_KIND_IDS = Object.keys(FAILURE_KIND_LABEL)

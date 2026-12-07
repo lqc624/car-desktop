@@ -25,7 +25,7 @@ import type {
   WorkspaceInfo,
   NotExecutedTurn,
 } from '../shared/ipc-contract'
-import { ABORTED_AT_LABEL, failureKindLabel } from '../shared/failure-kinds'
+import { ABORTED_AT_LABEL, failureKindLabel, turnFailureView } from '../shared/failure-kinds'
 import { settlementRow, type SettlementLite } from '../shared/settlement-rows'
 import { browserRow } from '../shared/browser-rows'
 import { activeTurnOf, addPendingCard, optimisticRunningTurn, runtimeIsNewer, settleOpenRuntime, type RuntimeFlightEntry, type RuntimeVersion } from './session-runtime'
@@ -81,7 +81,7 @@ const FS_TOOLS = new Set(['fs_read', 'fs_write', 'fs_delete'])
 type ChatItem =
   | { kind: 'msg'; role: 'user' | 'agent'; text: string; pending?: boolean; seq?: number }
   | { kind: 'tool'; card: ToolCard }
-  | { kind: 'line'; tone: 'dim' | 'ok' | 'warn'; text: string; subagentLink?: string; auditJump?: true }
+  | { kind: 'line'; tone: 'dim' | 'ok' | 'warn'; text: string; subagentLink?: string; auditJump?: true; turnFailed?: true }
   /** v0.20.0：turn 后思考块（开关 ON 态——折叠头计数 + 展开原文；OFF 态回 v0.9.0 chip 行） */
   | { kind: 'think'; turnId: string; text: string; chars: number; blocks: number }
 
@@ -303,12 +303,18 @@ function buildChatItems(events: SessionEventDTO[], runningTurnId: string | undef
       const isError = reason === 'error'
       const kindSuffix = kindLabel ? ` · 失败细类：${kindLabel}` : typeof meta['kind'] === 'string' ? ` · 失败细类：${String(meta['kind'])}（未知类别——原样呈现）` : ''
       const abortSuffix = abortedLabel ? ` · ${abortedLabel}` : ''
+      const usageNote = u ? ` · 用量 in ${fmtTok(u['input'] ?? null)} / out ${fmtTok(u['output'] ?? null)} / 缓存读 ${fmtTok(u['cacheRead'] ?? null)}` : ' · 用量未采集'
+      // 0.23.1：回合失败可见面——error 回合出独立块「标签：细类 · 原始成因 · 处置提示」（0.23.0 前只显
+      // 「turn 收口：error · 失败细类」，内核 meta.detail/userHint 不上屏——2026-12-06 真实使用反馈
+      // 「会话断掉没反应」：失败行被整屏工具结果淹没，且成因不可辨）
+      const failure = turnFailureView(meta)
       items.push({
         kind: 'line',
         tone: isError ? 'warn' : 'dim',
-        text:
-          `turn 收口：${reason}${abortSuffix}${kindSuffix}` +
-          (u ? ` · 用量 in ${fmtTok(u['input'] ?? null)} / out ${fmtTok(u['output'] ?? null)} / 缓存读 ${fmtTok(u['cacheRead'] ?? null)}` : ' · 用量未采集'),
+        ...(failure.cause !== null ? { turnFailed: true as const } : {}),
+        text: failure.cause !== null
+          ? `${failure.label}${kindLabel ? `：${kindLabel}` : ''} · ${failure.cause}${failure.hint ? ` · ${failure.hint}` : ''}${failure.retryable ? '（内核标注：可重试）' : ''}${abortSuffix}${usageNote}`
+          : `turn 收口：${reason}${abortSuffix}${kindSuffix}${usageNote}`,
       })
     } else if (e.kind === 'system') {
       const type = String(p['type'] ?? '')
@@ -712,6 +718,14 @@ export function App() {
           if (prev.length > 0) setStatus('提问未答已随回合收口（停止/中断——审计页可查问题本体）')
           return []
         })
+        // 0.23.1：回合失败上状态条——失败行排在整屏工具结果之后易被淹没，底部状态条是用户视线所在
+        {
+          const em = (p.event.meta ?? {}) as Record<string, unknown>
+          if (em['reason'] === 'error') {
+            const fv = turnFailureView(em)
+            setStatus(`${fv.label}${fv.cause ? `：${fv.cause}` : ''}${fv.hint ? ` · ${fv.hint}` : ''}`)
+          }
+        }
         void window.car.sessionUsage(cur.wsId, cur.sessionId).then(setUsage).catch(fail)
         // T-33（v0.3 终验 D2）：turn 收口即刷会话列表——eventCount 不再 stale
         void window.car
@@ -2291,7 +2305,7 @@ export function App() {
                   return <ThinkBlock key={i} item={it} />
                 }
                 return (
-                  <div key={i} className={`line ${it.tone}`}>
+                  <div key={i} className={`line ${it.tone}${it.turnFailed ? ' turn-failed' : ''}`}>
                     {it.text}
                     {it.subagentLink && (
                       <button className="link-btn" onClick={() => { setAuditFocus(it.subagentLink!); setView('audit') }}>查看子链 ↗</button>
