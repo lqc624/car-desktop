@@ -52,6 +52,7 @@ import { domainOfUrl, type BrowserGrantsStore } from './browserGrants.ts'
 import { buildPersonaText, type PersonalizationState } from '../shared/personalization.ts'
 import { buildUserProfileText, type UserProfileState } from '../shared/userProfile.ts'
 import { assembleWikiPageRefText, type RepoWikiBackflowState, type WikiPageContent } from '../shared/repoWikiBackflow.ts'
+import { kernelRetractQueuedTurn, RETRACT_NEEDS_KERNEL } from './turnRetract.ts'
 
 /**
  * 等待卡终结取值（宿主内部等待器解析面——渲染层作答仅 once/session/deny）。
@@ -63,6 +64,13 @@ export type AuthzResponse = 'once' | 'session' | 'deny' | 'cancelled' | 'timeout
 // ── T-25（PRD C-3）：附件双形态分类（文本全文 ≤200KB / 路径登记） ──
 
 export const ATTACHMENT_FULLTEXT_MAX = 200 * 1024
+
+/**
+ * 0.24.0（ZS-3）：可重发为新回合的来源收口态——interrupted（恢复报告重发面，S-10 既有）/ error
+ * （含 max-steps）/ max-tokens（截断）。completed / aborted / blocked 不在表：成功回合无重发语义，
+ * 用户主动停止不是失败。
+ */
+const RETRYABLE_CLOSE_REASONS: readonly string[] = ['interrupted', 'error', 'max-tokens']
 
 const TEXT_EXTS = new Set([
   '.txt', '.md', '.markdown', '.json', '.csv', '.tsv', '.yml', '.yaml', '.xml', '.html', '.htm', '.css',
@@ -252,6 +260,21 @@ export class SessionHandle {
   private readonly queuedIntents = new Map<string, boolean>()
   /** 批 C：FIFO 泵单飞守卫（同一时刻至多一个泵在排空队列——收口回调 / 普通回合收口两处触发不并发） */
   private pumping = false
+  /** 句柄已收口（close）：store 已关——泵不得再在已关闭句柄上起跑排队回合 */
+  private closed = false
+  /**
+   * 普通回合链在途（executeTurn 入口 → 收尾）。busy 在收口簿记与泵接续之间的微任务间隙已为 false
+   * （收口回调里的新回合据此走普通路径）——落在这个间隙里的停止仍须暂停队列，故单独记一笔。
+   */
+  private executing = false
+  /**
+   * 0.24.0（ZS-1）：队列暂停位——**泵的唯一接续闸门**（停止旗标 abort.aborted 只属正在运行的那个回合，
+   * 见 pump）。置位：用户停止（abortTurn——回合链在途即置，含收口回调所在的间隙；队列已空时不上屏，
+   * 回合沉降时自清）、内核 error 收口且队列非空、回合故障。解除只经显式动作：resumeQueue（【继续队列】/
+   * 「入队并继续」）或「停止时队列已空」之后到达的首条新消息；解除前排队回合不自续。
+   * 句柄生命周期内存态：重启后未闭合排队由恢复层补记 interrupted 走重发面（R-8 既有语义），无需持久。
+   */
+  private queuePaused = false
 
   private constructor(init: HandleInit, opts: { log?: SessionLog; turnSeq?: number } = {}) {
     this.sessionId = init.sessionId
@@ -450,15 +473,21 @@ export class SessionHandle {
    * 1.27.4 / 0.23.0（S-10）：重发为新回合——`turn/retry` 叙事（model_visible=0，事件归属新回合）
    * 锚定来源（retryOfTurnId/retryOfSeq）；旧 interrupted 链不改写（append-only）；不自动重跑
    * （仅显式 IPC 触发）。目标校验 fail-visible：来源 user 事件必须在链，且其收口（若有）为
-   * interrupted（completed/aborted/error 回合不可重发）。
+   * interrupted（恢复报告重发面）。
+   * 0.24.0（ZS-3）：校验扩展——error（含 max-steps）/ max-tokens 收口的回合同样可重发为新回合
+   * （失败块【重发为新回合】：同一条输入重来，原失败收口不改写）；completed / aborted / blocked 仍拒
+   * （成功回合无重发语义；用户主动停止 = 直接续聊或走恢复重发面，不冒充失败）。
    */
   private appendRetryNarrative(newTurnId: string, retryOf: { turnId: string; seq: number }): void {
     const src = this.log.events.find((e) => e.kind === 'user' && e.turnId === retryOf.turnId)
     if (!src) throw new Error(`CAR-E-DESKTOP: 重发目标回合不存在（${retryOf.turnId}）——仅恢复报告列出的未执行输入可重发`)
     const end = this.log.events.find((e) => e.kind === 'turnEnd' && e.turnId === retryOf.turnId)
     const reason = end ? (end.meta as Record<string, unknown> | null)?.['reason'] : undefined
-    if (end && reason !== 'interrupted') {
-      throw new Error(`CAR-E-DESKTOP: 重发目标回合非中断态（${retryOf.turnId} reason=${String(reason)}）——仅 interrupted 回合可重发`)
+    // 未收口（恢复前的旧链形态 / 从未派发）维持可重发；收口态白名单见上
+    if (end && !RETRYABLE_CLOSE_REASONS.includes(String(reason))) {
+      throw new Error(
+        `CAR-E-DESKTOP: 重发目标回合不可重发（${retryOf.turnId} reason=${String(reason)}）——仅 interrupted / error / max-tokens 收口的回合可重发`,
+      )
     }
     this.log.append('runtime', 'system', newTurnId, { type: 'turn/retry', retryOfTurnId: retryOf.turnId, retryOfSeq: retryOf.seq })
   }
@@ -507,8 +536,10 @@ export class SessionHandle {
   /**
    * C7（AD-2 · D-V171-5）：后台完成引导 append（不起 run——与 sendTurn busy 分流同形态：
    * user 事件 `T<n>` 落链 → pendingSteerTurns FIFO 在下一 turn 收口后经 pump 消费，消费时经
-   * prepareTurn 统一装配——批 C）。空闲期 append = 留待下次 sendTurn 收口后交付（等待语义闭合，
-   * 不即时烧 token）。
+   * prepareTurn 统一装配——批 C）。空闲期 append = 留待下次 sendTurn 触发消费（等待语义闭合，
+   * 不即时烧 token）；0.24.0（ZS-1）起该引导即队列头——下次 sendTurn 的新消息排其后（FIFO，
+   * 不再「新回合先跑、其请求里却夹着这条未答引导」），入队即起泵逐条消费。收口回调里 append 的
+   * 引导在同一次收口被消费；但被用户停止的回合除外——停止即暂停队列，该引导留链待【继续队列】。
    */
   steer(text: string): { turnId: string } {
     const steerId = 'T' + String(++this.turnSeq)
@@ -570,13 +601,34 @@ export class SessionHandle {
    * 批 C（0.23.0 / S-05）：三段式——入队（enqueueIntent：只落 user + 冻结发送选项）→ 装配
    * （prepareTurn：**普通回合与排队回合共用同一函数**）→ 执行（executeTurn）。普通回合在
    * user 落链之前装配；排队回合轮到执行时经内核 runTurn.prepare 钩子装配（见 pump）。
+   *
+   * 0.24.0（ZS-1 / 批 A）：分流条件 = 忙 **或有未闭合排队回合**——新消息一律入队尾，不越过未闭合的
+   * 排队回合直接开跑。起因（《ZCode会话交互借鉴…方案》§2.1 内核纯投影复现）：停止后留链的排队
+   * 消息 T2 早于其后新回合 T3 的起点，D-47 隔离失效——T2 的文本进入 T3 请求（泄漏）、T3 抢先执行
+   * （插队）、T2 随后被泵消费时其后紧跟的是 T3 的回答（问答错位）。收口后：任何回合执行时，它之前
+   * 的排队回合要么已闭合、要么已撤回——三种错位在结构上消失。空闲期后台引导（C7 唤醒 steer）同口径。
+   * resumeQueue（「入队并继续」）= 入队后解除暂停并续跑；缺省 = 入队后保持暂停（渲染层先确认）。
+   * 例外：「停止后、当前回合收口前」且停止时队列已空——暂停横幅不显示、确认条无从弹出，此窗口的
+   * 首条新消息 = 续聊意图，入队即解除暂停位（见下）。
    */
   sendTurn(
     text: string,
-    opts: { memoryInject?: boolean; retryOf?: { turnId: string; seq: number } } = {},
+    opts: { memoryInject?: boolean; retryOf?: { turnId: string; seq: number }; resumeQueue?: boolean } = {},
   ): { turnId: string; steer?: boolean } {
-    if (this.busy) {
+    const queuedBefore = this.queuedTurns().length // 不含正在运行的回合（其 user 事件同样未闭合）
+    if (this.busy || queuedBefore > 0) {
       const steerId = this.enqueueIntent(text, opts.memoryInject === true, opts.retryOf)
+      if (opts.resumeQueue === true) {
+        this.resumeQueue() // 「入队并继续」：解除暂停；空闲 = 起泵，执行中 = 收口后由泵接续
+      } else if (queuedBefore === 0 && this.queuePaused) {
+        // 走得到这里 = 执行中且暂停位置位 = 「停止后、当前回合收口前」的窗口，且停止时队列已空——
+        // 暂停横幅只在有排队回合时显示，用户没见过它，也就没有确认条可点：这条新消息 = 续聊意图，
+        // 解除暂停位（否则它会停在一条用户从未确认过的暂停队列里）
+        this.queuePaused = false
+      } else if (!this.busy && !this.queuePaused) {
+        // 空闲且未暂停：队列本就续跑（如队列头是空闲期后台引导 C7）——入队即起泵，不悬挂
+        void this.pump()
+      }
       return { turnId: steerId, steer: true }
     }
     if (!this.modelFn) {
@@ -593,6 +645,7 @@ export class SessionHandle {
     this.currentTurnIdValue = turnId
     this.busy = true
     this.abort.aborted = false
+    this.queuePaused = false // 无未闭合排队回合才走得到这里——暂停位随新回合清零
     this.beginActiveTurn()
     void this.executeTurn(turnId)
     return { turnId }
@@ -728,8 +781,7 @@ export class SessionHandle {
   runtimeState(rev: number): SessionRuntimeState {
     const pendingAuthz = this.deps.pendingAuthzFor?.(this.sessionId) ?? []
     const pendingQuestions = [...this.questionWaiters.values()].map((w) => w.push)
-    const queue = pendingSteerTurns(this.log, this.busy ? { excludeTurnId: this.currentTurnIdValue } : {})
-      .map((s) => ({ turnId: s.turnId, seq: s.seq, enqueuedAt: s.ts }))
+    const queue = this.queuedTurns().map((s) => ({ turnId: s.turnId, seq: s.seq, enqueuedAt: s.ts }))
     const phase: SessionRuntimeState['phase'] = !this.busy
       ? (this.lastFault ? 'faulted' : 'idle')
       : pendingQuestions.length > 0
@@ -746,6 +798,8 @@ export class SessionHandle {
       activeTurnId: this.busy ? this.currentTurnIdValue : null,
       activeSince: this.busy ? this.activeSince : null,
       queue,
+      // 0.24.0（ZS-1）：暂停位仅在有排队回合时如实为真（停止时队列已空 = 无可暂停之物）
+      queuePaused: this.queuePaused && queue.length > 0,
       pendingAuthz,
       pendingQuestions,
       ...(this.lastFault ? { lastFault: this.lastFault } : {}),
@@ -1080,8 +1134,11 @@ export class SessionHandle {
       signal: this.abort,
       prepare,
     }).then(
-      () => {
+      (result) => {
         this.busy = false
+        // 0.24.0（ZS-1）：内核 error 收口（provider 故障 / max-steps / 装配失败）= 队列暂停——队列里
+        // 还排着后续消息时不逐条烧完（同一故障多半复现；用户显式继续或逐条撤回后再动）
+        if (result.reason === 'error' && pendingSteerTurns(this.log).length > 0) this.queuePaused = true
         this.afterTurnClosed()
         return true
       },
@@ -1091,6 +1148,8 @@ export class SessionHandle {
         // 批 B（S-03）：内核 runTurn 之外的异常路径（turnEnd 未能落链的故障）——不伪造链上事件，
         // 只进运行时快照 lastFault（渲染层故障条 + 审计页可查宿主日志）
         this.lastFault = { turnId, code: 'turn-run-failed', message: err instanceof Error ? err.message : String(err) }
+        // 0.24.0（ZS-1）：故障回合自身仍是未闭合 user（队列头部）——同样暂停，不自行重跑
+        this.queuePaused = true
         return false
       },
     )
@@ -1116,12 +1175,22 @@ export class SessionHandle {
    * （批 B / S-03「T1→T2 无假 idle」）。
    */
   private async executeTurn(turnId: string, prepare?: () => void): Promise<void> {
-    if (!(await this.runTurnAndClose(turnId, prepare))) {
-      this.deps.onRuntimeChange?.() // 批 B（S-03）：回合故障 = 快照变更点（lastFault 已登记）
-      return
+    this.executing = true
+    try {
+      if (!(await this.runTurnAndClose(turnId, prepare))) {
+        this.deps.onRuntimeChange?.() // 批 B（S-03）：回合故障 = 快照变更点（lastFault 已登记）
+        return
+      }
+      await this.pump(false) // 收尾快照由本函数下发（泵不重复推）
+      this.deps.onRuntimeChange?.()
+    } finally {
+      this.executing = false
     }
-    await this.pump()
-    this.deps.onRuntimeChange?.()
+  }
+
+  /** 回合链在途：活动回合执行中，或收口簿记 → 泵接续之间的间隙（收口回调里的停止落在此） */
+  private get chainActive(): boolean {
+    return this.busy || this.pumping || this.executing
   }
 
   /**
@@ -1130,19 +1199,33 @@ export class SessionHandle {
    * （结构上不存在「未收口被重复发起」的窗口——R-v03-1 的 busy 门控与已尝试守卫由此收敛为
    * 单飞守卫 pumping：同一时刻至多一个泵）；轮到的回合先经 prepareTurn 统一装配（内核
    * runTurn.prepare 钩子——发送选项取入队时的冻结值）。
-   * 停止语义不变：abort = 中断当前 turn + 停止续跑——pending 留链，下次 sendTurn 收口后统一
-   * 消费（FIFO 顺序保持）。异常形态：回合在内核之外失败（turnEnd 未落链）→ 停止接续，pending
-   * 留链留待下次 sendTurn（fail-visible 留链 + lastFault 快照）。
+   * 停止语义（0.24.0 / ZS-1 改写——旧「pending 留链，下次 sendTurn 收口后统一消费」即新回合
+   * 越过排队消息先跑的缺陷形态，见 sendTurn 头注）：abort = 中断当前 turn + **暂停队列**——pending
+   * 留链不自续，只经 resumeQueue 显式续跑；新消息一律入队尾（不插队）。异常形态：回合在内核之外
+   * 失败（turnEnd 未落链）→ 同样暂停，pending 留链（fail-visible 留链 + lastFault 快照）。
+   *
+   * 接续闸门 = 暂停位 queuePaused，且仅此一个（0.24.0 定稿）：停止旗标 abort.aborted 是内核 signal，
+   * 只属被停止的那个回合——它在回合运行期间无法清除（清了 = 撤销用户刚点的停止），故不能拿来当队列
+   * 闸门：「停止后、当前回合收口前点继续」会被残留旗标挡在泵首行，队列停在不显示【继续】的假续跑上。
+   * 轮到的排队回合从干净旗标起跑（此刻上一回合的内核 runTurn 已结束）。
+   *
+   * emitOnIdle（0.24.0 / ZS-1）：泵由【继续队列】/ 空闲入队起跑时没有 executeTurn 的收尾快照——泵排空
+   * （或被暂停 / 故障截停）后自己补一份（活动回合 → 空闲的迁移必须下发，否则渲染层停在最后一个
+   * 排队回合的忙态上）；executeTurn 路径传 false（其收尾快照即此份，禁双推）。
    */
-  private async pump(): Promise<void> {
+  private async pump(emitOnIdle = true): Promise<void> {
     if (this.pumping) return
     this.pumping = true
+    let ran = false
     try {
-      while (!this.abort.aborted) {
+      for (;;) {
+        if (this.closed) return
         // 只在无活动回合时接续：回合收口到本循环续体之间隔着 await——该微任务间隙里若有新的普通
         // 回合先行开始（sendTurn 见 busy=false 走普通路径），队列由那个回合收口后的泵接续；此刻
         // 不得把「正在执行的回合」当成未闭合 user 重复起跑（同一 turnId 双跑、双收口）
         if (this.busy) return
+        // 0.24.0（ZS-1）：暂停的队列不自续——只经 resumeQueue 显式解除（用户停止 / error 收口 / 故障后）
+        if (this.queuePaused) return
         const pending = pendingSteerTurns(this.log)
         if (!pending.length) return
         const next = pending[0]!
@@ -1150,17 +1233,38 @@ export class SessionHandle {
         const memoryInject = this.queuedIntents.get(next.turnId) ?? false
         this.queuedIntents.delete(next.turnId)
         const text = typeof next.text === 'string' ? next.text : ''
+        this.abort.aborted = false // 被停止的回合已收口——本回合从干净旗标起跑
         this.currentTurnIdValue = next.turnId
         this.busy = true
         this.beginActiveTurn()
         // 收口簿记（busy=false + 收口回调——C7 唤醒 flush 可在本轮回调里 append 引导）由
         // runTurnAndClose 同步完成；closed=false（内核之外的异常路径）→ 停止接续
+        ran = true
         const closed = await this.runTurnAndClose(next.turnId, () => this.prepareTurn(text, memoryInject))
         if (!closed) return
       }
     } finally {
       this.pumping = false
+      this.settleQueuePause()
+      if (emitOnIdle && ran && !this.busy) this.deps.onRuntimeChange?.()
     }
+  }
+
+  /**
+   * 0.24.0（ZS-1）：暂停位沉降——队列已空且无活动回合 = 无可暂停之物，清位（其后到达的后台引导 /
+   * 新消息照常续跑，不残留一个空暂停）。暂停横幅只按「有排队回合」显示，空队列上的暂停位用户既看不见
+   * 也无处点【继续】。
+   */
+  private settleQueuePause(): void {
+    if (this.queuePaused && !this.busy && this.queuedTurns().length === 0) this.queuePaused = false
+  }
+
+  /**
+   * 排队回合（未闭合且未撤回的 user 输入，落链序）。执行中不含正在运行的回合——它的 user 事件同样
+   * 未闭合，但正在被消费（内核 pendingSteerTurns.excludeTurnId 口径；快照 / 续跑数 / 入队判定同源）。
+   */
+  private queuedTurns(): ReturnType<typeof pendingSteerTurns> {
+    return pendingSteerTurns(this.log, this.busy ? { excludeTurnId: this.currentTurnIdValue } : {})
   }
 
   /**
@@ -1250,6 +1354,17 @@ export class SessionHandle {
       return this.busy ? 'activeChanged' : 'alreadySettled'
     }
     this.abort.aborted = true
+    // 0.24.0（ZS-1）：停止 = 中断当前回合 + **暂停队列**——留链的排队回合不再自动续跑（旧语义
+    // 「留链待下次 sendTurn 收口后消费」会让新回合越过它们先跑，见 sendTurn 头注）；收口途中到达的
+    // 后台引导 / 新消息同样落进暂停队列（停止即停止——被停止的回合收口后不自动起新回合烧 token）。
+    // 有回合链在途即置位（不看队列此刻是否为空——收口回调里 / 收口途中到达的也归暂停队列）：
+    // 横幅只按「有排队回合」显示暂停，队列已空时这位不上屏、回合沉降时自清（settleQueuePause）。
+    // 置位即推快照——渲染层此刻就看到暂停态，收口前发来的新消息走确认条（入队 / 入队并继续），
+    // 而不是无声落进一条暂停队列。
+    if (this.chainActive && !this.queuePaused) {
+      this.queuePaused = true
+      this.deps.onRuntimeChange?.()
+    }
     // 0.23.0（S-01/#2）：停止同步终结本回合授权等待卡（宿主注册表原子移除——迟到批准不得写
     // grant；回调以 cancelled 归 false，内核二次取消检查补 aborted-before-dispatch）
     this.deps.cancelTurnAuthz?.(this.sessionId, this.currentTurnIdValue)
@@ -1260,6 +1375,35 @@ export class SessionHandle {
     // T-FV-2：bash 后台任务级联（turn 中断 = 全部运行中任务树杀）
     this.bashTasks?.abortAll()
     return 'aborted'
+  }
+
+  /**
+   * 0.24.0（ZS-1）：继续已暂停的队列——解除暂停并按落链序续跑（【继续队列】/「入队并继续」共用）。
+   * 空闲 = 起泵；执行中（停止后、当前回合收口前）= 只解除暂停，收口后由泵接续——不另起泵
+   * （防同回合双跑），也不碰停止旗标（那是正在收口的回合的内核 signal，轮到的排队回合自行清）。
+   * 返回本次续跑的排队回合数（0 = 队列已空 / 执行中无排队——幂等无副作用）。
+   */
+  resumeQueue(): { resumed: number } {
+    const pending = this.queuedTurns()
+    this.queuePaused = false
+    this.deps.onRuntimeChange?.()
+    if (!this.busy && pending.length > 0) void this.pump()
+    return { resumed: pending.length }
+  }
+
+  /**
+   * 0.24.0（ZS-2）：撤回一条从未派发的排队消息——内核 retractQueuedTurn 唯一写入点（校验 + 追加
+   * turn/retract 叙事；该输入不执行且不进后续任何模型请求）。校验失败原码透传且零落链
+   * （CAR-E-RETRACT-NOTFOUND / -CLOSED / -DISPATCHED / -DUPLICATE / -COMPACTED）；钉旧内核 = 显式不可用。
+   */
+  retractQueuedTurn(turnId: string, reason?: string): { seq: number } {
+    const retract = kernelRetractQueuedTurn()
+    if (!retract) throw new Error(RETRACT_NEEDS_KERNEL)
+    const ev = retract(this.log, turnId, reason ? { reason } : {})
+    this.queuedIntents.delete(turnId) // 冻结的发送选项随出队释放
+    this.settleQueuePause() // 最后一条排队回合撤回 = 无可暂停之物（暂停位不残留）
+    this.deps.onRuntimeChange?.() // 出队 = 队列变更点
+    return { seq: (ev.payload as { seq: number }).seq }
   }
 
   /**
@@ -1650,6 +1794,7 @@ export class SessionHandle {
     this.waiters.clear()
     // v0.20.0：会话关闭 = 在途提问全量收口（unanswered——禁静默代答，禁悬挂烧等待器）
     this.resolveAllQuestionsUnanswered()
+    this.closed = true
     this.abort.aborted = true
     // T-K2-4：级联收口 = abort 全部子链 + 子链 store 关闭（与父 store 关闭同点）
     this.subagents?.closeAll()

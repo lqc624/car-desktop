@@ -11,8 +11,13 @@
  * 判据：
  *  - T1→T2→T3 链式续跑：每回合恰执行一次、FIFO、相邻回合之间无假 idle 快照（activeTurnId
  *    迁移恰为 T1→T2→T3→null），队列逐条递减；接续发生在同一宏任务内（无轮询间隔）；
- *  - 停止语义不变：中断排队中的 T2 → T3 留链不续跑；下次 sendTurn 收口后恢复消费；
- *  - 收口回调内发起的停止同样终止续跑（停止 = 中断当前 turn + 停止续跑）；
+ *  - 停止 / 故障后的队列去向——**0.24.0 / ZS-1 语义变更登记**（用户裁决，非无感）：
+ *      旧（≤0.23.1）：pending 留链不自续，「下次 sendTurn 收口后恢复消费」= 新回合先跑、遗留 pending 随后；
+ *      现：停止 / error 收口 / 故障 = 队列**暂停**；新消息入队尾不插队；只经显式【继续队列】或
+ *          「入队并继续」恢复，恢复顺序 = 落链序。
+ *    旧顺序正是 0.24.0 修复的缺陷形态：留链的排队消息早于其后新回合的起点，会进入新回合的请求
+ *    （D-47 隔离失效）且新回合抢先执行（插队）——复现与判据见 zb28 ZS-1b；
+ *  - 收口回调内发起的停止同样暂停队列（回合链仍在途）；
  *  - 内核之外的异常路径（turnEnd 未能落链）→ 泵停止接续、pending 留链、lastFault 快照
  *    （批 B 遗留的「仅代码级保证」路径在此补行为证明）。
  */
@@ -169,7 +174,9 @@ test('S-05 泵：T1→T2→T3 链式续跑——每回合恰一次、FIFO、相�
   }
 })
 
-test('S-05 泵：停止语义不变——中断排队中的 T2 → T3 留链不续跑；下次 sendTurn 收口后恢复消费', async () => {
+test('S-05 泵（0.24.0 / ZS-1 语义变更登记）：停止 = 中断排队中的 T2 + 队列暂停——T3 留链不自续；新消息入队尾不插队；显式继续后按落链序恢复消费', async () => {
+  // 旧断言（≤0.23.1）：停止后 T3 留链，下次 sendTurn 的新回合 T4 先跑、T3 随后——T4 越过排队消息
+  // 先跑，其请求里夹着 T3 的文本（见文件头「语义变更登记」）
   const env = await boot(makeEnv({ hold: ['T1', 'T2'] }))
   try {
     await send(env, '一') // T1 挂起
@@ -183,6 +190,10 @@ test('S-05 泵：停止语义不变——中断排队中的 T2 → T3 留链不�
       settled: string
     }
     assert.equal(stopped.settled, 'aborted')
+    // 停止那一刻即推暂停快照：T2 仍在收口途中，队列已是暂停态（渲染层据此对收口前的新消息弹确认条）
+    const atStop = runtimePushes(env).at(-1)!
+    assert.equal(atStop.activeTurnId, 'T2')
+    assert.equal(atStop.queuePaused, true, '停止即暂停——不等收口才可见')
     env.release('T2')
     const e2 = await waitForTurnEnd(env, 'T2')
     // 假模型不检查 abort 旗标——收口形态随模型返回时机（completed / aborted 均合法；真模型
@@ -191,15 +202,28 @@ test('S-05 泵：停止语义不变——中断排队中的 T2 → T3 留链不�
     const idle = await waitForIdle(env)
     assert.deepEqual(env.calls, ['T1', 'T2'], '停止后 T3 未被接续（pending 留链）')
     assert.deepEqual(idle.queue.map((q) => q.turnId), ['T3'], '空闲快照如实带出留链的 T3')
-    // 下次 sendTurn：新回合先跑，遗留 pending 随后恢复消费（FIFO 语义保持）
+    assert.equal(idle.queuePaused, true, '队列显式暂停（旧：隐式「留链待下次 sendTurn」）')
+    // 新消息不插队：入队尾、保持暂停
     const r4 = await send(env, '四')
     assert.equal(r4.turnId, 'T4')
-    const e4 = await waitForTurnEnd(env, 'T4')
+    assert.equal(r4.steer, true, '有未闭合排队回合 → 入队（不越过 T3 直接开跑）')
+    await new Promise((r) => setTimeout(r, 60))
+    assert.deepEqual(env.calls, ['T1', 'T2'], '未显式继续：新消息不自跑')
+    assert.deepEqual(transitions(env), ['T1', 'T2', null], '停止后无新活动回合')
+    // 显式继续：按落链序 T3 → T4
+    const resumed = (await env.svc.dispatch('turn:resume', { workspaceId: env.ws.id, sessionId: env.sess.sessionId })) as {
+      ok: boolean
+      resumed: number
+    }
+    assert.deepEqual(resumed, { ok: true, resumed: 2 })
     const e3 = await waitForTurnEnd(env, 'T3')
-    assert.ok(e4.seq < e3.seq, '新回合先收口，遗留 pending 随后')
-    assert.deepEqual(env.calls, ['T1', 'T2', 'T4', 'T3'])
-    assert.deepEqual(transitions(env), ['T1', 'T2', null, 'T4', 'T3', null])
-    assert.deepEqual((await waitForIdle(env)).queue, [])
+    const e4 = await waitForTurnEnd(env, 'T4')
+    assert.ok(e3.seq < e4.seq, '恢复消费顺序 = 落链序（T3 先于 T4）')
+    assert.deepEqual(env.calls, ['T1', 'T2', 'T3', 'T4'], '每回合恰执行一次')
+    assert.deepEqual(transitions(env), ['T1', 'T2', null, 'T3', 'T4', null], '继续后 T3→T4→空闲（相邻回合之间无假 idle）')
+    const done = await waitForIdle(env)
+    assert.deepEqual(done.queue, [])
+    assert.equal(done.queuePaused, false, '队列排空后暂停位清除')
   } finally {
     env.svc.dispose()
   }
@@ -266,8 +290,9 @@ async function waitUntil(fn: () => boolean, what: string, timeoutMs = 6000): Pro
   }
 }
 
-test('S-05 泵：收口回调内发起的停止同样终止续跑（停止 = 中断当前 turn + 停止续跑）', async () => {
-  // 模拟「用户恰在 T1 收口瞬间点停止」：停止请求落在收口回调里（T1 已结束、T2 尚未开始）
+test('S-05 泵（0.24.0 / ZS-1 语义变更登记）：收口回调内发起的停止同样暂停队列；新消息入队尾保持暂停，「入队并继续」后按落链序消费', async () => {
+  // 模拟「用户恰在 T1 收口瞬间点停止」：停止请求落在收口回调里（T1 已结束、T2 尚未开始——busy 已为
+  // false 但回合链仍在途）。旧断言：下次 sendTurn 的新回合先跑，遗留 pending 随后
   const env = makeHandleEnv({ onTurnClosed: (h, n) => { if (n === 1) h.abortTurn() } })
   try {
     env.h.sendTurn('一') // T1 挂起
@@ -280,11 +305,25 @@ test('S-05 泵：收口回调内发起的停止同样终止续跑（停止 = 中
     const last = env.snapshots.at(-1)!
     assert.equal(last.activeTurnId, null)
     assert.deepEqual(last.queue.map((q) => q.turnId), ['T2', 'T3'], 'pending 留链')
-    // 下次 sendTurn 恢复：新回合先跑，遗留随后
-    env.h.sendTurn('四')
-    await waitUntil(() => ['T4', 'T2', 'T3'].every((t) => env.h.log.events.some((e) => e.kind === 'turnEnd' && e.turnId === t)), '遗留消费')
-    assert.deepEqual(env.calls, ['T1', 'T4', 'T2', 'T3'])
+    assert.equal(last.queuePaused, true, '收口间隙里的停止同样暂停队列（回合链仍在途）')
+    // 缺省入队 = 入队尾 + 保持暂停
+    const r4 = env.h.sendTurn('四')
+    assert.equal(r4.turnId, 'T4')
+    assert.equal(r4.steer, true, '有未闭合排队回合 → 入队（不插队）')
+    await new Promise((r) => setTimeout(r, 30))
+    assert.deepEqual(env.calls, ['T1'], '未显式继续：新消息不自跑')
+    // 「入队并继续」：入队尾 + 解除暂停 → 按落链序 T2 → T3 → T4 → T5
+    assert.equal(env.h.sendTurn('五', { resumeQueue: true }).steer, true)
+    await waitUntil(
+      () => ['T2', 'T3', 'T4', 'T5'].every((t) => env.h.log.events.some((e) => e.kind === 'turnEnd' && e.turnId === t)),
+      '恢复消费',
+    )
+    assert.deepEqual(env.calls, ['T1', 'T2', 'T3', 'T4', 'T5'], '恢复消费顺序 = 落链序（FIFO）')
     assert.equal(env.h.busy, false)
+    const done = env.snapshots.at(-1)!
+    assert.equal(done.phase, 'idle')
+    assert.deepEqual(done.queue, [])
+    assert.equal(done.queuePaused, false)
   } finally {
     env.h.close()
   }
@@ -317,7 +356,8 @@ test('S-05 泵：收口间隙里先行开始的新回合不被当成排队重复
   }
 })
 
-test('S-05 泵：内核之外的异常路径（turnEnd 未能落链）→ 停止接续、pending 留链、lastFault 快照；恢复后照常消费', async () => {
+test('S-05 泵（0.24.0 / ZS-1 语义变更登记）：内核之外的异常路径（turnEnd 未能落链）→ 停止接续 + 队列暂停、pending 留链、lastFault 快照；显式继续后按落链序消费', async () => {
+  // 旧断言（≤0.23.1）：盘面恢复后 sendTurn 的新回合 T4 先跑，T1/T2/T3 随后（新回合越过未闭合回合先跑）
   const env = makeHandleEnv()
   try {
     env.h.sendTurn('一') // T1 挂起
@@ -339,20 +379,26 @@ test('S-05 泵：内核之外的异常路径（turnEnd 未能落链）→ 停止
     const last = env.snapshots.at(-1)!
     assert.equal(last.activeTurnId, null, '故障态不冒充运行中')
     assert.equal(last.phase, 'faulted')
-    // 故障回合自身无 turnEnd = 仍是「未闭合 user」→ 如实出现在队列头部（与下方「恢复后被
+    // 故障回合自身无 turnEnd = 仍是「未闭合 user」→ 如实出现在队列头部（与下方「继续后被
     // 重新消费」同口径——快照不粉饰）；其后是未发起的 T2、T3
     assert.deepEqual(last.queue.map((q) => q.turnId), ['T1', 'T2', 'T3'], 'pending 留链（含未闭合的故障回合）')
+    assert.equal(last.queuePaused, true, '0.24.0：故障后队列暂停——不自行重跑')
     assert.ok(env.snapshots.length >= 2, '故障 = 快照变更点（已推送）')
-    // 盘面恢复后的既有口径：turnEnd 未落链的 T1 仍是「未闭合 user」——下次 sendTurn 收口后，
-    // 泵按 pending 把 T1 与 T2、T3 一并重新消费（R-v03-1「停止续跑留待下次 sendTurn」的
-    // 落地形态）。盘面故障下 store 多半已 fail-fast，此路径的现实意义是「不悬挂、可续写」
+    // 盘面恢复后（0.24.0）：新消息入队尾、保持暂停；显式继续后泵按落链序把 T1 与 T2、T3、T4 一并
+    // 重新消费（turnEnd 未落链的 T1 仍是「未闭合 user」——队列头部）。盘面故障下 store 多半已
+    // fail-fast，此路径的现实意义是「不悬挂、可续写」
     log.append = orig
-    env.h.sendTurn('四')
+    const r4 = env.h.sendTurn('四')
+    assert.equal(r4.steer, true, '有未闭合回合 → 入队尾')
+    await new Promise((r) => setTimeout(r, 30))
+    assert.deepEqual(env.calls, ['T1'], '故障后不自行重跑')
+    assert.deepEqual(env.h.resumeQueue(), { resumed: 4 })
     await waitUntil(() => ['T4', 'T1', 'T2', 'T3'].every((t) => env.h.log.events.some((e) => e.kind === 'turnEnd' && e.turnId === t)), '恢复消费')
-    assert.deepEqual(env.calls, ['T1', 'T4', 'T1', 'T2', 'T3'])
+    assert.deepEqual(env.calls, ['T1', 'T1', 'T2', 'T3', 'T4'], '落链序：故障回合先行重跑，其后 T2、T3、T4')
     assert.equal(env.h.lastFault, null, '下回合开始清除故障')
     assert.equal(env.snapshots.at(-1)!.phase, 'idle')
     assert.deepEqual(env.snapshots.at(-1)!.queue, [], '队列（含重新消费的 T1）排空')
+    assert.equal(env.snapshots.at(-1)!.queuePaused, false)
   } finally {
     env.h.close()
   }

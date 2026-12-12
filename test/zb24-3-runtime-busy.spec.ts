@@ -122,7 +122,13 @@ test('S-06 静态门：App.tsx 忙态唯一写权 = 运行时快照（turnEnd �
 test('S-06 静态门：宿主侧——装配单点与泵（递归 drain + 轮询退役；回包携带快照）', () => {
   const handle = readFileSync(join(import.meta.dirname, '..', 'src', 'host-core', 'session-handle.ts'), 'utf8')
   assert.doesNotMatch(handle, /drainPending\(\)|setInterval\(/, '轮询 drain 应已退役（单异步 FIFO 泵 await 到收口）')
-  assert.match(handle, /private async pump\(\): Promise<void>/, 'FIFO 泵在册')
+  // 0.24.0（ZS-1）：emitOnIdle——泵由【继续队列】/ 空闲入队自起跑时补收尾快照（executeTurn 路径传 false 防双推）
+  assert.match(handle, /private async pump\(emitOnIdle = true\): Promise<void>/, 'FIFO 泵在册')
+  // 0.24.0（ZS-1）：泵的接续闸门 = 暂停位，且仅此一个。内核停止旗标（abort.aborted）只属正在运行的
+  // 回合——拿它当队列闸门会让「停止后、收口前点继续」悬挂在泵首行（zb28 ZS-1f 的缺陷形态）
+  assert.match(handle, /if \(this\.queuePaused\) return/, '泵受暂停位门控')
+  assert.doesNotMatch(handle, /while \(!this\.abort\.aborted\)/, '泵不得再受内核停止旗标门控')
+  assert.match(handle, /this\.abort\.aborted = false \/\/ 被停止的回合已收口/, '轮到的排队回合从干净旗标起跑')
   // 普通回合与排队回合共用同一装配函数：sendTurn 直调一次 + 泵内经内核 prepare 钩子一次
   assert.equal((handle.match(/this\.prepareTurn\(/g) ?? []).length, 2, 'prepareTurn 恰两个调用点（普通回合 / 排队回合）')
   assert.match(handle, /runTurnAndClose\(next\.turnId, \(\) => this\.prepareTurn\(text, memoryInject\)\)/, '排队回合经内核 runTurn.prepare 钩子装配')

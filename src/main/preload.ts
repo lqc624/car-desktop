@@ -27,16 +27,27 @@ const bridge: CarBridge = {
   // C8（AD-3）：afterSeq 提供时 = 游标增量装载（渲染层投影缓存——首装全量）
   openSession: (workspaceId, sessionId, afterSeq) =>
     ipcRenderer.invoke(IpcChannel.SessionOpen, { workspaceId, sessionId, ...(afterSeq != null ? { afterSeq } : {}) }),
-  sendTurn: (workspaceId, sessionId, text, memoryInject, retryOf) =>
+  sendTurn: (workspaceId, sessionId, text, memoryInject, retryOf, resumeQueue) =>
     ipcRenderer.invoke(IpcChannel.TurnSend, {
       workspaceId,
       sessionId,
       text,
       ...(memoryInject !== undefined ? { memoryInject } : {}),
       ...(retryOf ? { retryOf } : {}), // 1.27.4/0.23.0（S-10）：重发为新回合（retryOf 锚点）
+      ...(resumeQueue ? { resumeQueue: true } : {}), // 0.24.0（ZS-1）：入队并继续
     }),
   abortTurn: (workspaceId, sessionId, expectedTurnId) =>
     ipcRenderer.invoke(IpcChannel.TurnAbort, { workspaceId, sessionId, ...(expectedTurnId ? { expectedTurnId } : {}) }),
+  /** 0.24.0（ZS-1）：继续已暂停的排队队列 */
+  turnResume: (workspaceId, sessionId) => ipcRenderer.invoke(IpcChannel.TurnResume, { workspaceId, sessionId }),
+  /** 0.24.0（ZS-2）：撤回从未派发的排队消息（reason ≤500 字符——审计面可选附注） */
+  turnRetract: (workspaceId, sessionId, turnId, reason) =>
+    ipcRenderer.invoke(IpcChannel.TurnRetract, {
+      workspaceId,
+      sessionId,
+      turnId,
+      ...(typeof reason === 'string' && reason.trim() ? { reason: reason.slice(0, 500) } : {}),
+    }),
   /** Z-7（D-V12-2）：FileViewer 反向感知上报（渲染层 → main 单向；main 持态防抖写 viewer-state.json） */
   fileviewerReport: (state) => ipcRenderer.invoke(IpcChannel.FileviewerReport, state),
   /** Z-1（0.13.0 / D-Z13-3）：会话内分叉（upToSeq 缺省 = 整链——宿主侧派生） */

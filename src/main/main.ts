@@ -346,6 +346,13 @@ function registerIpc(): void {
   ipcMain.handle(IpcChannel.TurnAbort, (_event, payload: { workspaceId: string; sessionId: string; expectedTurnId?: string }) =>
     callHost(IpcChannel.TurnAbort, payload),
   )
+  // 0.24.0（ZS-1 / ZS-2）：队列继续 / 排队消息撤回——载荷原样转宿主（校验在宿主单点）
+  ipcMain.handle(IpcChannel.TurnResume, (_event, payload: { workspaceId: string; sessionId: string }) =>
+    callHost(IpcChannel.TurnResume, payload),
+  )
+  ipcMain.handle(IpcChannel.TurnRetract, (_event, payload: { workspaceId: string; sessionId: string; turnId: string; reason?: string }) =>
+    callHost(IpcChannel.TurnRetract, payload),
+  )
   ipcMain.handle(
     IpcChannel.AuthzRespond,
     (_event, payload: { workspaceId: string; sessionId: string; requestId: string; decision: 'once' | 'session' | 'deny' }) =>

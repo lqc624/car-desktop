@@ -32,6 +32,13 @@ export const IpcChannel = {
   TurnSend: 'turn:send',
   /** 中断在途 turn（内核 abort 收口 + 未派发调用补记成对事件） */
   TurnAbort: 'turn:abort',
+  /** 0.24.0（ZS-1）：继续已暂停的排队队列（停止 / 内核 error 收口后不再自动续跑——显式续跑） */
+  TurnResume: 'turn:resume',
+  /**
+   * 0.24.0（ZS-2）：撤回一条从未派发的排队消息（内核 1.27.6 retractQueuedTurn 唯一写入点——
+   * 该输入不执行且不进后续任何模型请求；钉旧内核 = 显式不可用）
+   */
+  TurnRetract: 'turn:retract',
   /** 授权门响应（once = 批准本次 / session = 会话内始终允许 / deny = 拒绝；0.12.0 note 附注随决策落链） */
   AuthzRespond: 'authz:respond',
   /** v0.20.0 提问窗口作答（ask_user 工具——逐问 selected/other/note 回给模型） */
@@ -486,6 +493,12 @@ export interface SessionRuntimeState {
   activeSince: number | null
   /** 引导排队（未执行的已落链 user 消息——FIFO 序） */
   queue: Array<{ turnId: string; seq: number; enqueuedAt: number }>
+  /**
+   * 0.24.0（ZS-1）：队列暂停位——用户停止或内核 error 收口后置位，排队回合不再自动续跑；
+   * 【继续队列】（turn:resume）或「入队并继续」（turn:send resumeQueue）解除；队列为空恒 false。
+   * 旧宿主缺省键 = 不暂停（向后兼容）。仅在有排队回合时为真——渲染层横幅显隐直接消费。
+   */
+  queuePaused?: boolean
   /** 在途授权卡（含子链卡——sessionId 为其展示所在的父会话） */
   pendingAuthz: AuthzPendingPush[]
   /** 在途提问卡 */
@@ -1319,10 +1332,29 @@ export interface CarBridge {
   listSessions(workspaceId: string): Promise<SessionInfo[]>
   /** C8（AD-3）：afterSeq 提供时 = 仅装载 seq > afterSeq 增量段（渲染层持投影缓存游标——首装全量） */
   openSession(workspaceId: string, sessionId: string, afterSeq?: number): Promise<SessionOpenResult>
-  /** 1.27.4/0.23.0（S-10）：retryOf = 重发为新回合（来源回合锚点——宿主校验 interrupted 态） */
-  sendTurn(workspaceId: string, sessionId: string, text: string, memoryInject?: boolean, retryOf?: { turnId: string; seq: number }): Promise<TurnSendResult>
+  /**
+   * 1.27.4/0.23.0（S-10）：retryOf = 重发为新回合（来源回合锚点——宿主校验来源收口态）。
+   * 0.24.0（ZS-1）：resumeQueue = 队列处于暂停态时「入队并继续」（解除暂停并按落链序续跑）；
+   * 缺省 = 入队后保持暂停（渲染层先给确认——不静默清空、不静默续跑）。
+   * 0.24.0（ZS-3）：retryOf 校验扩展——来源回合须为 interrupted / error / max-tokens 收口。
+   */
+  sendTurn(
+    workspaceId: string,
+    sessionId: string,
+    text: string,
+    memoryInject?: boolean,
+    retryOf?: { turnId: string; seq: number },
+    resumeQueue?: boolean,
+  ): Promise<TurnSendResult>
   /** 0.23.0（S-01）：expectedTurnId = 渲染层推断的运行中回合；settled = 宿主锚定裁决（aborted/alreadySettled/activeChanged） */
   abortTurn(workspaceId: string, sessionId: string, expectedTurnId?: string): Promise<{ ok: boolean; settled: 'aborted' | 'alreadySettled' | 'activeChanged' }>
+  /** 0.24.0（ZS-1）：继续已暂停的队列——resumed = 本次续跑的排队回合数（执行中调用只解除暂停，收口后自然接续） */
+  turnResume(workspaceId: string, sessionId: string): Promise<{ ok: true; resumed: number }>
+  /**
+   * 0.24.0（ZS-2）：撤回一条从未派发的排队消息（seq = 被撤回 user 事件锚点）。失败 = 内核校验原码透传
+   * （CAR-E-RETRACT-NOTFOUND / -CLOSED / -DISPATCHED / -DUPLICATE / -COMPACTED）或钉旧内核不可用。
+   */
+  turnRetract(workspaceId: string, sessionId: string, turnId: string, reason?: string): Promise<{ ok: true; retracted: true; seq: number }>
   /** Z-7（D-V12-2）：FileViewer 反向感知上报（渲染层 → main 单向；main 持态防抖写 viewer-state.json） */
   fileviewerReport(state: ViewerStateDTO): Promise<{ ok: boolean }>
   respondAuthz(workspaceId: string, sessionId: string, requestId: string, decision: AuthzDecisionInput, note?: string): Promise<{ outcome: string }>

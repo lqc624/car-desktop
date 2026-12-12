@@ -6,8 +6,9 @@
  *    **busy 分流替换 CAR-E-DESKTOP throw**（执行中输入框保持可用的宿主语义）；
  *  - FIFO 续跑：当前 turn 收口后 pending 逐条自动消费（引导 turnId 的 turnEnd 到达 +
  *    消费顺序 = 发出顺序 + 引导正文进消费 turn 投影——echo 模型回显验证）；
- *  - 停止语义：abort = 中断当前 turn + 停止续跑（pending 留链不删）→ 下次 sendTurn 收口后
- *    遗留 pending 恢复消费（FIFO 顺序保持）；
+ *  - 停止语义（0.24.0 / ZS-1 语义变更登记）：abort = 中断当前 turn + **暂停队列**（pending 留链不删）
+ *    → 只经显式【继续队列】恢复消费；其间新消息入队尾不插队（旧：pending 留链、下次 sendTurn 的新回合
+ *    先跑、遗留随后——新回合越过排队消息，其请求里夹着这条未答引导；详见 zb28）；
  *  - resume recover（R-8 桌面接入）：跨运行重建时未闭合 turn（含消费前崩溃的引导事件）
  *    补记 turnEnd=interrupted（内核恢复层真跑）。
  */
@@ -118,10 +119,13 @@ test('S6S-1 引导发出 + FIFO 续跑：busy 分流 steer:true + 收口后自�
   }
 })
 
-test('S6S-2 停止语义：abort = 中断当前 turn + 停止续跑（pending 留链）→ 下次 sendTurn 收口后恢复消费', async () => {
+test('S6S-2 停止语义（0.24.0 / ZS-1 语义变更登记）：abort = 中断当前 turn + 暂停队列（pending 留链）→ 新消息入队尾不插队，显式继续后引导先于新消息执行', async () => {
+  // 旧断言（≤0.23.1）：下次 sendTurn 的新回合先收口、遗留引导 pending 随后——即新回合越过排队消息
+  // 先跑的插队形态（其请求里还夹着这条未答引导），0.24.0 按用户裁决 ZS-1 改为「入队尾 + 暂停 + 显式继续」
   const env = await makeEnv(400)
   try {
     const r1 = (await env.svc.dispatch('turn:send', { workspaceId: env.ws.id, sessionId: env.sess.sessionId, text: '第一问' })) as { turnId: string }
+    assert.equal(r1.turnId, 'T1')
     await new Promise((r) => setTimeout(r, 150)) // delay 窗口内
     await env.svc.dispatch('turn:send', { workspaceId: env.ws.id, sessionId: env.sess.sessionId, text: '引导（将被停止搁置）' })
     await env.svc.dispatch('turn:abort', { workspaceId: env.ws.id, sessionId: env.sess.sessionId })
@@ -132,13 +136,20 @@ test('S6S-2 停止语义：abort = 中断当前 turn + 停止续跑（pending �
     await new Promise((r) => setTimeout(r, 500))
     assert.equal(eventsOf(env).some((e) => e.kind === 'turnEnd' && e.turnId === 'T2'), false, 'abort 后不自动续跑（pending 留链）')
     assert.equal(eventsOf(env).some((e) => e.kind === 'user' && e.turnId === 'T2'), true, '引导 user 事件保留（不静默吞）')
-    // 下次 sendTurn：新 turn 收口后遗留 pending 恢复消费（FIFO）
-    const r4 = (await env.svc.dispatch('turn:send', { workspaceId: env.ws.id, sessionId: env.sess.sessionId, text: '新消息' })) as { turnId: string }
+    // 下次 sendTurn（0.24.0）：有未闭合引导 → 新消息入队尾，不越过它直接开跑；队列保持暂停
+    const r4 = (await env.svc.dispatch('turn:send', { workspaceId: env.ws.id, sessionId: env.sess.sessionId, text: '新消息' })) as { turnId: string; steer?: boolean }
+    assert.equal(r4.turnId, 'T3')
+    assert.equal(r4.steer, true, '新消息入队尾（旧：T2 之前的引导被越过，新回合直接开跑）')
+    await new Promise((r) => setTimeout(r, 500))
+    assert.equal(eventsOf(env).some((e) => e.kind === 'turnEnd' && e.turnId === 'T3'), false, '队列暂停期间新消息不自跑')
+    // 显式继续：恢复消费顺序 = 落链序——引导 T2 先收口，新消息 T3 随后
+    await env.svc.dispatch('turn:resume', { workspaceId: env.ws.id, sessionId: env.sess.sessionId })
     await waitForTurnEnd(env, r4.turnId)
     await waitForTurnEnd(env, 'T2')
     const r4End = eventsOf(env).find((e) => e.kind === 'turnEnd' && e.turnId === r4.turnId)!
     const t2End = eventsOf(env).find((e) => e.kind === 'turnEnd' && e.turnId === 'T2')!
-    assert.ok(r4End.seq < t2End.seq, '恢复消费顺序：新 turn 先收口，遗留 pending 随后（FIFO 语义保持）')
+    assert.ok(t2End.seq < r4End.seq, '恢复消费顺序：引导先、新消息后（落链序——任何回合执行时它之前的排队已闭合）')
+    assert.equal(eventsOf(env).filter((e) => e.kind === 'turnEnd' && e.turnId === 'T2').length, 1, '引导恰消费一次')
   } finally {
     env.svc.closeAll?.()
   }

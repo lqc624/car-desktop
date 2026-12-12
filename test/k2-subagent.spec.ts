@@ -548,10 +548,11 @@ test('K2/K3: seam 门禁——1.16.0 运行时符号面无 subagent 加法（版
   const probe = probeSeam()
   // 0.23.0 批 D（S-08）：1.27.4 加法 +pairToolCalls（调用代次配对器出面——投影 / 恢复 / 结算 /
   // 压缩 / 桌面链盘对账共用；runTurn.prepare 钩子为类型面加法零符号）。1.27.5（D-A2d 响应组
-  // 归并）零符号加法、计数 50 不变。版本号在发版提交 bump 前仍读旧版（本地待发版构建）——
-  // 三态皆合法，bump 后随 dep 升钉收敛。
-  assert.match(probe.seamVersion, /^1\.27\.[345]$/, `seam 版本应为 1.27.3/1.27.4/1.27.5（三态），实际 ${probe.seamVersion}`)
-  assert.equal(probe.symbolCount, 50, '运行时符号计数与基线一致（1.27.4 +pairToolCalls——seam 只增不删；发布内核 1.27.3 上为 49：dep 钉 1.27.4 后转绿）')
+  // 归并）零符号加法、计数 50 不变。0.24.0 批 A（ZS-2）：1.27.6 加法 +retractQueuedTurn（排队
+  // 消息撤回唯一写入点）→ 51。版本号在发版提交 bump 前仍读旧版（本地待发版构建 / 覆盖态）——
+  // 四态皆合法，bump 后随 dep 升钉收敛。
+  assert.match(probe.seamVersion, /^1\.27\.[3456]$/, `seam 版本应为 1.27.3/1.27.4/1.27.5/1.27.6（四态），实际 ${probe.seamVersion}`)
+  assert.equal(probe.symbolCount, 51, '运行时符号计数与基线一致（1.27.4 +pairToolCalls、1.27.6 +retractQueuedTurn——seam 只增不删；发布内核 1.27.3 / 1.27.5 上为 49 / 50：dep 钉 1.27.6 后转绿）')
   assert.ok(
     !probe.symbols.some((s) => /subagent/i.test(s)),
     'seam 无 subagent* 运行时符号（编排 = 宿主侧组合；若此处红 = 内核加了法但未走发布纪律）',

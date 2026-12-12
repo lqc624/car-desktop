@@ -7,8 +7,10 @@
  * 新形态：
  *  - 恢复报告 +notExecutedTurns（内核 recoverInterrupted 补记前保留未闭合输入清单；turn/dispatch
  *    叙事由宿主调度侧落链——model_visible=0；旧链 dispatched='unknown' 不猜）；
- *  - 重发 = turn:send +retryOf（宿主校验来源回合在链且为 interrupted 态，fail-visible）→ 新 turnId
+ *  - 重发 = turn:send +retryOf（宿主校验来源回合在链且收口态可重发，fail-visible）→ 新 turnId
  *    + `turn/retry` 叙事（retryOfTurnId/retryOfSeq）锚定来源；原 interrupted 链不改写（append-only）；
+ *    可重发收口态：interrupted（恢复报告重发面）+ 0.24.0 / ZS-3 起 error（含 max-steps）/ max-tokens
+ *    （失败块【重发为新回合】——zb28 ZS-3a/3b）；completed / aborted 仍拒；
  *  - busy 时重发 = 引导排队（叙事先于排队 user 落链，FIFO 消费）；**默认不自动重跑**（渲染层静态门
  *    锁定：重发只能由按钮显式触发）。
  *
@@ -146,7 +148,7 @@ test('S-10 E2E：恢复报告未执行清单 + 重发为新回合（turn/retry �
   }
 })
 
-test('S-10 校验：重发目标不在链 / 非 interrupted 态 / retryOf 形态非法 = fail-visible 零落链', async () => {
+test('S-10 校验：重发目标不在链 / 非可重发收口态 / retryOf 形态非法 = fail-visible 零落链', async () => {
   const root = tmpDir('ws')
   writeFileSync(join(root, 'car.config.ts'), "export default { llm: { baseUrl: 'http://127.0.0.1:9', model: 'test-model' } }\n", 'utf8')
   const svc = createHostService({ userDataDir: tmpDir('ud'), modelFnOverride: () => async () => ({ stopReason: 'stop', text: 'ok' }) })
@@ -164,9 +166,10 @@ test('S-10 校验：重发目标不在链 / 非 interrupted 态 / retryOf 形态
       () => svc.dispatch('turn:send', { workspaceId: ws.id, sessionId: sess.sessionId, text: 'x', retryOf: { turnId: 'T99', seq: 0 } }),
       /重发目标回合不存在/,
     )
+    // 0.24.0 / ZS-3：拒绝文案随白名单扩展改写（interrupted / error / max-tokens 可重发）——completed 仍拒
     await assert.rejects(
       () => svc.dispatch('turn:send', { workspaceId: ws.id, sessionId: sess.sessionId, text: 'x', retryOf: { turnId: 'T1', seq: 0 } }),
-      /非中断态/,
+      /重发目标回合不可重发（T1 reason=completed）——仅 interrupted \/ error \/ max-tokens 收口的回合可重发/,
       'completed 回合不可重发',
     )
     await assert.rejects(

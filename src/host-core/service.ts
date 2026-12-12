@@ -76,6 +76,7 @@ import { createHotReloadStore } from './hotReloadStore.ts'
 import { listCapabilities, writeCapability, editCapability, deleteCapability, loadCapability, type CapabilityEntry } from './capabilities.ts'
 import { skillMdToCapability } from './skill-import.ts'
 import { warmCarConfig, loadCarConfig, mergeLlmConfig, type LlmAdapter, type RoutingDecision } from '@lqc123qwe/car-runtime'
+import { retractDoctorRow } from './turnRetract.ts'
 import { MODEL_META, resolveModelMeta } from './modelMeta.ts'
 import { runDoctor, summarizeRecentFailures, summarizeRecentSettlements, summarizeChainDiskRecon, type TurnEndLite, type DoctorRow } from './doctor.ts'
 import { collectChainDiskReconAcross } from './reconciliation.ts'
@@ -1501,6 +1502,8 @@ export function createHostService(opts: HostServiceOptions): HostService {
           ...(failureRow ? [failureRow] : []),
           ...(settlementRowResult ? [settlementRowResult] : []),
           ...(reconRow ? [reconRow] : []),
+          // 0.24.0（ZS-2）：排队消息撤回在位性——钉旧内核（< 1.27.6）= 红行如实陈述（禁静默可用）
+          retractDoctorRow(),
         ]
         return { rows }
       }
@@ -1710,6 +1713,8 @@ export function createHostService(opts: HostServiceOptions): HostService {
         const sent = handle.sendTurn(text, {
           memoryInject: p.memoryInject === true,
           ...(retryOf !== undefined ? { retryOf: retryOf as { turnId: string; seq: number } } : {}),
+          // 0.24.0（ZS-1）：「入队并继续」——队列暂停态下发送时解除暂停并按落链序续跑（缺省 = 保持暂停）
+          resumeQueue: p.resumeQueue === true,
         })
         return { ...sent, runtime: runtimeSnapshotOf(handle) }
       }
@@ -1718,6 +1723,18 @@ export function createHostService(opts: HostServiceOptions): HostService {
         // 0.23.0（S-01/#3）：期望回合锚定（expectedTurnId 给出且与当前活动回合不符 → 不误停新回合）
         const settled = handle.abortTurn(typeof p.expectedTurnId === 'string' && p.expectedTurnId ? p.expectedTurnId : undefined)
         return { ok: true, settled }
+      }
+      // 0.24.0（ZS-1 / ZS-2）：队列继续 / 排队消息撤回——校验与语义单点在句柄（撤回写入点在内核）
+      case IpcChannel.TurnResume: {
+        const handle = requireAliveHandle(requireString(p.workspaceId, 'workspaceId'), requireString(p.sessionId, 'sessionId'))
+        return { ok: true, ...handle.resumeQueue() }
+      }
+      case IpcChannel.TurnRetract: {
+        const handle = requireAliveHandle(requireString(p.workspaceId, 'workspaceId'), requireString(p.sessionId, 'sessionId'))
+        const turnId = requireString(p.turnId, 'turnId')
+        // reason 可选（≤500 字符 trim——审计面附注；非串 / 空串 = 不带）
+        const rawReason = typeof p.reason === 'string' ? p.reason.trim().slice(0, 500) : ''
+        return { ok: true, retracted: true, seq: handle.retractQueuedTurn(turnId, rawReason || undefined).seq }
       }
       case IpcChannel.AuthzRespond: {
         const requestId = requireString(p.requestId, 'requestId')

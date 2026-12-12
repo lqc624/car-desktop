@@ -15,7 +15,8 @@
  *    普通回合逐键等价；入队时刻零装配；
  *  - 当前回合不受后续排队污染：入队之后的后续请求体不含排队 user / 任何新注入行；
  *  - 发送选项冻结：逐条按入队时刻的 memoryInject 消费；
- *  - 装配失败 = 正常 error 收口（零模型调用、settlement 在场、后续排队照常接续）。
+ *  - 装配失败 = 正常 error 收口（零模型调用、settlement 在场）。后续排队的去向 0.24.0 / ZS-1 起为
+ *    **队列暂停**（语义变更登记：旧 = 后续排队照常接续逐条烧完）；显式继续后下一条各自装配、各自成败。
  *
  * 内核面依赖 runTurn.prepare（1.27.4）——发布内核 1.27.3 上「装配失败收口」等断言内核侧
  * 行为的用例为红，dep 钉新版后转绿。
@@ -282,7 +283,9 @@ test('S-05-3 发送选项冻结：逐条按入队时刻的 memoryInject 消费�
   }
 })
 
-test('S-05-4 装配失败 = 正常 error 收口：排队回合附件读取失败 → turnEnd error + stage prepare，后续排队照常接续', async () => {
+test('S-05-4 装配失败 = 正常 error 收口：排队回合附件读取失败 → turnEnd error + stage prepare，队列暂停；显式继续后下一条各自装配', async () => {
+  // 0.24.0 / ZS-1 语义变更登记：旧断言 = T2 失败后 T3「照常接续」、同样 error 收口（队列逐条烧完）；
+  // 现 = error 收口即暂停队列，T3 留待显式【继续队列】——续跑后仍各自装配、各自成败（原判据保留）
   const env = await boot(makeEnv({ holdTurn: 'T1' }))
   try {
     const notes = join(env.root, 'notes.txt')
@@ -311,20 +314,31 @@ test('S-05-4 装配失败 = 正常 error 收口：排队回合附件读取失败
       eventsOf(env).some((e) => e.turnId === 'T2' && e.kind === 'system' && (e.payload as { type?: string } | null)?.type === 'settlement'),
       'settlement 回执在场（正常收口序）',
     )
-    // 后续排队照常接续（内核已收口——非内核之外的异常路径）：附件仍在册且文件仍缺失 →
-    // T3 同样 fail-visible 收口（每个排队回合各自装配、各自成败，不因前一条失败而停摆）
+    // 0.24.0：error 收口 = 队列暂停——T3 留链不接续（同一故障多半复现，不逐条烧完）
+    await new Promise((r) => setTimeout(r, 80))
+    assert.equal(eventsOf(env).some((e) => e.kind === 'turnEnd' && e.turnId === 'T3'), false, 'T2 失败后 T3 未被接续')
+    assert.equal(env.calls.includes('T3'), false)
+    const paused = runtimePushes(env).at(-1)!
+    assert.equal(paused.activeTurnId, null, '队列暂停——空闲（非运行中）')
+    assert.equal(paused.queuePaused, true, '暂停显式下发')
+    assert.deepEqual(paused.queue.map((q) => q.turnId), ['T3'], 'T3 留链')
+    assert.equal(paused.phase, 'idle', '内核可落链的 error 不进 lastFault（故障态不冒充）')
+    // 显式继续：T3 各自装配——附件仍在册且文件仍缺失 → 同样 fail-visible 收口（每条排队各自成败）
+    const resumed = (await env.svc.dispatch('turn:resume', { workspaceId: env.ws.id, sessionId: env.sess.sessionId })) as { ok: boolean; resumed: number }
+    assert.deepEqual(resumed, { ok: true, resumed: 1 })
     const t3End = await waitForTurnEnd(env, 'T3')
     assert.equal((t3End.meta as Record<string, unknown>)['reason'], 'error')
     assert.equal((t3End.meta as Record<string, unknown>)['stage'], 'prepare')
     assert.equal(env.calls.includes('T3'), false, 'T3 同样零模型调用')
-    assert.ok(t3End.seq > t2End.seq, 'T3 在 T2 之后照常被泵接续')
-    await new Promise((r) => setTimeout(r, 80))
+    assert.ok(t3End.seq > t2End.seq, 'T3 在 T2 之后经显式继续被泵接续')
     const last = runtimePushes(env).at(-1)!
     assert.equal(last.activeTurnId, null, '队列排空后空闲')
-    assert.equal(last.phase, 'idle', '内核可落链的 error 不进 lastFault（故障态不冒充）')
+    assert.equal(last.phase, 'idle')
+    assert.equal(last.queuePaused, false, '队列已空 = 无可暂停之物')
     // 撤销失效附件后恢复：新回合正常装配执行
     await env.svc.dispatch('attachment:remove', { workspaceId: env.ws.id, sessionId: env.sess.sessionId, path: notes })
     const t4 = await send(env, '撤销附件后再问')
+    assert.equal(t4.steer, undefined, '队列已空 → 普通路径直接开跑')
     const t4End = await waitForTurnEnd(env, t4.turnId)
     assert.equal((t4End.meta as Record<string, unknown>)['reason'], 'completed', '失效附件撤销后装配恢复正常')
     assert.equal(env.calls.includes(t4.turnId), true)

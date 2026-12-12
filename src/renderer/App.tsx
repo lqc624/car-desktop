@@ -47,6 +47,8 @@ import { LineagePanel } from './LineagePanel'
 import { forkPointFromEvents, type ForkPoint } from './lineage'
 import { resolveViewerPath } from '../shared/file-preview'
 import { taskRowsFrom, formatDuration, type TaskRow } from './task-rows'
+// 0.24.0 批 A（ZS-1/2/3）：队列横幅三态 / 已撤回回合派生 / 失败回合重发数据源——纯函数（链即真值）
+import { failedTurnRetryOf, queueBannerOf, retractedTurnsOf, type QueueBanner } from './queue-rows'
 
 /**
  * S2 会话主旅程（渲染薄皮，逻辑下沉宿主——D-S2-1 事件级流式：屏幕上每个字都来自
@@ -79,14 +81,29 @@ interface ToolCard {
 const FS_TOOLS = new Set(['fs_read', 'fs_write', 'fs_delete'])
 
 type ChatItem =
-  | { kind: 'msg'; role: 'user' | 'agent'; text: string; pending?: boolean; seq?: number }
+  | { kind: 'msg'; role: 'user' | 'agent'; text: string; pending?: boolean; seq?: number; turnId?: string; retracted?: boolean }
   | { kind: 'tool'; card: ToolCard }
-  | { kind: 'line'; tone: 'dim' | 'ok' | 'warn'; text: string; subagentLink?: string; auditJump?: true; turnFailed?: true }
+  | {
+      kind: 'line'
+      tone: 'dim' | 'ok' | 'warn'
+      text: string
+      subagentLink?: string
+      auditJump?: true
+      turnFailed?: true
+      /** 0.24.0（ZS-3）：失败块动作钮数据源（仅 error 收口行——继续 / 重发为新回合 / 复制成因） */
+      failActions?: FailActions
+    }
   /** v0.20.0：turn 后思考块（开关 ON 态——折叠头计数 + 展开原文；OFF 态回 v0.9.0 chip 行） */
   | { kind: 'think'; turnId: string; text: string; chars: number; blocks: number }
 
 const fmtTok = (n: number | null): string =>
   n == null ? '—' : n >= 10000 ? (n / 1000).toFixed(1) + 'k' : String(n)
+
+/** 0.24.0（ZS-3）：失败块动作——retry = 重发为新回合的数据源（error / max-tokens 收口才有）；causeText = 成因（截断收口无成因 = null） */
+interface FailActions {
+  retry: { turnId: string; seq: number; text: string }
+  causeText: string | null
+}
 
 /** T-FV：叙事行只显文件名（路径值不打印——路径本体在链上 payload，屏面留痕同原型 sys-note 口径） */
 const baseNameOf = (p: string): string => p.split(/[\\/]/).pop() || p
@@ -208,9 +225,11 @@ function buildChatItems(events: SessionEventDTO[], runningTurnId: string | undef
   const routing: RoutingEvent[] = []
   // S6（D-S6-6）：待执行判定 = user 事件其 turnId 无 turnEnd（引导排队消息——turnEnd 到达即消隐）
   const closed = new Set(events.filter((e) => e.kind === 'turnEnd').map((e) => e.turnId))
+  // 0.24.0（ZS-2）：已撤回的排队回合不算待执行（永不执行——行面置灰标「已撤回」，动作钮不给）
+  const retracted = retractedTurnsOf(events)
   const pendingTurnIds = new Set(
     events
-      .filter((e) => e.kind === 'user' && !closed.has(e.turnId) && /^T\d+$/.test(e.turnId))
+      .filter((e) => e.kind === 'user' && !closed.has(e.turnId) && !retracted.has(e.turnId) && /^T\d+$/.test(e.turnId))
       .map((e) => e.turnId),
   )
   // 执行中的 turn 不是「排队」：运行中回合的消息不挂待执行徽标（徽标语义 = 引导排队；
@@ -224,7 +243,17 @@ function buildChatItems(events: SessionEventDTO[], runningTurnId: string | undef
     const p = (payload ?? {}) as Record<string, unknown>
     if (e.kind === 'user') {
       // 0.13.0（Z-1 / D-Z13-3）：user 行携带链 seq（fork 入口绑定链 seq 非显示序——R-3 防错位）
-      items.push({ kind: 'msg', role: 'user', text: String(payload ?? ''), pending: (pendingTurnIds.has(e.turnId) && e.turnId !== runningTurnId) || undefined, seq: e.seq })
+      // 0.24.0（ZS-2）：携带 turnId（排队行【撤回】【编辑】入口锚点）与已撤回态（置灰标——原文留链可审计）
+      const isRetracted = retracted.has(e.turnId)
+      items.push({
+        kind: 'msg',
+        role: 'user',
+        text: String(payload ?? ''),
+        pending: (pendingTurnIds.has(e.turnId) && e.turnId !== runningTurnId) || undefined,
+        seq: e.seq,
+        turnId: e.turnId,
+        ...(isRetracted ? { retracted: true } : {}),
+      })
     } else if (e.kind === 'assistant') {
       items.push({ kind: 'msg', role: 'agent', text: String(payload ?? '') })
     } else if (e.kind === 'thinking') {
@@ -308,10 +337,15 @@ function buildChatItems(events: SessionEventDTO[], runningTurnId: string | undef
       // 「turn 收口：error · 失败细类」，内核 meta.detail/userHint 不上屏——2026-12-06 真实使用反馈
       // 「会话断掉没反应」：失败行被整屏工具结果淹没，且成因不可辨）
       const failure = turnFailureView(meta)
+      // 0.24.0（ZS-3）：失败 / 截断回合动作钮数据源——error（含 max-steps）/ max-tokens 收口可【重发为新回合】
+      // （同一输入重来，原收口不改写）；【继续】恒给。非 error 行文字逐字节不变（0.23.1 纪律——只加动作区）
+      const failedTurn = failedTurnRetryOf(events, e.turnId)
+      const failActions: FailActions | undefined = failedTurn ? { retry: failedTurn, causeText: failure.cause } : undefined
       items.push({
         kind: 'line',
         tone: isError ? 'warn' : 'dim',
         ...(failure.cause !== null ? { turnFailed: true as const } : {}),
+        ...(failActions ? { failActions } : {}),
         text: failure.cause !== null
           ? `${failure.label}${kindLabel ? `：${kindLabel}` : ''} · ${failure.cause}${failure.hint ? ` · ${failure.hint}` : ''}${failure.retryable ? '（内核标注：可重试）' : ''}${abortSuffix}${usageNote}`
           : `turn 收口：${reason}${abortSuffix}${kindSuffix}${usageNote}`,
@@ -511,6 +545,14 @@ export function App() {
   const turnQueue = active.queue
   const turnStartTs = active.since
   const busy = sendInFlight || activeTurnId !== null
+  // 0.24.0（ZS-1）：队列横幅三态——暂停（停止 / 回合失败收口后，给【继续队列】入口）/ 续跑提示 / 不显。
+  // 暂停态直读快照、不看是否有活动回合：宿主在停止那一刻即推暂停快照（收口前的短暂窗口里队列
+  // 确已暂停）——横幅与发送确认条同源，保证「弹了确认 ⟺ 消息会落进暂停队列」无一侧静默。
+  // 运行时快照是队列的唯一事实源（批 C S-06）：快照缺席（只读回放会话 / 旧宿主）= 不显横幅。
+  const queueBanner: QueueBanner = queueBannerOf(runtime)
+  // 0.24.0（ZS-1）：发送前确认——队列处于暂停态时，新消息先问「入队并继续 / 先处置队列」
+  // （不静默续跑、不静默清空；值 = 待确认的输入文本——确认期间输入框清空，取消则回填）
+  const [queueConfirm, setQueueConfirm] = useState<string | null>(null)
   // 1.19.0：流式增量缓冲（发送后不空等——生成中实时上屏；assistant/turnEnd 事件收口清零）
   const [stream, setStream] = useState<StreamBuf | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -1089,8 +1131,9 @@ export function App() {
    * F-P4（0.21.1）：发文本核心（input 框 send 与任务徽标一键接回复用——busy 时宿主自动走 steer FIFO）。
    * 1.27.4/0.23.0（S-10）：retryOf 给出 = 重发为新回合（宿主落 turn/retry 叙事并校验 interrupted 态）；
    * 返回 true = 宿主已受理（回包/steer 均算）——调用方可据此清理重发列表。
+   * 0.24.0（ZS-1）：resumeQueue = 「入队并继续」（队列暂停态下发送时解除暂停并按落链序续跑）。
    */
-  const sendText = async (raw: string, retryOf?: { turnId: string; seq: number }): Promise<boolean> => {
+  const sendText = async (raw: string, retryOf?: { turnId: string; seq: number }, opts: { resumeQueue?: boolean } = {}): Promise<boolean> => {
     if (!selected || !openId || !raw.trim()) return false
     setError(null)
     const text = raw.trim()
@@ -1098,12 +1141,18 @@ export function App() {
     // 批 C（S-06）：发送在途保持——点击到回包之间忙态不落空（禁双发；回包落地即由快照接管）
     setSendInFlight(true)
     try {
-      const r = await window.car.sendTurn(target.wsId, target.sessionId, text, memoryInjectOn, retryOf)
+      const r = await window.car.sendTurn(target.wsId, target.sessionId, text, memoryInjectOn, retryOf, opts.resumeQueue === true ? true : undefined)
       // 回包自带权威快照（与推送不保序——两路同走新者胜）；已切走的会话回包不落地
       // （其运行时态随下次 session:open 重建）——发送本身已被宿主受理
       if (openRef.current?.wsId !== target.wsId || openRef.current.sessionId !== target.sessionId) return true
       if (r.runtime) applyRuntime(r.runtime)
-      if (r.steer) setStatus('引导会话，消息将被发出但模型不会中断（待当前 turn 收口后自动续跑）')
+      if (r.steer) {
+        setStatus(
+          r.runtime?.queuePaused === true
+            ? '已入队——队列处于暂停态（继续队列后才执行；也可对待执行消息逐条撤回）'
+            : '引导会话，消息将被发出但模型不会中断（排队消息按落链序在当前 turn 收口后续跑）',
+        )
+      }
       return true
     } catch (e) {
       fail(e)
@@ -1124,11 +1173,97 @@ export function App() {
     }
   }
 
-  const send = async () => {
+  const send = async (opts: { resumeQueue?: boolean } = {}) => {
     if (!selected || !openId || !input.trim()) return
     const text = input.trim()
+    // 0.24.0（ZS-1）：队列暂停态——先确认「入队并继续 / 先处置队列」（不静默续跑、不静默清空）
+    if (opts.resumeQueue !== true && queueBanner.paused) {
+      setQueueConfirm(text)
+      setInput('')
+      return
+    }
     setInput('')
-    await sendText(text)
+    setQueueConfirm(null)
+    await sendText(text, undefined, opts)
+  }
+
+  /** ZS-1：确认条——「入队并继续」（新消息入队尾 + 解除暂停：先跑完原排队消息，再跑这条） */
+  const confirmQueueSend = async (): Promise<void> => {
+    const text = queueConfirm
+    setQueueConfirm(null)
+    if (text) await sendText(text, undefined, { resumeQueue: true })
+  }
+
+  /** ZS-1：确认条——「先处置队列」（不发送：文本回填输入框，不丢） */
+  const dismissQueueConfirm = (): void => {
+    const text = queueConfirm
+    setQueueConfirm(null)
+    if (text) setInput(text)
+    setStatus('未发送——输入已回填；先处置排队消息（继续队列 / 逐条撤回）')
+  }
+
+  // 0.24.0（ZS-1）：确认条失效回收——队列不再暂停（已继续 / 已撤空）或切换会话时，待确认文本回填输入框（不丢）
+  useEffect(() => {
+    if (queueConfirm === null || queueBanner.paused) return
+    const text = queueConfirm
+    setQueueConfirm(null)
+    setInput((v) => (v.trim() ? v : text))
+  }, [queueConfirm, queueBanner.paused])
+  useEffect(() => {
+    if (queueConfirm === null) return
+    setInput((v) => (v.trim() ? v : queueConfirm))
+    setQueueConfirm(null)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 仅在会话切换时回收（队列态变化由上一 effect 承接）
+  }, [openId])
+
+  /** ZS-1：【继续队列】——解除暂停并按落链序续跑（宿主 resumeQueue：执行中只解除暂停） */
+  const resumeQueue = async (): Promise<void> => {
+    if (!selected || !openId) return
+    setError(null)
+    try {
+      const r = await window.car.turnResume(selected.id, openId)
+      setStatus(r.resumed > 0 ? `已继续队列——按落链序续跑 ${r.resumed} 条排队消息` : '队列已空——无可续跑的排队消息')
+    } catch (e) {
+      fail(e)
+    }
+  }
+
+  /** ZS-2：撤回排队消息——内核唯一写入点（不执行且不进模型上下文；原文留链，审计页可查） */
+  const retractQueued = async (turnId: string): Promise<boolean> => {
+    if (!selected || !openId) return false
+    setError(null)
+    try {
+      const r = await window.car.turnRetract(selected.id, openId, turnId)
+      setStatus(`已撤回排队消息（seq ${r.seq}）——不再执行、不进模型上下文；原文审计页可查`)
+      return true
+    } catch (e) {
+      fail(e)
+      return false
+    }
+  }
+
+  /** ZS-2：编辑排队消息 = 撤回原条 + 原文带回输入框（append-only——已落链的 user 事件不改写） */
+  const editQueued = async (turnId: string, text: string): Promise<void> => {
+    if (!(await retractQueued(turnId))) return
+    setInput(text)
+    setStatus('已撤回原排队消息——原文已带回输入框，编辑后重新发送')
+  }
+
+  /** ZS-3：失败 / 截断回合——【重发为新回合】（retryOf 锚定来源；原收口不改写；宿主校验收口态白名单） */
+  const retryFailedTurn = async (src: { turnId: string; seq: number; text: string }): Promise<void> => {
+    if (await sendText(src.text, { turnId: src.turnId, seq: src.seq })) {
+      setStatus(`已重发为新回合（retryOf ${src.turnId}）——原收口不改写`)
+    }
+  }
+
+  /** ZS-3：【复制成因】（剪贴板不可用 = 显式提示，禁静默） */
+  const copyCause = async (text: string): Promise<void> => {
+    try {
+      await navigator.clipboard.writeText(text)
+      setStatus('成因已复制到剪贴板')
+    } catch {
+      setStatus('复制失败——剪贴板不可用（成因文本可在审计页 turnEnd 事件查看）')
+    }
   }
 
   const stop = async () => {
@@ -1810,9 +1945,24 @@ export function App() {
                   ⎇ 从父会话第 {openForkPoint.upToSeq} 条消息分出（源 {openForkPoint.fromSessionId}——公共历史 = 分叉点之前；父链分叉后仍可写）
                 </div>
               )}
-              {pendingCount > 0 && (
+              {/* 0.24.0（ZS-1）：队列横幅三态——暂停（停止 / 回合失败后，给【继续队列】入口）/ 续跑提示 / 不显 */}
+              {queueBanner.show && queueBanner.paused && (
+                <div className="steer-banner queue-paused" data-testid="queue-paused-banner" role="status">
+                  队列已暂停——{queueBanner.count} 条排队消息不再自动续跑（回合被停止或失败收口）
+                  <button
+                    className="btn"
+                    data-testid="queue-resume"
+                    title="解除暂停并按落链序续跑全部排队消息（turn:resume——不重跑已收口的回合）"
+                    onClick={() => void resumeQueue()}
+                  >
+                    继续队列
+                  </button>
+                  <span className="dim">或对待执行消息逐条【撤回】【编辑】</span>
+                </div>
+              )}
+              {queueBanner.show && !queueBanner.paused && (
                 <div className="steer-banner" role="status">
-                  引导会话，消息将被发出但模型不会中断——待执行 {pendingCount} 条（当前 turn 收口后 FIFO 续跑）
+                  引导会话，消息将被发出但模型不会中断——待执行 {queueBanner.count} 条（当前 turn 收口后按落链序 FIFO 续跑）
                 </div>
               )}
               {retryableTurns.length > 0 && (
@@ -2250,10 +2400,16 @@ export function App() {
               {visibleItems.map((it, i) => {
                 if (it.kind === 'msg') {
                   return (
-                    <div key={i} className={`msg ${it.role}`}>
+                    <div key={i} className={`msg ${it.role}${it.retracted ? ' retracted' : ''}`}>
                       <div className="who">
                         {it.role === 'user' ? '我' : 'CR'}
                         {it.pending && <span className="pending-badge">待执行</span>}
+                        {/* 0.24.0（ZS-2）：已撤回的排队消息——置灰留痕（原文留链审计可查；永不执行、不进模型上下文） */}
+                        {it.retracted && (
+                          <span className="pending-badge retracted-badge" title="该排队消息已撤回：不再执行，也不进后续模型上下文（turn/retract 叙事落链；原文审计页可查）">
+                            已撤回
+                          </span>
+                        )}
                         {it.role === 'user' && it.seq !== undefined && (
                           <button
                             className="mini fork-btn"
@@ -2263,6 +2419,27 @@ export function App() {
                           >
                             ⎇ 分叉
                           </button>
+                        )}
+                        {/* 0.24.0（ZS-2）：排队中消息的动作——撤回（不执行且不进模型上下文）/ 编辑（撤回原条 + 原文回输入框） */}
+                        {it.role === 'user' && it.pending && it.turnId && (
+                          <span className="queue-ops" data-testid={`queue-ops-${it.turnId}`}>
+                            <button
+                              className="mini"
+                              data-testid={`retract-${it.turnId}`}
+                              title="撤回：这条排队消息不再执行、也不进模型上下文（turn/retract 叙事落链——原文审计页可查；已开始执行的回合不可撤回）"
+                              onClick={() => void retractQueued(it.turnId!)}
+                            >
+                              撤回
+                            </button>
+                            <button
+                              className="mini"
+                              data-testid={`edit-queued-${it.turnId}`}
+                              title="编辑：撤回原条并把原文带回输入框——改完重新发送（已落链的消息不改写）"
+                              onClick={() => void editQueued(it.turnId!, it.text)}
+                            >
+                              编辑
+                            </button>
+                          </span>
                         )}
                       </div>
                       <div className="bubble">{it.text}</div>
@@ -2307,6 +2484,33 @@ export function App() {
                 return (
                   <div key={i} className={`line ${it.tone}${it.turnFailed ? ' turn-failed' : ''}`}>
                     {it.text}
+                    {/* 0.24.0（ZS-3）：失败 / 截断回合动作——【继续】（原文「继续」交回模型接着跑）/
+                        【重发为新回合】（同一输入重来，原收口不改写）/【复制成因】 */}
+                    {it.failActions && (
+                      <div className="fail-actions" data-testid="turn-failed-actions">
+                        <button
+                          className="btn"
+                          data-testid="turn-failed-continue"
+                          title="发送「继续」——上下文保留，模型从当前进度接着跑（与手打「继续」同形态，落链可审计）"
+                          onClick={() => void sendText('继续')}
+                        >
+                          继续
+                        </button>
+                        <button
+                          className="btn"
+                          data-testid="turn-failed-retry"
+                          title={`重发为新回合：同一条输入重来（retryOf 锚定本回合 ${it.failActions.retry.turnId}；原收口不改写；排队中则按落链序执行）`}
+                          onClick={() => void retryFailedTurn(it.failActions!.retry)}
+                        >
+                          重发为新回合
+                        </button>
+                        {it.failActions.causeText && (
+                          <button className="btn" data-testid="turn-failed-copy" title="复制成因文本（排查 / 反馈用）" onClick={() => void copyCause(it.failActions!.causeText!)}>
+                            复制成因
+                          </button>
+                        )}
+                      </div>
+                    )}
                     {it.subagentLink && (
                       <button className="link-btn" onClick={() => { setAuditFocus(it.subagentLink!); setView('audit') }}>查看子链 ↗</button>
                     )}
@@ -2386,10 +2590,30 @@ export function App() {
                 ))}
               </div>
             )}
+            {/* 0.24.0（ZS-1）：发送前确认条——队列处于暂停态时新消息的去向由用户定（入队并继续 / 先处置队列）。
+                不做静默续跑（用户刚停止过）、不做静默清空（排队消息是用户发的——作废只能显式撤回） */}
+            {queueConfirm !== null && (
+              <div className="steer-banner queue-confirm" data-testid="send-queue-confirm" role="alert">
+                队列中有 {queueBanner.count} 条已暂停的排队消息——发送「{queueConfirm.slice(0, 40)}
+                {queueConfirm.length > 40 ? '…' : ''}」将排在它们之后。
+                <button className="btn primary" data-testid="send-queue-confirm-resume" title="新消息入队尾 + 解除暂停：先按落链序跑完原排队消息，再跑这条" onClick={() => void confirmQueueSend()}>
+                  入队并继续
+                </button>
+                <button className="btn" data-testid="send-queue-confirm-dismiss" title="不发送——文本回填输入框；先继续队列或逐条撤回排队消息" onClick={dismissQueueConfirm}>
+                  先处置队列
+                </button>
+              </div>
+            )}
             {/* ── S5：输入区右下聚类 [上下文圆环][模型][发送]（原型 v0.5 同构，弹层向上） ── */}
             <div className="chat-input">
               <input
-                placeholder={busy ? '引导发出：当前 turn 收口后自动续跑（不打断）…' : '给 Agent 布置任务…（Enter 发送 · @ 引用技能）'}
+                placeholder={
+                  queueBanner.paused
+                    ? '队列已暂停——发送的新消息将排在其后（发送时可选择「入队并继续」）…'
+                    : busy
+                      ? '引导发出：当前 turn 收口后按落链序续跑（不打断）…'
+                      : '给 Agent 布置任务…（Enter 发送 · @ 引用技能）'
+                }
                 value={input}
                 onChange={(e) => onInputChange(e.target.value)}
                 onKeyDown={(e) => {
@@ -2638,7 +2862,7 @@ export function App() {
                 </div>
                 {busy ? (
                   <>
-                    <button className="btn danger" onClick={() => void stop()} title="中断当前 turn（pending 引导消息不删除，收口后不再自动续跑）">
+                    <button className="btn danger" onClick={() => void stop()} title="中断当前 turn 并暂停队列（排队消息留链不丢——可【继续队列】或逐条【撤回】【编辑】；不再自动续跑）">
                       ■ 停止
                     </button>
                     <button className="btn primary send-steer" disabled={!input.trim()} onClick={() => void send()} title="引导发出（不打断当前 turn——收口后 FIFO 续跑）">
