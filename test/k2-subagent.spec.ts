@@ -550,9 +550,10 @@ test('K2/K3: seam 门禁——1.16.0 运行时符号面无 subagent 加法（版
   // 压缩 / 桌面链盘对账共用；runTurn.prepare 钩子为类型面加法零符号）。1.27.5（D-A2d 响应组
   // 归并）零符号加法、计数 50 不变。0.24.0 批 A（ZS-2）：1.27.6 加法 +retractQueuedTurn（排队
   // 消息撤回唯一写入点）→ 51；1.27.7（排队输入锚定派发点）零符号加法、计数 51 不变——两提交
-  // （7067aaf / 5678f39）并一版发（2026-12-12 裁决）。版本号在发版提交 bump 前仍读旧版（本地
-  // 待发版构建 / 覆盖态）——五态皆合法，bump 后随 dep 升钉收敛。
-  assert.match(probe.seamVersion, /^1\.27\.[34567]$/, `seam 版本应为 1.27.3/1.27.4/1.27.5/1.27.6/1.27.7（五态），实际 ${probe.seamVersion}`)
+  // （7067aaf / 5678f39）并一版发（2026-12-12 裁决）。0.25.0：1.28.0（请求时限面）零符号加法
+  // （requestTimeout 内核内部件不出面、idleMs 为适配器选项类型面）、计数 51 不变。版本号在发版
+  // 提交 bump 前仍读旧版（本地待发版构建 / 覆盖态）——六态皆合法，bump 后随 dep 升钉收敛。
+  assert.match(probe.seamVersion, /^1\.(27\.[34567]|28\.0)$/, `seam 版本应为 1.27.3/1.27.4/1.27.5/1.27.6/1.27.7/1.28.0（六态），实际 ${probe.seamVersion}`)
   assert.equal(probe.symbolCount, 51, '运行时符号计数与基线一致（1.27.4 +pairToolCalls、1.27.6 +retractQueuedTurn——seam 只增不删；发布内核 1.27.3 / 1.27.5 上为 49 / 50：dep 钉 1.27.6 后转绿）')
   assert.ok(
     !probe.symbols.some((s) => /subagent/i.test(s)),
