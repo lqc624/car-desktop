@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type {
   AuthzPendingPush,
   AuthzResolvedPush,
@@ -49,6 +49,25 @@ import { resolveViewerPath } from '../shared/file-preview'
 import { taskRowsFrom, formatDuration, type TaskRow } from './task-rows'
 // 0.24.0 批 A（ZS-1/2/3）：队列横幅三态 / 已撤回回合派生 / 失败回合重发数据源——纯函数（链即真值）
 import { failedTurnRetryOf, queueBannerOf, retractedTurnsOf, type QueueBanner } from './queue-rows'
+// 0.25.0 批 B（ZS-4 ~ ZS-8 / ZS-17②）：消息流阅读面——行模型 / 流式节流 / 行组织 / 聊天流组件（逻辑全在纯函数模块）
+import type { BashExitFact, ChatItem, FailActions, ToolCard } from './chat-items'
+import { createDeltaThrottle, type DeltaThrottle } from './stream-throttle'
+import {
+  CHAT_WINDOW_TURNS,
+  FOLLOW_BOTTOM_PX,
+  callIdOfAuthzId,
+  countTurns,
+  followInitialState,
+  followOnScroll,
+  followOnSend,
+  groupToolRuns,
+  lastSeenSeqOf,
+  newContentIndex,
+  unreadCount,
+  windowStartIndex,
+  type FollowState,
+} from './chat-flow'
+import { ChatStream, ChatTickContext, type ChatStreamActions } from './ChatStream'
 
 /**
  * S2 会话主旅程（渲染薄皮，逻辑下沉宿主——D-S2-1 事件级流式：屏幕上每个字都来自
@@ -62,48 +81,16 @@ import { failedTurnRetryOf, queueBannerOf, retractedTurnsOf, type QueueBanner } 
  */
 
 /** 1.19.0：流式增量缓冲（按 turn 归组——assistant/turnEnd 事件到达即清零该 turn） */
-/** v0.9.0：StreamBuf/applyStreamDelta/thinkingRowsFrom 迁纯函数模块（stream-thinking——可测面） */
-import { applyStreamDelta, thinkingTurnsFrom, type StreamBuf } from './stream-thinking'
+/** v0.9.0：StreamBuf/thinkingRowsFrom 迁纯函数模块（stream-thinking——可测面）；v0.20.0 thinkingTurnsFrom；
+ *  0.25.0（ZS-7）thinkingRowsForDisplay——思考行展示口径（ON 按响应轮分段 / OFF turn 级聚合原样） */
+import { thinkingRowsForDisplay, type StreamBuf } from './stream-thinking'
 import { todoRowsFrom, type TodoState } from './todo-rows'
-
-interface ToolCard {
-  callId: string
-  tool: string
-  argsPreview: string
-  /** T-FV：fs_* 工具的原始 path 参数（可点开文件查看器——相对路径由调用方按工作区 root 解析） */
-  argsPath?: string
-  authz: 'granted' | 'denied' | null
-  result: string | null
-  error: string | null
-}
 
 /** T-FV：内置文件三工具（toolcard 目标路径可点开查看器的工具面） */
 const FS_TOOLS = new Set(['fs_read', 'fs_write', 'fs_delete'])
 
-type ChatItem =
-  | { kind: 'msg'; role: 'user' | 'agent'; text: string; pending?: boolean; seq?: number; turnId?: string; retracted?: boolean }
-  | { kind: 'tool'; card: ToolCard }
-  | {
-      kind: 'line'
-      tone: 'dim' | 'ok' | 'warn'
-      text: string
-      subagentLink?: string
-      auditJump?: true
-      turnFailed?: true
-      /** 0.24.0（ZS-3）：失败块动作钮数据源（仅 error 收口行——继续 / 重发为新回合 / 复制成因） */
-      failActions?: FailActions
-    }
-  /** v0.20.0：turn 后思考块（开关 ON 态——折叠头计数 + 展开原文；OFF 态回 v0.9.0 chip 行） */
-  | { kind: 'think'; turnId: string; text: string; chars: number; blocks: number }
-
 const fmtTok = (n: number | null): string =>
   n == null ? '—' : n >= 10000 ? (n / 1000).toFixed(1) + 'k' : String(n)
-
-/** 0.24.0（ZS-3）：失败块动作——retry = 重发为新回合的数据源（error / max-tokens 收口才有）；causeText = 成因（截断收口无成因 = null） */
-interface FailActions {
-  retry: { turnId: string; seq: number; text: string }
-  causeText: string | null
-}
 
 /** T-FV：叙事行只显文件名（路径值不打印——路径本体在链上 payload，屏面留痕同原型 sys-note 口径） */
 const baseNameOf = (p: string): string => p.split(/[\\/]/).pop() || p
@@ -237,7 +224,11 @@ function buildChatItems(events: SessionEventDTO[], runningTurnId: string | undef
   // v0.9.0（D-SD4）：thinking 叙事 chip——同 turn 聚合（内核一块一事件）；v0.20.0 双态：
   // 开关 ON = 可折叠思考块（原文自链聚合——用户显式选择的展示面）；OFF = 主面零原文
   // （D-C1 掩蔽纪律面——chip 只显计数，点击跳审计页看原文）
-  const thinkRowByFirstSeq = new Map(thinkingTurnsFrom(events).map((r) => [r.firstSeq, r]))
+  // 0.25.0（ZS-7）：思考行展示口径换 thinkingRowsForDisplay——ON 按响应轮分段（每段自带耗时）/
+  // OFF 回落 turn 级聚合（thinkingTurnsFrom 同构——掩蔽态逐字节不变）
+  const thinkRowByFirstSeq = new Map(thinkingRowsForDisplay(events, showThinking).map((r) => [r.firstSeq, r]))
+  // 0.25.0（ZS-5）：bash 后台任务 → 启动它的工具卡（bash/exit 叙事后到——退出事实回填到卡上，主面不出行）
+  const cardsByTask = new Map<string, ToolCard[]>()
   for (const e of events) {
     const payload = e.payload
     const p = (payload ?? {}) as Record<string, unknown>
@@ -255,14 +246,15 @@ function buildChatItems(events: SessionEventDTO[], runningTurnId: string | undef
         ...(isRetracted ? { retracted: true } : {}),
       })
     } else if (e.kind === 'assistant') {
-      items.push({ kind: 'msg', role: 'agent', text: String(payload ?? '') })
+      // 0.25.0（ZS-8 / ZS-17）：行携带链 seq——稳定 key + 按 turn 分段 memo 的判据
+      items.push({ kind: 'msg', seq: e.seq, role: 'agent', text: String(payload ?? '') })
     } else if (e.kind === 'thinking') {
       const row = thinkRowByFirstSeq.get(e.seq)
       if (row) {
         if (showThinking) {
-          items.push({ kind: 'think', turnId: row.turnId, text: row.text, chars: row.chars, blocks: row.blocks })
+          items.push({ kind: 'think', seq: row.firstSeq, turnId: row.turnId, text: row.text, chars: row.chars, blocks: row.blocks, durationMs: row.durationMs })
         } else {
-          items.push({ kind: 'line', tone: 'dim', text: `已思考 ~${row.chars} 字 · ${row.blocks} 块（原文审计可见）`, auditJump: true })
+          items.push({ seq: e.seq, kind: 'line', tone: 'dim', text: `已思考 ~${row.chars} 字 · ${row.blocks} 块（原文审计可见）`, auditJump: true })
         }
       }
       // 非 firstSeq 的 thinking 事件 = 同 turn 后续块（聚合已并入同 turn 块）——零行
@@ -271,6 +263,7 @@ function buildChatItems(events: SessionEventDTO[], runningTurnId: string | undef
       routing.push({ seq: e.seq, selected: p['selected'] as string | null, reason: String(p['reason'] ?? '?'), retries: Number(p['retries'] ?? 0) })
       if (p['reason'] === 'fallback' || p['reason'] === 'exhausted') {
         items.push({
+          seq: e.seq,
           kind: 'line',
           tone: 'warn',
           text:
@@ -284,17 +277,24 @@ function buildChatItems(events: SessionEventDTO[], runningTurnId: string | undef
       const tool = String(p['tool'] ?? '?')
       const rawArgs = p['args'] as Record<string, unknown> | null | undefined
       const rawPath = rawArgs?.['path']
+      const args = p['args']
       const card: ToolCard = {
         callId,
         tool,
-        argsPreview: argsPreview(p['args']),
+        // 0.25.0（ZS-5）：参数本体留给按工具分派的摘要面（argsPreview 维持旧口径——args 展开行不变）
+        args: args && typeof args === 'object' && !Array.isArray(args) ? (args as Record<string, unknown>) : null,
+        argsPreview: argsPreview(args),
         ...(FS_TOOLS.has(tool) && typeof rawPath === 'string' ? { argsPath: rawPath } : {}),
         authz: null,
         result: null,
         error: null,
+        seq: e.seq,
+        turnId: e.turnId,
+        callTs: e.ts,
+        running: false,
       }
       cards.set(callId, card)
-      items.push({ kind: 'tool', card })
+      items.push({ kind: 'tool', seq: e.seq, card })
     } else if (e.kind === 'toolResult') {
       const callId = String(p['id'] ?? '')
       const card = cards.get(callId)
@@ -307,20 +307,41 @@ function buildChatItems(events: SessionEventDTO[], runningTurnId: string | undef
         card.error = '授权拒绝（authorization-denied）'
       } else if (typeof p['error'] === 'string') {
         card.error = p['error']
+        // 0.25.0（ZS-5）：恢复层补记（payload.recovered——内核 pairToolCalls 配对补的「结果不明」，非失败）
+        if (p['recovered'] === true) card.recovered = true
       } else if (p['result'] !== undefined) {
         // v0.20.0：ask_user 回执特化（JSON blob 是噪声——作答明细在审计页/提问卡留痕）
         if (card.tool === 'ask_user' && typeof p['result'] === 'object' && p['result'] !== null) {
           const r = p['result'] as { answered?: boolean; answers?: unknown[] }
+          card.ask = { answered: r.answered === true, count: Array.isArray(r.answers) ? r.answers.length : 0 }
           card.result = r.answered === true ? `已作答（${r.answers?.length ?? 0} 问——明细见审计页）` : '未答（回合中断/会话关闭）'
         } else {
           card.result = JSON.stringify(p['result'])
+          // 0.25.0（ZS-5）：bash 后台任务登记（退出事实由 bash/exit 叙事回填）
+          if (card.tool === 'bash_run') {
+            const taskId = (p['result'] as { taskId?: unknown } | null)?.['taskId']
+            if (typeof taskId === 'string' && taskId.length > 0) {
+              card.bgTaskId = taskId
+              const list = cardsByTask.get(taskId)
+              if (list) list.push(card)
+              else cardsByTask.set(taskId, [card])
+            }
+          }
         }
       }
     } else if (e.kind === 'turnEnd' && e.turnId.startsWith('authz:')) {
-      // 内核授权审计事件（AuthzService #commit）——按 turnId 前缀区分，不当真 turn 收口
+      // 内核授权审计事件（AuthzService #commit）——按 turnId 前缀区分，不当真 turn 收口。
+      // 0.25.0（ZS-6）：策略自动放行（APPROVED · decidedBy=policy）打 autoAuthz 标——并入所在工具段随组折叠
+      // （默认安全策略下逐卡一条，不并入则分组在真实会话里零触发）；人工 / 超时 / 拒绝的决策行留在外面照常可见
       const decision = String(p['decision'] ?? '')
       const by = String(p['decidedBy'] ?? '')
-      items.push({ kind: 'line', tone: decision === 'APPROVED' ? 'ok' : 'warn', text: `授权决策 ${decision}（${by}）· ${e.turnId.slice(6, 26)}` })
+      // 0.25.0（2026-12-13 裁决）：人工批准回写到对应工具卡——含它的工具段保持展开到回合结束
+      // （决策行本身仍留在段外照常可见；按 decision / decidedBy 事实判，不靠文案）
+      if (decision === 'APPROVED' && by === 'user') {
+        const approved = cards.get(callIdOfAuthzId(e.turnId) ?? '')
+        if (approved) approved.userApproved = true
+      }
+      items.push({ seq: e.seq, kind: 'line', tone: decision === 'APPROVED' ? 'ok' : 'warn', text: `授权决策 ${decision}（${by}）· ${e.turnId.slice(6, 26)}`, ...(decision === 'APPROVED' && by === 'policy' ? { autoAuthz: true } : {}) })
     } else if (e.kind === 'turnEnd') {
       const meta = (e.meta ?? {}) as Record<string, unknown>
       const u = meta['usage'] as Record<string, number> | undefined
@@ -342,6 +363,7 @@ function buildChatItems(events: SessionEventDTO[], runningTurnId: string | undef
       const failedTurn = failedTurnRetryOf(events, e.turnId)
       const failActions: FailActions | undefined = failedTurn ? { retry: failedTurn, causeText: failure.cause } : undefined
       items.push({
+        seq: e.seq,
         kind: 'line',
         tone: isError ? 'warn' : 'dim',
         ...(failure.cause !== null ? { turnFailed: true as const } : {}),
@@ -355,23 +377,24 @@ function buildChatItems(events: SessionEventDTO[], runningTurnId: string | undef
       // S6（D-S6-5 / D-C3 转真值）：记忆注入行——meta.injection==='memory'（宿主装配层落链）
       const meta = (e.meta ?? {}) as Record<string, unknown>
       if (meta['injection'] === 'memory') {
-        items.push({ kind: 'line', tone: 'dim', text: `记忆注入 ${String(meta['count'] ?? '?')} 条（${String(meta['chars'] ?? '?')} 字符——loadMemoryForInjection 确定性拼装）` })
+        items.push({ seq: e.seq, kind: 'line', tone: 'dim', text: `记忆注入 ${String(meta['count'] ?? '?')} 条（${String(meta['chars'] ?? '?')} 字符——loadMemoryForInjection 确定性拼装）` })
         continue
       }
       // T-MP：个性化指令注入行（实时跟随——设置变更/压缩重注即新事件，行取最新一条）
       if (meta['injection'] === 'persona') {
         const ts = String(meta['toneStyle'] ?? '')
-        items.push({ kind: 'line', tone: 'dim', text: `回复风格已应用${ts && ts !== 'default' ? `：${ts}` : ''}（persona 注入落链 · ${String(meta['chars'] ?? '?')} 字符——实时跟随，设置变更/压缩后追加）` })
+        items.push({ seq: e.seq, kind: 'line', tone: 'dim', text: `回复风格已应用${ts && ts !== 'default' ? `：${ts}` : ''}（persona 注入落链 · ${String(meta['chars'] ?? '?')} 字符——实时跟随，设置变更/压缩后追加）` })
         continue
       }
-      if (type === 'session-start') items.push({ kind: 'line', tone: 'dim', text: '会话已创建（session-start 已落链）' })
-      else if (type === 'model/set') items.push({ kind: 'line', tone: 'dim', text: `模型切换 → ${String(p['model'] ?? '?')}（model/set 已落链）` })
-      else if (type === 'session/rename') items.push({ kind: 'line', tone: 'dim', text: `会话重命名 → ${String(p['title'] ?? '?')}` })
-      else if (type === 'session/policy') items.push({ kind: 'line', tone: 'dim', text: `会话策略 → ${String(p['policy'] ?? '?')}（session/policy 已落链）` })
+      if (type === 'session-start') items.push({ seq: e.seq, kind: 'line', tone: 'dim', text: '会话已创建（session-start 已落链）' })
+      else if (type === 'model/set') items.push({ seq: e.seq, kind: 'line', tone: 'dim', text: `模型切换 → ${String(p['model'] ?? '?')}（model/set 已落链）` })
+      else if (type === 'session/rename') items.push({ seq: e.seq, kind: 'line', tone: 'dim', text: `会话重命名 → ${String(p['title'] ?? '?')}` })
+      else if (type === 'session/policy') items.push({ seq: e.seq, kind: 'line', tone: 'dim', text: `会话策略 → ${String(p['policy'] ?? '?')}（session/policy 已落链）` })
       // T-FV：文件查看器动作留痕（file/preview / file/open——屏面只显文件名，路径值不打印）
-      else if (type === 'file/preview') items.push({ kind: 'line', tone: 'dim', text: `已打开预览 ${baseNameOf(String(p['path'] ?? '?'))}（file/preview 已落链 · 路径值不打印）` })
+      else if (type === 'file/preview') items.push({ seq: e.seq, kind: 'line', tone: 'dim', text: `已打开预览 ${baseNameOf(String(p['path'] ?? '?'))}（file/preview 已落链 · 路径值不打印）` })
       else if (type === 'file/open')
         items.push({
+          seq: e.seq,
           kind: 'line',
           tone: 'dim',
           text: `已用${String(p['how'] ?? 'system') === 'browser' ? '浏览器' : '系统程序'}打开 ${baseNameOf(String(p['path'] ?? '?'))}（file/open 已落链 · 路径值不打印）`,
@@ -381,44 +404,62 @@ function buildChatItems(events: SessionEventDTO[], runningTurnId: string | undef
         const n = Array.isArray(p['candidates']) ? (p['candidates'] as unknown[]).length : 0
         const u = p['usage'] as Record<string, number> | undefined
         items.push({
+          seq: e.seq,
           kind: 'line',
           tone: 'dim',
           text: `记忆进化运行 ${String(p['runId'] ?? '?')} · 候选 ${n} 条（${p['auto'] === true ? '自动' : '手动'} · 压力 ${String((p['pressure'] as Record<string, number> | undefined)?.['pct'] ?? '?')}%${u ? ` · usage in ${u['input']}/out ${u['output']}` : ''}——memory/evolution 落链）`,
         })
       } else if (type === 'memory/evolution-apply') {
-        items.push({ kind: 'line', tone: 'ok', text: `进化候选 ${String(p['cid'] ?? '?')} 已写入（${String(p['op'] ?? '?')}${p['memoryId'] ? ` → ${String(p['memoryId'])}` : ''}）——memory/evolution-apply 落链` })
+        items.push({ seq: e.seq, kind: 'line', tone: 'ok', text: `进化候选 ${String(p['cid'] ?? '?')} 已写入（${String(p['op'] ?? '?')}${p['memoryId'] ? ` → ${String(p['memoryId'])}` : ''}）——memory/evolution-apply 落链` })
       } else if (type === 'memory/evolution-reject') {
         items.push({
+          seq: e.seq,
           kind: 'line',
           tone: 'dim',
           text: `进化候选 ${String(p['cid'] ?? '?')} 已放弃（${String(p['op'] ?? '?')}${p['reason'] === 'review-timeout' ? ' · 复核超时默认放弃' : p['feedback'] ? ' · feedback 留痕' : ''}）`,
         })
       } else if (type === 'memory/evolution-failed') {
-        items.push({ kind: 'line', tone: 'warn', text: `自动进化失败：${String(p['reason'] ?? '?')}` })
+        items.push({ seq: e.seq, kind: 'line', tone: 'warn', text: `自动进化失败：${String(p['reason'] ?? '?')}` })
       }
-      else if (type === 'compact') items.push({ kind: 'line', tone: 'dim', text: `历史已压缩（context/compact 已落链，seq=${String(e.seq)}）` })
+      else if (type === 'compact') items.push({ seq: e.seq, kind: 'line', tone: 'dim', text: `历史已压缩（context/compact 已落链，seq=${String(e.seq)}）` })
       // K2（1.16 子 Agent）：编排叙事行（复用 system 叙事渲染——零新 IPC）
       // v0.4（T-29）：subagentLink = 子链审计跳转（子链文件 = {sessionsDir}/{subagentId}.jsonl，审计页可开）
       else if (type === 'subagent/spawn') {
-        items.push({ kind: 'line', tone: 'ok', text: `子 Agent 派生 · ${String(p['subagentId'] ?? '?')}（任务：${String(p['task'] ?? '').slice(0, 60)}——subagent/spawn 已落链）`, subagentLink: String(p['subagentId'] ?? '') || undefined })
+        items.push({ seq: e.seq, kind: 'line', tone: 'ok', text: `子 Agent 派生 · ${String(p['subagentId'] ?? '?')}（任务：${String(p['task'] ?? '').slice(0, 60)}——subagent/spawn 已落链）`, subagentLink: String(p['subagentId'] ?? '') || undefined })
       } else if (type === 'subagent/join') {
-        items.push({ kind: 'line', tone: 'ok', text: `子 Agent 汇合 · ${String(p['subagentId'] ?? '?')}（reason=${String(p['reason'] ?? '?')} · 摘要 ${String(p['summaryChars'] ?? '?')} 字符——子链 assistant 流即全文）`, subagentLink: String(p['subagentId'] ?? '') || undefined })
+        items.push({ seq: e.seq, kind: 'line', tone: 'ok', text: `子 Agent 汇合 · ${String(p['subagentId'] ?? '?')}（reason=${String(p['reason'] ?? '?')} · 摘要 ${String(p['summaryChars'] ?? '?')} 字符——子链 assistant 流即全文）`, subagentLink: String(p['subagentId'] ?? '') || undefined })
       } else if (type === 'subagent/kill') {
-        items.push({ kind: 'line', tone: 'warn', text: `子 Agent 终止 · ${String(p['subagentId'] ?? '?')}（subagent/kill 已落链）`, subagentLink: String(p['subagentId'] ?? '') || undefined })
+        items.push({ seq: e.seq, kind: 'line', tone: 'warn', text: `子 Agent 终止 · ${String(p['subagentId'] ?? '?')}（subagent/kill 已落链）`, subagentLink: String(p['subagentId'] ?? '') || undefined })
       }
       // 1.24-W2（D-B2-9）：回合结算行——hasUnknownOutcomes 显式 warn = fail-visible（方案 B 终验项）
       else if (type === 'settlement') {
         const row = settlementRow(p as unknown as SettlementLite)
-        items.push({ kind: 'line', tone: row.tone, text: row.text })
+        items.push({ seq: e.seq, kind: 'line', tone: row.tone, text: row.text })
+      }
+      // 0.25.0（ZS-5）：bash/exit 叙事——退出事实回填到启动该后台任务的工具卡（主面此前亦无此行；任务面板另有行）
+      else if (type === 'bash/exit') {
+        const list = cardsByTask.get(String(p['taskId'] ?? ''))
+        if (list) {
+          const fact: BashExitFact = {
+            seq: e.seq,
+            exitCode: typeof p['exitCode'] === 'number' ? p['exitCode'] : null,
+            durationMs: typeof p['durationMs'] === 'number' ? p['durationMs'] : null,
+            stopped: p['stopped'] === true,
+          }
+          for (const c of list) if (!c.bgExit || c.bgExit.seq < fact.seq) c.bgExit = fact
+        }
       }
       // C3-B2（D-B2-8）：browser/* 叙事主面分支（B-1 仅审计页可见的缺口补齐；行面零页面内容）
       else {
         const row = browserRow(type, p)
-        if (row) items.push({ kind: 'line', tone: row.tone, text: row.text })
+        if (row) items.push({ seq: e.seq, kind: 'line', tone: row.tone, text: row.text })
       }
     }
     // kind usage：turnEnd 摘要已覆盖，不重复渲染
   }
+  // 0.25.0（ZS-5）：执行中判定 = 无结果且回合 = 运行中回合（运行时快照 / 发送在途乐观值——唯一写权口径不变）。
+  // 不以「回合未收口」当执行中：steer 插队的 user 事件带独立 turnId，且已停止 / 中断的回合不该挂着秒表
+  for (const card of cards.values()) card.running = card.result === null && card.error === null && card.turnId === runningTurnId
   return { items, routing }
 }
 
@@ -485,22 +526,16 @@ function writeExpandedWs(ids: string[]): void {
   try { localStorage.setItem(EXPANDED_WS_KEY, JSON.stringify(ids)) } catch { /* 存储不可用 = 端侧偏好降级，不阻塞 */ }
 }
 
-/** v0.20.0：turn 后思考块（开关 ON 态主面）——折叠头 = 聚合计数，展开 = 链上 thinking 原文
- *  滚动区。展开态为渲染层 UI 态（不落链不持久）；原文唯一事实源 = 链上 thinking 事件（零新事实源）。 */
-function ThinkBlock({ item }: { item: { turnId: string; text: string; chars: number; blocks: number } }) {
-  const [open, setOpen] = useState(false)
-  return (
-    <div className="msg agent think-block" data-testid={`think-block-${item.turnId}`}>
-      <div className="who">CR</div>
-      <div className="bubble">
-        <button className="think-head" data-testid="think-head" onClick={() => setOpen(!open)} title={open ? '收起思考过程' : '展开思考过程（链上 thinking 原文——仅展示面，不进上下文）'}>
-          <span className="think-caret">{open ? '▾' : '▸'}</span>
-          已思考 ~{item.chars} 字 · {item.blocks} 块
-        </button>
-        {open && <pre className="think-body">{item.text}</pre>}
-      </div>
-    </div>
-  )
+/** v0.20.0：turn 后思考块迁 ChatStream.tsx（0.25.0 批 B——ThinkBlock 按响应轮分段 + 耗时） */
+
+/** 0.25.0（ZS-6）：连续工具段分组摘要（渲染显示偏好——同回合相邻工具卡并成一行摘要；关 = 逐卡展开。
+ *  端侧 localStorage 偏好，不落链；全局键） */
+const GROUP_TOOL_RUNS_KEY = 'car-desktop.groupToolRuns'
+function readGroupToolRuns(): boolean {
+  try { return localStorage.getItem(GROUP_TOOL_RUNS_KEY) !== '0' } catch { return true }
+}
+function writeGroupToolRuns(on: boolean): void {
+  try { localStorage.setItem(GROUP_TOOL_RUNS_KEY, on ? '1' : '0') } catch { /* 存储不可用 = 端侧偏好降级，不阻塞 */ }
 }
 
 export function App() {
@@ -584,6 +619,14 @@ export function App() {
   const [showThinking, setShowThinking] = useState<boolean>(() => readShowThinking())
   const [showTodoPanel, setShowTodoPanel] = useState<boolean>(() => readShowTodoPanel())
   const [todoOpen, setTodoOpen] = useState(true) // 待办面板折叠态（会话内 UI 态）
+  // 0.25.0（ZS-6）：连续工具段分组摘要总开关（个性化页；端侧偏好不落链）
+  const [groupTools, setGroupToolsState] = useState<boolean>(() => readGroupToolRuns())
+  const setGroupTools = useCallback((on: boolean): void => {
+    setGroupToolsState(on)
+    writeGroupToolRuns(on)
+  }, [])
+  // 0.25.0（ZS-8）：窗口化保留回合数（「显示更早」向上补页；换会话复位）
+  const [windowTurns, setWindowTurns] = useState(CHAT_WINDOW_TURNS)
   const [bashOutData, setBashOutData] = useState<BashOutputResultDTO | null>(null)
   // T-24：能力库数据面（引用菜单 / chips / ctx 行）
   const [caps, setCaps] = useState<CapabilityEntryDTO[]>([])
@@ -599,6 +642,26 @@ export function App() {
   const [contextWindow, setContextWindow] = useState<number | null>(null)
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const openRef = useRef<{ wsId: string; sessionId: string } | null>(null)
+  // 0.25.0（ZS-8）：贴底跟随状态机——ref 为判定真值（滚动事件 / 布局副作用里读最新值，不吃闭包旧值），
+  // state 供渲染。贴底 = 新内容自动跟随；上翻即脱钉，锚点 = 脱钉时的链头 seq（其后的行 = 新内容）
+  const followRef = useRef<FollowState>(followInitialState())
+  const [follow, setFollowState] = useState<FollowState>(() => followInitialState())
+  const setFollow = useCallback((next: FollowState): void => {
+    followRef.current = next
+    setFollowState(next)
+  }, [])
+  // 会话级阅读位（ws::sid → 离开时读到的链 seq；贴底 = 链头）。进程内保持——持久化是批 D 的接缝
+  const readPosRef = useRef<Map<string, number | null>>(new Map())
+  // 恢复到未读位时分隔线滚到视口上沿（首帧绘制前——不闪链头）
+  const scrollToDividerRef = useRef(false)
+  const prevHeightRef = useRef(0)
+  const prevWindowStartRef = useRef(0)
+  // 0.25.0（ZS-4）：流式增量节流器（订阅 effect 内建——换会话 / 收口时经 clearStream 清缓冲）
+  const deltaThrottleRef = useRef<DeltaThrottle | null>(null)
+  const clearStream = useCallback((): void => {
+    if (deltaThrottleRef.current) deltaThrottleRef.current.reset()
+    else setStream(null)
+  }, [])
   // 批 D（S-07）：会话投影存储——所有合并按 seq 去重保序、hash 冲突即报错（取代 C8 的裸数组缓存：
   // 此前推送处理器直接 append、响应用 await 前的旧引用覆盖）。key = ws::sid → 该会话的事件投影
   const projectionRef = useRef<ProjectionStore | null>(null)
@@ -686,6 +749,19 @@ export function App() {
   }, [selected, refreshCaps])
   // ── 初始化 + 推送订阅（一次挂载，按 openRef 过滤当前会话） ──────────────
   useEffect(() => {
+    // 0.25.0（ZS-4）：流式增量按 50ms 窗合并（尾沿节流）——归并语义不变（applyStreamDelta 在节流器内），
+    // 只是不再逐增量重渲。冲刷前复核会话：换会话后迟到的冲刷不得把上一会话的残字落到新会话
+    let deltaKey = ''
+    const throttle = createDeltaThrottle({
+      windowMs: 50,
+      apply: (buf) => {
+        const cur = openRef.current
+        setStream(buf !== null && cur !== null && deltaKey === cur.wsId + '::' + cur.sessionId ? buf : null)
+      },
+      setTimer: (fn, ms) => window.setTimeout(fn, ms),
+      clearTimer: (h) => window.clearTimeout(h as number),
+    })
+    deltaThrottleRef.current = throttle
     window.car
       .probe()
       .then(setProbe)
@@ -740,6 +816,18 @@ export function App() {
       if (p.event.kind === 'assistant') {
         // 1.19.0：全文事件到达 = 流式缓冲收口（增量之和 ≡ 落链全文，屏幕无第二事实源）
         setStream((s) => (s && s.turnId === p.event.turnId ? null : s))
+        throttle.reset() // 0.25.0：在途未冲刷的增量一并作废（事实本体到达，不等尾沿）
+      }
+      if (p.event.kind === 'thinking') {
+        // 0.25.0（ZS-7e 终验修复）：思考块落链 = 该段原文由落链块接管——实时条缓冲清零。既有口径只在
+        // assistant / turnEnd 清缓冲：分段后某轮的块一落链，实时条仍挂同段原文（重复上屏），且跨响应轮
+        // 累加成「第一轮 + 第二轮」；在途未冲刷的增量同属该块，一并作废
+        throttle.settle(p.event.turnId, 'thinking')
+      }
+      if (p.event.kind === 'toolCall') {
+        // 0.25.0（ZS-7e 终验修复）：调用落链 = 本响应轮收口（参数已在工具卡上）——「正在调用工具…（参数流式
+        // 生成中）」不再挂到回合结束；执行 / 等待授权的生命周期由工具卡承担
+        throttle.settle(p.event.turnId, 'toolCall')
       }
       if (p.event.kind === 'system') {
         // T-ME：进化运行到达 → 状态条提示（候选明细在记忆页复核区——auto 运行用户可能不在记忆页）
@@ -752,6 +840,7 @@ export function App() {
       if (p.event.kind === 'turnEnd' && !p.event.turnId.startsWith('authz:')) {
         // 1.19.0：turn 收口（含 aborted/error）清残留增量——中断态不留下半截临时文本
         setStream((s) => (s && s.turnId === p.event.turnId ? null : s))
+        throttle.reset() // 0.25.0：在途未冲刷的增量一并作废（同上——收口不等尾沿）
         // 批 C（S-06）：turnEnd 不再写全局忙态——T1 收口只结束 T1；宿主可能已接续 T2 而没有
         // 任何「turnStarted」推送。忙态唯一写权 = 运行时快照（activeTurnId）
         // v0.20.0：提问卡随 turn 收口全清（无限等待的收口面——宿主侧 waiter 已按 unanswered
@@ -780,7 +869,8 @@ export function App() {
     const offDelta = window.car.onSessionDelta((p: SessionDeltaPush) => {
       const cur = openRef.current
       if (!cur || p.workspaceId !== cur.wsId || p.sessionId !== cur.sessionId) return
-      setStream((prev) => applyStreamDelta(prev, p))
+      deltaKey = cur.wsId + '::' + cur.sessionId
+      throttle.push(p)
     })
     const offPending = window.car.onAuthzPending((p: AuthzPendingPush) => {
       flightRecord(runtimeFlightRef, p, { kind: 'authz-add', card: p }) // 批 B（S-03）：在途日志
@@ -820,7 +910,7 @@ export function App() {
       runtimeFlightRef.current = null
       setRuntime(null) // 批 C（S-06）：快照作废 = 无运行回合（忙态随快照归零）
       setSendInFlight(false)
-      setStream(null)
+      throttle.reset() // 1.19.0：清流式缓冲（含在途未冲刷增量）
       setPendings([])
       setAskCards([])
       setAskDrafts({})
@@ -857,13 +947,12 @@ export function App() {
       offResolved()
       offHitl()
       offUpdate()
+      deltaThrottleRef.current = null
+      throttle.reset() // 卸载即清在途冲刷（重挂载不得被上一轮定时器写入）
     }
   }, [fail, applyRuntime])
 
-  // 自动滚底
-  useEffect(() => {
-    scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight })
-  }, [events, pendings.length, stream])
+  // 0.25.0（ZS-8）：自动滚底迁「贴底跟随」布局副作用（见派生数据段——依赖行模型，须在其后声明）
 
   // ── 工作区/会话 ────────────────────────────────────────────────────────
   const pickWorkspace = async () => {
@@ -911,7 +1000,9 @@ export function App() {
     openRef.current = null // 批 D（S-07）：当前会话作废——旧工作区旧会话的现场推送不得再写当前视图（只并入其自身投影）
     setEvents([])
     setRetryableTurns([]) // S-10：重发列表随会话视图清空
-    setStream(null) // 1.19.0：换工作区清流式缓冲（跨会话临时态禁串）
+    clearStream() // 1.19.0：换工作区清流式缓冲（跨会话临时态禁串）
+    setFollow(followInitialState()) // 0.25.0（ZS-8）：无打开会话 = 回到贴底初态
+    setWindowTurns(CHAT_WINDOW_TURNS)
     setUsage(null)
     setPendings([])
     setAskCards([]) // v0.20.0：换工作区清提问卡（跨会话交互态禁串；宿主 waiter 随会话生命周期收口）
@@ -972,6 +1063,13 @@ export function App() {
     const ticket = openLifecycle().begin(cacheKey)
     const isStale = ticket.isStale
     try {
+      // 0.25.0（ZS-8）：离开前记下当前会话读到的链 seq（贴底 = 链头；上翻中 = 脱钉锚点）——须在任何 await 前
+      // （此刻 openRef 仍是被离开的会话）
+      const prev = openRef.current
+      if (prev) {
+        const prevKey = prev.wsId + '::' + prev.sessionId
+        readPosRef.current.set(prevKey, lastSeenSeqOf(followRef.current, projection().get(prevKey)?.at(-1)?.seq ?? null))
+      }
       // v0.3-R1：会话可从任意展开的工作区分组点开——跨工作区先切换选中（数据/模型面随组载入）
       if (selected?.id !== ws.id) await selectWorkspace(ws, { preserveOpenGeneration: true, isStale })
       if (isStale()) return
@@ -1006,7 +1104,15 @@ export function App() {
       setView('chat')
       setOpenId(sessionId)
       setEvents(mergedEvents)
-      setStream(null) // 1.19.0：换会话清流式缓冲（回放/重开会话不带上一会话临时态）
+      clearStream() // 1.19.0：换会话清流式缓冲（回放/重开会话不带上一会话临时态）
+      // 0.25.0（ZS-8）：阅读位恢复 + 窗口复位——留有未读（上翻中离开 / 离开期间有新内容）则停在分隔线处并计未读；
+      // 读到链头 / 无记录 = 贴底初态
+      setWindowTurns(CHAT_WINDOW_TURNS)
+      const seen = readPosRef.current.get(cacheKey) ?? null
+      const head = mergedEvents.at(-1)?.seq ?? null
+      const unreadLeft = seen !== null && head !== null && seen < head
+      scrollToDividerRef.current = unreadLeft
+      setFollow(unreadLeft ? { pinned: false, anchorSeq: seen } : followInitialState())
       // Z-1 延伸（0.15.0 / D-Z15-3）：子会话头分叉点行——fork-in 标记就在 open 返回 events 里，零额外请求
       setOpenForkPoint(forkPointFromEvents(mergedEvents))
       setRetryableTurns(r.recovery?.notExecutedTurns ?? []) // S-10：重发列表随打开落地（陈旧打开已在上方 return）
@@ -1103,7 +1209,10 @@ export function App() {
         setOpenId(null)
         setEvents([])
         setRetryableTurns([]) // S-10：已删会话的重发列表一并清空
-        setStream(null)
+        clearStream()
+        setFollow(followInitialState()) // 0.25.0（ZS-8）：阅读位随会话作废
+        readPosRef.current.delete(deletedKey)
+        setWindowTurns(CHAT_WINDOW_TURNS)
         setRuntime(null) // 批 C（S-06）：会话已删 = 运行时快照作废
         setSendInFlight(false)
       }
@@ -1132,12 +1241,20 @@ export function App() {
    * 1.27.4/0.23.0（S-10）：retryOf 给出 = 重发为新回合（宿主落 turn/retry 叙事并校验 interrupted 态）；
    * 返回 true = 宿主已受理（回包/steer 均算）——调用方可据此清理重发列表。
    * 0.24.0（ZS-1）：resumeQueue = 「入队并继续」（队列暂停态下发送时解除暂停并按落链序续跑）。
+   * 0.25.0（ZS-8）：脱钉态下发送即回到最新——上翻保护只针对「自己来的新内容」，刚发出的消息不得落在视口外
+   * （审批 / 作答不在内：用户没离开正在读的东西）。
    */
   const sendText = async (raw: string, retryOf?: { turnId: string; seq: number }, opts: { resumeQueue?: boolean } = {}): Promise<boolean> => {
     if (!selected || !openId || !raw.trim()) return false
     setError(null)
     const text = raw.trim()
     const target = { wsId: selected.id, sessionId: openId }
+    // 先滚到当前底（用户消息落链后由贴底 effect 接续跟到新底）
+    const next = followOnSend(followRef.current)
+    if (next !== followRef.current) {
+      if (!followRef.current.pinned) scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight })
+      setFollow(next)
+    }
     // 批 C（S-06）：发送在途保持——点击到回包之间忙态不落空（禁双发；回包落地即由快照接管）
     setSendInFlight(true)
     try {
@@ -1430,11 +1547,25 @@ export function App() {
   const expandedSet = new Set(expandedWs ?? workspaces.map((w) => w.id))
   // 运行回合 = 快照 activeTurnId；仅发送在途且尚无活动回合时取乐观值（新消息的 user 事件可先于
   // 快照到达——不让运行中的消息闪待执行徽标；回包/推送的快照一到即接管）
-  const { items, routing } = buildChatItems(events, activeTurnId ?? (sendInFlight ? optimisticRunningTurn(events) : undefined), showThinking)
+  // 0.25.0（ZS-17）：投影按依赖 memo——输入框击键 / 500ms 秒表等重渲不再全量重建行模型
+  const { items, routing } = useMemo(() => buildChatItems(events, activeTurnId ?? (sendInFlight ? optimisticRunningTurn(events) : undefined), showThinking), [events, activeTurnId, sendInFlight, showThinking])
   // v0.20.0：待办态（todo_write 链投影——最新调用全量覆写即真值；面板为纯展示面）
   const todoState: TodoState | null = todoRowsFrom(events)
   // T-MP：显示文件修改过程——过滤 fs_write/fs_delete 工具卡（fs_read 保留；pendingCount 只数 msg 不受影响）
-  const visibleItems = showFsCards ? items : items.filter((it) => !(it.kind === 'tool' && (it.card.tool === 'fs_write' || it.card.tool === 'fs_delete')))
+  const visibleItems = useMemo(
+    () => (showFsCards ? items : items.filter((it) => !(it.kind === 'tool' && (it.card.tool === 'fs_write' || it.card.tool === 'fs_delete')))),
+    [items, showFsCards],
+  )
+  // 0.25.0（ZS-8）：窗口化——只渲染最近 K 回合（「显示更早」向上补页；窗口起点恒为 user 行）
+  const windowStart = windowStartIndex(visibleItems, windowTurns)
+  const windowed = useMemo(() => (windowStart === 0 ? visibleItems : visibleItems.slice(windowStart)), [visibleItems, windowStart])
+  const earlierTurns = useMemo(() => (windowStart === 0 ? 0 : countTurns(visibleItems) - countTurns(windowed)), [visibleItems, windowed, windowStart])
+  // 0.25.0（ZS-6）：连续工具段分组（总开关在个性化页；关 = 逐卡展开）；运行回合与 card.running 同源
+  // （2026-12-13 裁决：含用户批准卡的组保持展开到回合结束——判据要知道回合是否在跑）
+  const flowRows = useMemo(() => groupToolRuns(windowed, { enabled: groupTools, activeTurnId: activeTurnId ?? (sendInFlight ? optimisticRunningTurn(events) : undefined) }), [windowed, groupTools, activeTurnId, sendInFlight, events])
+  // 0.25.0（ZS-8）：新内容分隔线 + 未读计数（与阅读位同源——脱钉锚点之后即新内容；贴底 = 无未读）
+  const dividerIndex = follow.pinned || follow.anchorSeq === null ? -1 : newContentIndex(flowRows, follow.anchorSeq)
+  const unread = unreadCount(flowRows, follow)
   // S5（D-S5-1）：最近的池降级/耗尽事件 → 顶部横幅（fail-visible，禁静默换模型）
   const lastRouting = routing.at(-1) ?? null
   const showRoutingBanner = lastRouting != null && (lastRouting.reason === 'fallback' || lastRouting.reason === 'exhausted')
@@ -1507,6 +1638,62 @@ export function App() {
     return () => clearInterval(t)
   }, [pendings.length, busy, activeTaskCount])
 
+  // ── 0.25.0（ZS-8）：贴底跟随 ──
+  /** 滚动即对账贴底态：到底 = 重新贴底；离底 = 脱钉，锚点 = 此刻的链头（其后的行 = 新内容） */
+  const onChatScroll = (): void => {
+    const el = scrollRef.current
+    if (!el) return
+    const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight <= FOLLOW_BOTTOM_PX
+    const next = followOnScroll(followRef.current, atBottom, events.at(-1)?.seq ?? null)
+    if (next !== followRef.current) setFollow(next)
+  }
+  const jumpToLatest = (): void => {
+    const el = scrollRef.current
+    if (el) el.scrollTo({ top: el.scrollHeight })
+    setFollow(followInitialState())
+  }
+  /** 「显示更早」向上补页（窗口 +K 回合；视口内容不动——见下方滚动位补偿） */
+  const loadEarlier = (): void => {
+    const el = scrollRef.current
+    if (el) prevHeightRef.current = el.scrollHeight
+    setWindowTurns((n) => n + CHAT_WINDOW_TURNS)
+  }
+  // 自动滚底以贴底态为闸——上翻读历史时新内容不再拽走视口（回到底部悬浮钮给回去的路）
+  useLayoutEffect(() => {
+    if (!followRef.current.pinned) return
+    const el = scrollRef.current
+    if (el) el.scrollTo({ top: el.scrollHeight })
+  }, [flowRows, stream])
+  // 脱钉后内容不足一屏（切到短会话 / 收起分组）= 无滚动余地、scroll 事件不再触发——行变化时复核一次
+  useLayoutEffect(() => {
+    const el = scrollRef.current
+    if (el && !followRef.current.pinned && el.scrollHeight - el.scrollTop - el.clientHeight <= FOLLOW_BOTTOM_PX) setFollow({ pinned: true, anchorSeq: null })
+  }, [flowRows, setFollow])
+  // 恢复到未读位：分隔线滚到视口上沿（首帧绘制前——不闪链头）
+  useLayoutEffect(() => {
+    if (!scrollToDividerRef.current) return
+    scrollToDividerRef.current = false
+    const el = scrollRef.current
+    const divider = el?.querySelector<HTMLElement>('[data-testid="new-content-divider"]') ?? null
+    if (!el || !divider) return
+    el.scrollTop += divider.getBoundingClientRect().top - el.getBoundingClientRect().top
+    // 未读内容不足一屏（终验高频采样抓出）：分隔线贴到上沿即已在底部——新内容全在屏上。滚动对账要到下一帧的
+    // scroll 事件才把它改回贴底，「未读」标记（悬浮钮 + 分隔线）会先出一帧再撤；这里同一布局帧内按同一阈值对账
+    const next = followOnScroll(followRef.current, el.scrollHeight - el.scrollTop - el.clientHeight <= FOLLOW_BOTTOM_PX, events.at(-1)?.seq ?? null)
+    if (next !== followRef.current) setFollow(next)
+  }, [flowRows])
+  // 向上补页的滚动位补偿（容器关掉浏览器 scroll anchoring——补偿只此一处，不叠加）。
+  // 须排在贴底滚底之后：贴底态补页后仍跟链头
+  useLayoutEffect(() => {
+    const el = scrollRef.current
+    const prevStart = prevWindowStartRef.current
+    prevWindowStartRef.current = windowStart
+    if (el) {
+      if (!followRef.current.pinned && windowStart < prevStart && prevHeightRef.current > 0) el.scrollTop += el.scrollHeight - prevHeightRef.current
+      prevHeightRef.current = el.scrollHeight
+    }
+  }, [windowStart, flowRows])
+
   /** T-FV-2：bash 输出行单开态（拉取即读——tail 已在宿主过 redact） */
   const toggleBashOut = async (taskId: string): Promise<void> => {
     if (bashOutFor === taskId) {
@@ -1551,6 +1738,93 @@ export function App() {
     if (!selected || !openId) return
     setViewer({ workspaceId: selected.id, sessionId: openId, path: resolveViewerPath(selected.path, rawPath), source })
   }
+
+  // ── 0.25.0（ZS-5）：授权卡 ↔ 工具卡互锚数据 + 聊天流动作面 ──
+  /** 在途授权 callId → requestId。内容不变即保引用（运行时快照每次都是新数组——空变更不打散工具卡 memo） */
+  const pendingAuthzRef = useRef<ReadonlyMap<string, string>>(new Map())
+  const pendingAuthz = useMemo(() => {
+    const prev = pendingAuthzRef.current
+    const next = new Map<string, string>()
+    for (const p of pendings) if (p.callId !== undefined) next.set(p.callId, p.requestId)
+    if (prev.size === next.size) {
+      let same = true
+      for (const [k, v] of next) {
+        if (prev.get(k) !== v) {
+          same = false
+          break
+        }
+      }
+      if (same) return prev
+    }
+    pendingAuthzRef.current = next
+    return next
+  }, [pendings])
+  /** 本流里有的工具卡 callId（子 Agent 子链上的调用在父流没有卡——授权卡不给定位钮，免得点了落空） */
+  const toolCardCallIds = useMemo(() => {
+    const s = new Set<string>()
+    for (const it of items) if (it.kind === 'tool') s.add(it.card.callId)
+    return s
+  }, [items])
+  /** 复制到剪贴板——false = 不可用（调用方显式呈现，禁静默） */
+  const copyText = async (text: string): Promise<boolean> => {
+    try {
+      await navigator.clipboard.writeText(text)
+      return true
+    } catch {
+      return false
+    }
+  }
+  /** 定位到消息流里的某一行：滚到可见 + 闪一下（纯展示态）；不在渲染窗口内 = 明说 */
+  const flashRow = (selector: string): void => {
+    const el = document.querySelector<HTMLElement>(selector)
+    if (!el) {
+      setStatus('消息流里没有对应行（不在最近 20 回合的渲染窗口内，或该调用在子 Agent 子链上——审计页可查）')
+      return
+    }
+    el.scrollIntoView({ block: 'center' })
+    el.classList.add('row-flash')
+    window.setTimeout(() => el.classList.remove('row-flash'), 1600)
+  }
+  const toolCardSelector = (callId: string): string => `[data-testid="tool-card-${CSS.escape(callId)}"]`
+  const authzCardSelector = (requestId: string): string => `[data-testid="authz-card"][data-request-id="${CSS.escape(requestId)}"]`
+  // 动作面：对象恒定，实现经 ref 取最新闭包——行组件按引用 memo 的前提
+  const actionsRef = useRef<ChatStreamActions>(null as unknown as ChatStreamActions)
+  actionsRef.current = {
+    forkSession: (seq) => void forkSession(seq),
+    retractQueued: (turnId) => void retractQueued(turnId),
+    editQueued: (turnId, text) => void editQueued(turnId, text),
+    sendText: (text) => void sendText(text),
+    retryFailedTurn: (src) => void retryFailedTurn(src),
+    copyCause: (text) => void copyCause(text),
+    copyText,
+    openFileViewer: (rawPath) => openFileViewer(rawPath, 'produced'),
+    openSubagentChain: (subagentId) => {
+      setAuditFocus(subagentId)
+      setView('audit')
+    },
+    openAudit: () => {
+      if (openId) setAuditFocus(openId)
+      setView('audit')
+    },
+    jumpToAuthz: (requestId) => flashRow(authzCardSelector(requestId)),
+  }
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- 转发面：实现恒经 actionsRef 取最新闭包
+  const streamActions = useMemo<ChatStreamActions>(
+    () => ({
+      forkSession: (seq) => actionsRef.current.forkSession(seq),
+      retractQueued: (turnId) => actionsRef.current.retractQueued(turnId),
+      editQueued: (turnId, text) => actionsRef.current.editQueued(turnId, text),
+      sendText: (text) => actionsRef.current.sendText(text),
+      retryFailedTurn: (src) => actionsRef.current.retryFailedTurn(src),
+      copyCause: (text) => actionsRef.current.copyCause(text),
+      copyText: (text) => actionsRef.current.copyText(text),
+      openFileViewer: (rawPath) => actionsRef.current.openFileViewer(rawPath),
+      openSubagentChain: (subagentId) => actionsRef.current.openSubagentChain(subagentId),
+      openAudit: () => actionsRef.current.openAudit(),
+      jumpToAuthz: (requestId) => actionsRef.current.jumpToAuthz(requestId),
+    }),
+    [],
+  )
   const toggleRef = async (refId: string): Promise<void> => {
     if (!selected || !openId) return
     try {
@@ -1881,6 +2155,8 @@ export function App() {
         setShowTodoPanel(next)
         try { localStorage.setItem(SHOW_TODO_PANEL_KEY, next ? '1' : '0') } catch { /* 端侧偏好降级 */ }
       }}
+      groupToolRuns={groupTools}
+      onGroupToolRunsChange={setGroupTools}
       onStatus={setStatus}
       onFail={fail}
     />
@@ -2181,7 +2457,7 @@ export function App() {
             {pendings.map((p) => {
               const cd = Math.max(0, Math.ceil((p.ts + p.timeoutMs - nowTick) / 1000))
               return (
-                <div className="authz" key={p.requestId}>
+                <div className="authz" key={p.requestId} data-testid="authz-card" data-request-id={p.requestId}>
                   <div className="authz-head">
                     <label className="authz-sel">
                       <input
@@ -2202,6 +2478,17 @@ export function App() {
                   </div>
                   <div className="authz-body">
                     工具 <code>{p.tool}</code> · 目标 <code>{p.resource}</code>（{p.capability}）
+                    {/* 0.25.0（ZS-5）：定位到聊天流里对应的工具卡（仅本流有该卡时给——子 Agent 子链上的调用在父流无卡） */}
+                    {p.callId !== undefined && toolCardCallIds.has(p.callId) && (
+                      <button
+                        className="link-btn"
+                        data-testid="authz-jump-tool"
+                        title="定位到聊天流里这次调用的工具卡（滚动 + 闪一下）"
+                        onClick={() => flashRow(toolCardSelector(p.callId!))}
+                      >
+                        定位工具卡 ↗
+                      </button>
+                    )}
                   </div>
                   <input
                     className="authz-note"
@@ -2396,164 +2683,25 @@ export function App() {
                 </div>
               </div>
             )}
-            <div className="chat-scroll" ref={scrollRef}>
-              {visibleItems.map((it, i) => {
-                if (it.kind === 'msg') {
-                  return (
-                    <div key={i} className={`msg ${it.role}${it.retracted ? ' retracted' : ''}`}>
-                      <div className="who">
-                        {it.role === 'user' ? '我' : 'CR'}
-                        {it.pending && <span className="pending-badge">待执行</span>}
-                        {/* 0.24.0（ZS-2）：已撤回的排队消息——置灰留痕（原文留链审计可查；永不执行、不进模型上下文） */}
-                        {it.retracted && (
-                          <span className="pending-badge retracted-badge" title="该排队消息已撤回：不再执行，也不进后续模型上下文（turn/retract 叙事落链；原文审计页可查）">
-                            已撤回
-                          </span>
-                        )}
-                        {it.role === 'user' && it.seq !== undefined && (
-                          <button
-                            className="mini fork-btn"
-                            data-testid={`fork-at-${it.seq}`}
-                            title="从此分叉（子会话回到这条消息之前——重新问/改问法，原链不动；⎇ 谱系后缀自动）"
-                            onClick={() => void forkSession(it.seq)}
-                          >
-                            ⎇ 分叉
-                          </button>
-                        )}
-                        {/* 0.24.0（ZS-2）：排队中消息的动作——撤回（不执行且不进模型上下文）/ 编辑（撤回原条 + 原文回输入框） */}
-                        {it.role === 'user' && it.pending && it.turnId && (
-                          <span className="queue-ops" data-testid={`queue-ops-${it.turnId}`}>
-                            <button
-                              className="mini"
-                              data-testid={`retract-${it.turnId}`}
-                              title="撤回：这条排队消息不再执行、也不进模型上下文（turn/retract 叙事落链——原文审计页可查；已开始执行的回合不可撤回）"
-                              onClick={() => void retractQueued(it.turnId!)}
-                            >
-                              撤回
-                            </button>
-                            <button
-                              className="mini"
-                              data-testid={`edit-queued-${it.turnId}`}
-                              title="编辑：撤回原条并把原文带回输入框——改完重新发送（已落链的消息不改写）"
-                              onClick={() => void editQueued(it.turnId!, it.text)}
-                            >
-                              编辑
-                            </button>
-                          </span>
-                        )}
-                      </div>
-                      <div className="bubble">{it.text}</div>
-                    </div>
-                  )
-                }
-                if (it.kind === 'tool') {
-                  return (
-                    <div key={i} className="msg agent">
-                      <div className="who">CR</div>
-                      <div className="bubble">
-                        <div className="toolcard">
-                          <div className="tc-head">
-                            工具 <code>{it.card.tool}</code>
-                            {it.card.authz === 'granted' && <span className="tag ok">已授权</span>}
-                            {it.card.authz === 'denied' && <span className="tag err">授权拒绝</span>}
-                          </div>
-                          <div className="tc-body">
-                            目标{' '}
-                            {it.card.argsPath ? (
-                              <code
-                                className="file-path"
-                                title="点击打开文件查看器（fs_read 同管线预览 · 动作落链）"
-                                onClick={() => openFileViewer(it.card.argsPath!, 'produced')}
-                              >
-                                {it.card.argsPreview}
-                              </code>
-                            ) : (
-                              <code>{it.card.argsPreview}</code>
-                            )}
-                            {it.card.result && <div className="ok-line">结果：{it.card.result}</div>}
-                            {it.card.error && <div className="err-line">{it.card.error}</div>}
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  )
-                }
-                if (it.kind === 'think') {
-                  return <ThinkBlock key={i} item={it} />
-                }
-                return (
-                  <div key={i} className={`line ${it.tone}${it.turnFailed ? ' turn-failed' : ''}`}>
-                    {it.text}
-                    {/* 0.24.0（ZS-3）：失败 / 截断回合动作——【继续】（原文「继续」交回模型接着跑）/
-                        【重发为新回合】（同一输入重来，原收口不改写）/【复制成因】 */}
-                    {it.failActions && (
-                      <div className="fail-actions" data-testid="turn-failed-actions">
-                        <button
-                          className="btn"
-                          data-testid="turn-failed-continue"
-                          title="发送「继续」——上下文保留，模型从当前进度接着跑（与手打「继续」同形态，落链可审计）"
-                          onClick={() => void sendText('继续')}
-                        >
-                          继续
-                        </button>
-                        <button
-                          className="btn"
-                          data-testid="turn-failed-retry"
-                          title={`重发为新回合：同一条输入重来（retryOf 锚定本回合 ${it.failActions.retry.turnId}；原收口不改写；排队中则按落链序执行）`}
-                          onClick={() => void retryFailedTurn(it.failActions!.retry)}
-                        >
-                          重发为新回合
-                        </button>
-                        {it.failActions.causeText && (
-                          <button className="btn" data-testid="turn-failed-copy" title="复制成因文本（排查 / 反馈用）" onClick={() => void copyCause(it.failActions!.causeText!)}>
-                            复制成因
-                          </button>
-                        )}
-                      </div>
-                    )}
-                    {it.subagentLink && (
-                      <button className="link-btn" onClick={() => { setAuditFocus(it.subagentLink!); setView('audit') }}>查看子链 ↗</button>
-                    )}
-                    {it.auditJump && (
-                      <button className="link-btn" onClick={() => { if (openId) setAuditFocus(openId); setView('audit') }}>审计原文 ↗</button>
-                    )}
-                  </div>
-                )
-              })}
-              {/* v0.9.0（D-SD3）：思考条——掩蔽流滚动呈现（内核侧已脱敏；即时态，assistant/turnEnd
-                  到达清零由叙事面接管）。v0.20.0 双态：开关 ON = 原文实时条（既有面）；OFF = 掩蔽
-                  指示行（仅「思考中」标签零原文——D-C1 纪律面，审计页恒可查） */}
-              {stream && stream.thinking && (
-                showThinking ? (
-                  <div className="msg agent thinking-live">
-                    <div className="who">CR</div>
-                    <div className="bubble">
-                      <span className="think-label">思考中</span>
-                      {stream.thinking}
-                      <span className="stream-cursor" aria-hidden />
-                    </div>
-                  </div>
-                ) : (
-                  <div className="line dim" data-testid="thinking-masked">思考中…（思考过程显示已关闭——原文审计页可见）</div>
-                )
-              )}
-              {/* 1.19.0：流式增量气泡（生成中实时上屏——内核脱敏放行段；assistant 事件到达即被事件全文取代） */}
-              {stream && (stream.text || stream.toolName) && (
-                <div className="msg agent streaming">
-                  <div className="who">CR</div>
-                  <div className="bubble">
-                    {stream.text ? (
-                      <>
-                        {stream.text}
-                        <span className="stream-cursor" aria-hidden />
-                      </>
-                    ) : (
-                      <span className="dim">正在调用工具 <code>{stream.toolName}</code>…（参数流式生成中）</span>
-                    )}
-                  </div>
+            <div className="chat-scroll" ref={scrollRef} onScroll={onChatScroll}>
+              {earlierTurns > 0 && (
+                <div className="chat-load-earlier">
+                  <button className="btn" data-testid="chat-load-earlier" onClick={loadEarlier} title={`向上补 ${CHAT_WINDOW_TURNS} 回合（视口里的内容不动）`}>
+                    显示更早（还有 {earlierTurns} 回合）
+                  </button>
                 </div>
               )}
+              {/* 0.25.0 批 B：消息流迁 ChatStream（Markdown 气泡 / 工具卡语义 / 分组 / 新内容分隔线 / 流式尾）；
+                  秒表经 ChatTickContext——500ms 计时只进秒表组件，不重渲回合段 */}
+              <ChatTickContext.Provider value={nowTick}>
+                <ChatStream rows={flowRows} dividerIndex={dividerIndex} stream={stream} showThinking={showThinking} actions={streamActions} pendingAuthz={pendingAuthz} />
+              </ChatTickContext.Provider>
             </div>
+            {!follow.pinned && (
+              <button className="jump-latest" data-testid="scroll-to-latest" onClick={jumpToLatest} title="回到链头并恢复自动跟随">
+                ↓ 回到最新{unread > 0 ? `（${unread} 条新内容）` : ''}
+              </button>
+            )}
             {/* T-24/T-25：已引用条 + 已附文件（输入区上方——✕ 撤销 = 补偿事件落链） */}
             {(activeRefs.length > 0 || attachments.length > 0) && (
               <div className="ref-chips">

@@ -7,8 +7,12 @@
     "jsx": "react-jsx",
     "strict": true,
     "noEmit": true,
+    "allowImportingTsExtensions": true,
     "skipLibCheck": true,
     "forceConsistentCasingInFileNames": true
   },
   "include": ["src/renderer/**/*", "src/shared/**/*"]
+  // allowImportingTsExtensions（0.25.0 批 B）：被 node 直接装载做行为测试的渲染层纯函数模块（tool-rows /
+  // chat-flow / stream-throttle）之间存在**运行时**导入——node 类型剥离加载器要求相对路径带 .ts 后缀
+  // （与根 tsconfig 同口径；既有渲染层模块只有类型导入，运行时被擦除，故此前用不上）。vite 原生解析 .ts 后缀。
 }

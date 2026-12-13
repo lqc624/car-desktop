@@ -1699,6 +1699,7 @@ export class SessionHandle {
           sessionId: this.sessionId,
           requestId: authorizationId,
           tool: call.tool,
+          callId: call.id, // 0.25.0（ZS-5）：与聊天流工具卡互锚
           capability,
           resource,
           timeoutMs: this.deps.authzTimeoutMs,

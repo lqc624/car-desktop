@@ -9,7 +9,7 @@
  *  双域可用：零运行时依赖（App.tsx 渲染面 + service/doctor 扫描面共用——单一真源）。
  */
 
-/** LlmErrorKind 注册表 9 类 → 中文标签 + 处置动作（内核 src/runtime-core/types.ts 对拍） */
+/** LlmErrorKind 注册表 11 类 → 中文标签 + 处置动作（内核 src/runtime-core/types.ts 对拍；1.23-W1 九类 + 1.27.8 请求时限面 +2） */
 export const FAILURE_KIND_LABEL: Record<string, string> = {
   'transport-4xx': '传输失败（provider 4xx）',
   'transport-exhausted': '传输不可达/重试耗尽（可重试）',
@@ -20,6 +20,9 @@ export const FAILURE_KIND_LABEL: Record<string, string> = {
   'context-limit-suspect': '疑似上下文超限（建议压缩或缩短输入）',
   'unmapped-finish': '未识别停止信号（provider 新形态）',
   'provider-stream-error': '网关流错误（overloaded 等）',
+  // 1.27.8（请求时限面）：本地计时器中止——上游可达（还在出流 / 连接健在），处置与「不可达」不同
+  'deadline-exceeded': '单请求时限到点（上游仍在出流——建议调高时限 / 关闭思考 / 换模型）',
+  'stream-stalled': '输出中途停顿（连续无数据——可重试）',
 }
 
 /** turnEnd abortedAt 两值 → 中文标签 */
@@ -63,6 +66,13 @@ export const MAX_CAUSE_CHARS = 240
 /** 内核错误 detail 归一（去重复前缀 + 抽 provider 状态行与 error.message + 限长） */
 export function normalizeFailureDetail(detail: string): string {
   let s = detail.trim()
+  // 1.27.8（请求时限面）：本地时限中止形态 `CAR-E-LLM-TIMEOUT: LLM 请求时限到点：<正文>（B080001）`
+  // → 只留正文（毫秒折秒）；hint 由 turnFailureView 的 userHint 面单出
+  const tmo = s.match(/^CAR-E-LLM-TIMEOUT: LLM 请求时限到点：([\s\S]*?)（B080001）$/)
+  if (tmo) {
+    const body = tmo[1]!.replace(/(\d+)ms/g, (_all, n: string) => `${Math.round(Number(n) / 1000)}s`)
+    return body.length > MAX_CAUSE_CHARS ? body.slice(0, MAX_CAUSE_CHARS) + '…' : body
+  }
   // 内核 providerUnreachable 前缀重复形态：CAR-E-X: CAR-E-X: 文案 —— 去重并抽出错误码
   let code: string | null = null
   s = s.replace(/^(CAR-E-[A-Z0-9-]+): \1: /, (_all, c: string) => {

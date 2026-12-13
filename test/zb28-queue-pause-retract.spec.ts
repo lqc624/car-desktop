@@ -29,6 +29,10 @@
  * ——即 P1/P2/P3 缺陷形态，本批按 ZS-1 裁决改写为「入队尾 + 暂停 + 显式继续」。
  *
  * 内核依赖：ZS-2 各条断言内核侧行为——发布内核 1.27.5 上 red，dep 钉 1.27.6 后转绿（s91 配对）。
+
+0.25.0 批 B（ZS-17②）改写登记：文末「ZS 静态门」里失败块动作区的可寻址断言原读 App.tsx——批 B 把消息流的
+行渲染迁到 ChatStream.tsx（App 经恒稳动作面转发同一批实现），该断言改读 ChatStream.tsx 并补三条转发判据；
+其余断言与判据不变。
  *
  * 登记事实（验收反转探针抓出，非本批裁决范围）：排队回合的首个请求里，自身 user 输入排在上一回合的回答
  * 之前、请求以 assistant 结尾——排队输入在发出时刻落链，内核投影按链序出消息；普通排队（无停止 / 无失败）
@@ -706,7 +710,8 @@ test('ZS 静态门：App.tsx 接线——暂停横幅继续钮 / 待执行气泡
   const { readFileSync } = await import('node:fs')
   const { dirname, join } = await import('node:path')
   const { fileURLToPath } = await import('node:url')
-  const src = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'renderer', 'App.tsx'), 'utf8')
+  const renderer = join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'renderer')
+  const src = readFileSync(join(renderer, 'App.tsx'), 'utf8')
   assert.match(src, /turnResume\(/, '【继续队列】接线 turn:resume')
   assert.match(src, /turnRetract\(/, '【撤回】接线 turn:retract')
   assert.match(src, /resumeQueue:\s*true/, '「入队并继续」接线')
@@ -715,7 +720,15 @@ test('ZS 静态门：App.tsx 接线——暂停横幅继续钮 / 待执行气泡
   assert.match(src, /failedTurnRetryOf\(/, '失败块重发数据源走纯函数')
   assert.match(src, /data-testid="queue-paused-banner"/, '暂停横幅可寻址')
   assert.match(src, /data-testid="send-queue-confirm"/, '发送确认条可寻址')
-  assert.match(src, /data-testid="turn-failed-actions"/, '失败块动作区可寻址')
+  // 0.25.0 批 B（ZS-17②）登记（显式语义变更，非无感）：消息流的行渲染自 App.tsx 迁 ChatStream.tsx——App 经
+  // 恒稳的 ChatStreamActions 转发同一批实现（turnRetract / resumeQueue / sendText 接线点不变）；失败块动作区
+  // 的可寻址标记随迁，判据不变（原断言读 App.tsx）
+  const stream = readFileSync(join(renderer, 'ChatStream.tsx'), 'utf8')
+  assert.match(src, /<ChatStream\s/, 'App 挂载 ChatStream（消息流行渲染唯一入口）')
+  assert.match(stream, /data-testid="turn-failed-actions"/, '失败块动作区可寻址（0.25.0 起在 ChatStream.tsx）')
+  assert.match(stream, /actions\.sendText\('继续'\)/, '【继续】仍走 sendText（与手打「继续」同形态）')
+  assert.match(stream, /actions\.retryFailedTurn\(item\.failActions!\.retry\)/, '【重发为新回合】仍走 retryFailedTurn')
+  assert.match(stream, /actions\.retractQueued\(item\.turnId\)/, '【撤回】仍走 retractQueued')
   // 忙态唯一写权不变（批 C 静态门延续）：本批不引入任何本地忙态推断
   assert.doesNotMatch(src, /setBusy\(/)
 })

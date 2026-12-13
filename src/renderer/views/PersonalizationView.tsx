@@ -32,9 +32,9 @@ import {
  *    选择性注入——用户显式开启后才有注入），预算 fail-visible（单条 ≤1000 / 条数 ≤16 /
  *    注入渲染实长 ≤4000），关闭或零条目 = 零注入零落链；
  *  - 注入指令计入模型上下文（ctx-pop「风格指令」/「长期记忆」行可见）；
- *  - 「通用行为」三开关 = 渲染显示偏好（全局 localStorage）：显示文件修改过程（fs_write/fs_delete
+ *  - 「通用行为」四开关 = 渲染显示偏好（全局 localStorage）：显示文件修改过程（fs_write/fs_delete
  *    工具卡）· 显示思考过程（实时思考条 + 回合后原文折叠块——v0.20.0）· 显示待办面板
- *    （todo_write 链投影——v0.20.0）；均端侧不落链，审计页恒全量可查。
+ *    （todo_write 链投影——v0.20.0）· 连续工具段分组摘要（v0.25.0 ZS-6）；均端侧不落链，审计页恒全量可查。
  */
 
 const SHOW_FS_CARDS_KEY = 'car-desktop.showFsCards'
@@ -56,6 +56,8 @@ export function PersonalizationView({
   onShowThinkingChange,
   showTodoPanel,
   onShowTodoPanelChange,
+  groupToolRuns,
+  onGroupToolRunsChange,
   onStatus,
   onFail,
 }: {
@@ -65,6 +67,8 @@ export function PersonalizationView({
   onShowThinkingChange: (next: boolean) => void
   showTodoPanel: boolean
   onShowTodoPanelChange: (next: boolean) => void
+  groupToolRuns: boolean
+  onGroupToolRunsChange: (next: boolean) => void
   onStatus: (s: string) => void
   onFail: (e: unknown) => void
 }) {
@@ -326,6 +330,18 @@ export function PersonalizationView({
           <span>
             显示文件修改过程
             <small>聊天流展示 fs_write / fs_delete 工具卡（关闭仅隐藏卡片——审计流水页恒全量可查；端侧偏好不落链）</small>
+          </span>
+        </label>
+        {/* 0.25.0（ZS-6）：连续工具段分组摘要——总开关（裁决：只给一个开关，不细分） */}
+        <label className="ps-toggle">
+          <input
+            type="checkbox"
+            checked={groupToolRuns}
+            onChange={(e) => onGroupToolRunsChange(e.target.checked)}
+          />
+          <span>
+            连续工具段分组摘要
+            <small>同一回合里连续的工具调用并成一行摘要（按类别计数，点击展开）；失败 / 被拒 / 结果不明的卡在收起时照常可见；关闭 = 每张工具卡逐张展开（端侧偏好不落链，即时生效）</small>
           </span>
         </label>
       </div>

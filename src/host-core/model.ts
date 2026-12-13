@@ -31,6 +31,7 @@ import {
 } from '@lqc123qwe/car-runtime'
 import type { HostModelFn, HostToolDef } from './types.ts'
 import type { SessionEventDTO } from '../shared/ipc-contract.ts'
+import { resolveRequestLimits } from '../shared/request-limits.ts'
 
 /** 供桌面装配的内核运行时件（打开会话时构建一次，随句柄生命周期） */
 export interface HostRuntime {
@@ -74,6 +75,9 @@ export async function loadHostRuntime(
   const loaded = loadCarConfig({ cwd: workspaceRoot })
   if (loaded.error) throw new Error(loaded.error)
   const llm = mergeLlmConfig(process.env, loaded.config, {})
+  // 1.27.8（请求时限面；2026-12-13 裁决「内核四项随 0.25.0 一起发」）：桌面缺省 30 分钟总时限 +
+  // 2 分钟停顿兜底（见 shared/request-limits.ts）；car.config llm.timeoutMs / llm.idleMs 键在场压过
+  const requestLimits = resolveRequestLimits(llm)
   const poolCfg = loaded.config.modelPool ?? null
   // K5-F：端点锚点 = 模型列表首条（一 URL 多模型——会话内切模型走 model/set）
   const endpointPrimary = endpoint?.models[0]?.id ?? null
@@ -106,6 +110,9 @@ export async function loadHostRuntime(
     const assembly = assembleModelPool({
       pool: poolCfg,
       credentials: credService,
+      // 1.27.8：请求时限面（池成员同口径——见 shared/request-limits.ts）
+      timeoutMs: requestLimits.timeoutMs,
+      idleMs: requestLimits.idleMs,
       ...(opts.routingSink ? { onDecide: opts.routingSink } : {}),
     })
     adapter = assembly.adapter
@@ -118,8 +125,8 @@ export async function loadHostRuntime(
       ? (endpoint.adapterId ?? 'openai-compat')
       : (llm.adapterId === 'anthropic' ? 'anthropic' : 'openai-compat')
     adapter = adapterId === 'anthropic'
-      ? createAnthropicAdapter({ baseUrl: baseUrl!, credentials: credService, provider: 'anthropic' })
-      : createOpenAICompatAdapter({ baseUrl: baseUrl!, credentials: credService, provider: 'openai-compat' })
+      ? createAnthropicAdapter({ baseUrl: baseUrl!, credentials: credService, provider: 'anthropic', timeoutMs: requestLimits.timeoutMs, idleMs: requestLimits.idleMs })
+      : createOpenAICompatAdapter({ baseUrl: baseUrl!, credentials: credService, provider: 'openai-compat', timeoutMs: requestLimits.timeoutMs, idleMs: requestLimits.idleMs })
   }
   core.registerLlmAdapter(adapter, { default: true })
   const contextWindow = endpoint?.models[0]?.contextWindow ?? null

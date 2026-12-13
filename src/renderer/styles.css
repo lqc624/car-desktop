@@ -1196,3 +1196,114 @@ button.sp-reclaim:hover {
 /* C1（RW-5）：RepoWiki 滞后提醒（读取时确定性对比——徽标 + 变更折叠清单） */
 .rw-stale { margin: 4px 0 8px; display: flex; flex-direction: column; gap: 4px; }
 .rw-stale-list { margin: 4px 0 0 18px; padding: 0; font-size: 12px; }
+
+/* ── 0.25.0 批 B（ZS-4 ~ ZS-8 / ZS-17②）：消息流阅读面 ─────────────────────────────── */
+/* ZS-8：滚动容器关掉浏览器 scroll anchoring——「显示更早」的滚动位补偿只由布局副作用做（不叠加） */
+.chat-scroll { overflow-anchor: none; }
+/* 气泡是 flex 子项：min-width 归零才肯收缩（长命令 / 长结果行不把气泡撑出 80% 列宽） */
+.msg .bubble { min-width: 0; }
+
+/* ZS-4：助手气泡 Markdown 正文——.msg .bubble 的 pre-wrap 在此复位（段落 / 列表 / 表格按块排） */
+.md-wrap { min-width: 0; }
+.md-body { white-space: normal; min-width: 0; }
+.md-body > :first-child { margin-top: 0; }
+.md-body > :last-child { margin-bottom: 0; }
+.md-body p { margin: 0 0 0.6em; }
+.md-body h1, .md-body h2, .md-body h3, .md-body h4, .md-body h5, .md-body h6 { margin: 0.9em 0 0.4em; line-height: 1.35; font-weight: 700; }
+.md-body h1 { font-size: 1.22em; }
+.md-body h2 { font-size: 1.12em; }
+.md-body h3, .md-body h4, .md-body h5, .md-body h6 { font-size: 1em; }
+.md-body ul, .md-body ol { margin: 0 0 0.6em; padding-left: 1.5em; }
+.md-body li { margin: 0.12em 0; }
+.md-body li > p { margin: 0; }
+.md-body li.task-item { list-style: none; margin-left: -1.3em; }
+.md-body blockquote { margin: 0 0 0.6em; padding: 2px 0 2px 10px; border-left: 3px solid var(--border); color: var(--text-2); }
+.md-body hr { border: none; border-top: 1px solid var(--border); margin: 0.8em 0; }
+.md-body a { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
+.md-body code { font-family: Consolas, monospace; font-size: 0.92em; background: var(--panel); border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; }
+.md-body pre { margin: 0 0 0.6em; padding: 10px 12px; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; overflow-x: auto; white-space: pre; word-break: normal; font-size: 12px; line-height: 1.55; }
+.md-body pre code { background: none; border: none; padding: 0; font-size: inherit; }
+.md-body table { display: block; max-width: 100%; margin: 0 0 0.6em; overflow-x: auto; border-collapse: collapse; font-size: 0.95em; }
+.md-body th, .md-body td { border: 1px solid var(--border); padding: 4px 8px; text-align: left; }
+.md-body th { background: var(--bg); }
+/* 解析失败 / DOM 消毒不可用的退化面：转义纯文本（文字不丢，只是不成文） */
+.md-body .md-plain { padding: 0; background: none; border: none; color: inherit; font-family: inherit; white-space: pre-wrap; word-break: break-word; }
+/* 代码块壳：语言标签 + 复制钮（常量标记，消毒之后注入） */
+.code-wrap { margin: 0 0 0.6em; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); overflow: hidden; }
+.md-body .code-wrap > pre { margin: 0; border: none; border-radius: 0; }
+.code-bar { display: flex; align-items: center; gap: 8px; padding: 3px 6px 3px 10px; background: var(--bg); border-bottom: 1px solid var(--border); font-size: 11px; color: var(--text-3); }
+.code-lang { font-family: Consolas, monospace; }
+.code-copy { margin-left: auto; font: inherit; font-size: 11px; padding: 1px 8px; border-radius: 5px; border: 1px solid var(--border); background: var(--panel); color: var(--text-2); cursor: pointer; }
+.code-copy:hover { border-color: var(--accent); color: var(--accent); }
+.msg-full-toggle { display: block; margin-top: 4px; }
+/* 流式光标接在正文末块行尾（Markdown 是结构化 DOM——光标只能由 CSS 接） */
+.msg.streaming .md-body > :last-child::after {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 14px;
+  margin-left: 3px;
+  vertical-align: text-bottom;
+  background: var(--accent, #5e6ad2);
+  border-radius: 2px;
+  animation: stream-blink 0.9s steps(2, start) infinite;
+}
+/* 文字钮（仅本批新增面——.line / .subagent-panel 下的既有样式不动） */
+.toolcard .link-btn, .tool-group .link-btn, .msg .link-btn, .authz-body .link-btn { font: inherit; font-size: 11px; padding: 1px 7px; border-radius: 6px; border: 1px solid rgba(94, 106, 210, 0.45); background: transparent; color: var(--accent, #5e6ad2); cursor: pointer; }
+.toolcard .link-btn:hover, .tool-group .link-btn:hover, .msg .link-btn:hover, .authz-body .link-btn:hover { background: rgba(94, 106, 210, 0.12); }
+
+/* ZS-5：工具卡语义化——标题动词 / 生命周期态 / 秒表 / 徽标 */
+.toolcard .tc-head { flex-wrap: wrap; gap: 6px; row-gap: 4px; }
+.tc-title { color: var(--text); }
+.toolcard .tc-tool { font-weight: 400; font-size: 11px; color: var(--text-3); }
+.tc-badge { display: inline-flex; align-items: center; gap: 4px; padding: 0 7px; border-radius: 99px; border: 1px solid var(--border); background: var(--panel); color: var(--text-2); font-size: 10.5px; line-height: 1.6; font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.tc-badge.tc-warn { background: #fdf3e0; border-color: rgba(185, 125, 16, 0.4); color: #b97d10; }
+.tc-badge.tc-run { background: var(--accent-soft); border-color: rgba(94, 106, 210, 0.35); color: var(--accent); }
+button.tc-badge { cursor: pointer; font-family: inherit; }
+button.tc-badge:hover { filter: brightness(0.95); text-decoration: underline; }
+.tc-badge .sp-spin { width: 10px; height: 10px; border: 2px solid rgba(94, 106, 210, 0.25); border-top-color: var(--accent); border-radius: 50%; animation: sp-rotate 0.8s linear infinite; }
+.toolcard.lc-running, .toolcard.lc-authz { border-color: rgba(94, 106, 210, 0.5); }
+.toolcard.lc-running > .tc-head, .toolcard.lc-authz > .tc-head { background: var(--accent-soft); }
+.toolcard.lc-failed, .toolcard.lc-denied, .toolcard.lc-aborted, .toolcard.lc-recovered, .toolcard.lc-missing { border-color: rgba(210, 73, 73, 0.5); }
+.toolcard.lc-failed > .tc-head, .toolcard.lc-denied > .tc-head, .toolcard.lc-aborted > .tc-head, .toolcard.lc-recovered > .tc-head, .toolcard.lc-missing > .tc-head { background: var(--danger-soft); }
+.toolcard .tc-cmd { margin: 0 0 4px; padding: 6px 8px; background: var(--panel); border: 1px solid var(--border); border-radius: 6px; font-family: Consolas, monospace; font-size: 11.5px; line-height: 1.5; white-space: pre-wrap; word-break: break-all; color: var(--text); }
+.toolcard .tc-detail { word-break: break-all; }
+.toolcard .tc-args { margin: 4px 0 0; padding: 6px 8px; max-height: 16em; overflow: auto; background: var(--panel); border: 1px solid var(--border); border-radius: 6px; font-family: Consolas, monospace; font-size: 11px; line-height: 1.5; white-space: pre-wrap; word-break: break-all; }
+.toolcard .tc-detail-line { padding: 4px 10px; border-top: 1px dashed var(--border); color: var(--text-3); font-size: 11px; font-variant-numeric: tabular-nums; }
+/* ZS-6：结果折叠——头段 + 展开 / 复制 */
+.toolcard .tc-result { margin: 0; padding: 6px 10px; max-height: 22em; overflow: auto; background: var(--panel); border-top: 1px solid var(--border); color: var(--text-2); font-family: Consolas, monospace; font-size: 11.5px; line-height: 1.5; white-space: pre-wrap; word-break: break-all; }
+.toolcard .tc-foot { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; padding: 3px 10px 5px; background: var(--panel); }
+.toolcard .err-line { margin: 0; padding: 4px 10px 6px; background: var(--panel); word-break: break-all; }
+
+/* ZS-6：连续工具段分组摘要 */
+.tool-group { border: 1px solid var(--border); border-radius: 8px; background: var(--bg); overflow: hidden; font-size: 12px; }
+.tool-group .tg-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; width: 100%; padding: 6px 10px; border: none; background: transparent; font: inherit; color: var(--text-2); text-align: left; cursor: pointer; }
+.tool-group .tg-head:hover { background: rgba(94, 106, 210, 0.08); }
+.tg-caret { font-size: 10px; color: var(--text-3); }
+.tg-summary { color: var(--text); font-weight: 600; }
+.tg-count { margin-left: auto; font-size: 11px; color: var(--text-3); }
+.tool-group .tg-more { display: block; margin: 0 8px 8px 16px; }
+/* 组内的卡：满宽、去头像去气泡壳（组本身就是「CR 的一串动作」） */
+.tool-group .msg { max-width: none; }
+.tool-group .msg + .msg { margin-top: 8px; }
+.tool-group .msg .who { display: none; }
+.tool-group .msg .bubble { flex: 1; min-width: 0; padding: 0 8px 8px; background: transparent; border: none; }
+.tool-group .toolcard { margin-top: 0; }
+
+/* ZS-8：新内容分隔线（与阅读位同源）/ 回到最新悬浮钮 / 显示更早 */
+.new-content-divider { display: flex; align-items: center; gap: 10px; align-self: stretch; margin: 2px 0; color: var(--accent); font-size: 11px; font-weight: 600; }
+.new-content-divider::before, .new-content-divider::after { content: ''; flex: 1; border-top: 1px dashed rgba(94, 106, 210, 0.5); }
+.jump-latest { position: absolute; left: 50%; bottom: 78px; transform: translateX(-50%); z-index: 5; padding: 5px 14px; border: 1px solid var(--accent); border-radius: 99px; background: var(--panel); color: var(--accent); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; box-shadow: 0 4px 14px rgba(23, 23, 28, 0.16); white-space: nowrap; }
+.jump-latest:hover { background: var(--accent-soft); }
+.chat-load-earlier { align-self: center; }
+.chat-load-earlier .btn { padding: 2px 12px; font-size: 11px; }
+/* .chat-scroll 是列向 flex 容器：直接子元素显式不收缩。普通行（.msg / .line）靠 flex 项默认的
+   min-height:auto 挡住收缩，但**设了 overflow 的项最小高度归零**——.tool-group 为圆角裁切设了
+   overflow:hidden，内容一溢出整行被压成一道边框线（批 B 终验截图抓出：DOM 断言全绿而屏上不可见）。 */
+.tool-group, .new-content-divider, .chat-load-earlier { flex-shrink: 0; }
+/* ZS-5：授权卡 ↔ 工具卡互锚——目标行闪一下 */
+.row-flash { animation: row-flash 1.6s ease-out 1; }
+@keyframes row-flash {
+  0%, 100% { box-shadow: none; }
+  20%, 55% { box-shadow: 0 0 0 3px rgba(94, 106, 210, 0.5); }
+}

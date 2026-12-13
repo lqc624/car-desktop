@@ -412,6 +412,11 @@ export interface AuthzPendingPush {
   /** 内核 authorizationId（幂等锚点） */
   requestId: string
   tool: string
+  /**
+   * 0.25.0（ZS-5）：本次工具调用的链上 id（toolCall.id）——授权卡与聊天流工具卡互锚的数据源
+   * （等待授权徽标 ↔ 授权卡回链）。可选 = 加法：旧宿主 / 合成卡缺键时互锚面不出，其余不受影响。
+   */
+  callId?: string
   capability: string
   resource: string
   reason?: string

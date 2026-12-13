@@ -88,3 +88,23 @@ test('zb27-6: turnFailureView——detail 缺席 / 非字符串 / 无 message �
   const raw = 'kernel exploded in a novel way'
   assert.equal(turnFailureView({ reason: 'error', detail: raw }).cause, raw, '未知 detail 原文回退')
 })
+
+test('zb27-7: 1.27.8 时限错误面——CAR-E-LLM-TIMEOUT 正文直出（毫秒折秒、前缀码尾剥除）+ 不再报「不可达」', () => {
+  const detail = 'CAR-E-LLM-TIMEOUT: LLM 请求时限到点：单请求整体时限 120000ms 到点——本地中止（上游仍在出流；已收内容保留）（B080001）'
+  const v = turnFailureView({
+    reason: 'error',
+    detail,
+    userHint: '单个模型请求超出时限，本轮已停止——可调高时限、关闭思考或换模型',
+    retryable: false,
+    kind: 'deadline-exceeded',
+  })
+  assert.equal(v.cause, '单请求整体时限 120s 到点——本地中止（上游仍在出流；已收内容保留）', '只留正文：前缀 / 码尾剥除，毫秒折秒')
+  assert.equal(v.hint, '单个模型请求超出时限，本轮已停止——可调高时限、关闭思考或换模型')
+  assert.equal(v.retryable, false, '到点不建议原样重试')
+  assert.ok(!v.cause.includes('不可达') && !v.cause.includes('重试耗尽'), '不再误归「Provider 不可达 / 重试耗尽」')
+  assert.equal(
+    normalizeFailureDetail('CAR-E-LLM-TIMEOUT: LLM 请求时限到点：流停顿——连续 120000ms 无数据（本地中止）（B080001）'),
+    '流停顿——连续 120s 无数据（本地中止）',
+    '停顿形态同口径',
+  )
+})

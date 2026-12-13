@@ -582,6 +582,7 @@ export class SubagentManager {
             sessionId: this.deps.parentSessionId,
             requestId: authorizationId,
             tool: call.tool,
+            callId: call.id, // 0.25.0（ZS-5）：子链调用 id（父面卡互锚数据源——父链无对应工具卡时不出回链）
             capability,
             resource,
             timeoutMs: this.deps.authzTimeoutMs,
