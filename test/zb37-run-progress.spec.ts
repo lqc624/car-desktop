@@ -393,7 +393,9 @@ test('zb37-12 静态门：投影与渲染接线（buildChatItems 三处分支 / 
   // 检查点行：CR-1 形态的 scheduled / finished 走新行（排在旧续段分支之前）；旧叙事保持旧文案
   assert.match(app, /else if \(type === 'turn\/continuation' && checkpointRowOf\(e\)\) \{\s*\n\s*const checkpoint = checkpointRowOf\(e\)!/, 'CR-1 形态叙事先出检查点行')
   assert.match(app, /text: checkpointRowText\(checkpoint, checkpoint\.outcome === 'scheduled' \? sourceTurnUsage\(events, i, checkpoint\.sourceTurnId\) : null\)[^\n]*\n\s*checkpoint,/, '检查点行文案（scheduled 带源回合用量）+ 事实随行')
-  assert.match(app, /已落链排队，继续执行而非等待追问/, '旧版续段叙事仍按现状渲染')
+  // CR-3 起续段叙事的文案单点在 run-progress.ts（continuationLineText——止损行与旧叙事分支共用一个源）
+  assert.match(srcText('../src/renderer/run-progress.ts'), /已落链排队，继续执行而非等待追问/, '旧版续段叙事仍按现状渲染')
+  assert.match(app, /text: continuationLineText\(p\)/, 'App 的续段叙事行消费同一文案源')
   assert.match(app, /else if \(type === 'turn\/continuation'\) \{/, 'stopped / 旧叙事分支仍在')
   // 问题地图：续轮消息不进导航
   assert.match(search, /it\.cont \|\| /, 'questionMapOf 跳过续轮消息')
@@ -768,7 +770,9 @@ test('zb37-19 两轮之间（退避等待）：busy=false 而投影仍在——p
 
 test('zb37-20 预算止损 / 续轮被停止的 Run：stopped 叙事带末检查点 progress（链上末点 = 终态）；收口后无投影', async () => {
   let n = 0
-  const stopped = makeEnv((e) => async () => todoStep(e, `s${++n}`, [['实际执行', 'in_progress']]), S({ checkpointEverySteps: 3, maxRounds: 2 }))
+  // wrapup 关掉：本用例看的是止损叙事本身的末检查点（收尾轮另有 zb39-6）
+  const noWrap = run.sanitizeContinuationSettings({ ...run.factoryContinuationSettings(), wrapup: false, budget: { ...run.factoryContinuationSettings().budget, checkpointEverySteps: 3, maxRounds: 2 } })
+  const stopped = makeEnv((e) => async () => todoStep(e, `s${++n}`, [['实际执行', 'in_progress']]), noWrap)
   try {
     stopped.h.sendTurn('任务')
     await settle(stopped, 'T2', '轮次预算止损')

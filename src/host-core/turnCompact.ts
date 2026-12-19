@@ -8,6 +8,10 @@
  *  - K-2 applyCompaction 的回合内模式（按步保护）、K-3 pruneToolResults（工具结果修剪）经本模块的包装调用；
  *  - planCompaction 单独探测：宿主在请求模型生成的检查点摘要之前取折叠区间与保留集合（Q-CR9，见
  *    turnCheckpoint.ts）；缺席 = 只用内核的确定性摘要。
+ *  - K-5 前序摘要合并（内核 1.30，设计 §13.13）：以 liveSummaries 在位与否判别能力——在位 = 宿主的六个压缩
+ *    调用点（回合内三处经 applyInTurnCompaction、常规三处经 applyRegularCompaction）都开启合并：新摘要由
+ *    「当时活着的前序摘要 + 本次折叠区间」生成并取代它们（compact 载荷尾键 supersedes），任一时刻上下文里至多
+ *    一份摘要；缺席（钉旧内核）= 不传新选项，维持各自顺延（1.29 形态）。
  *
  * 红线：
  *  - **检查点必须排在请求快照之前**（内核 K-1）——宿主不在模型回调里追加压缩事件（否则实际发出的请求
@@ -29,7 +33,36 @@ export const IN_TURN_NEEDS_KERNEL =
 export const IN_TURN_PROTECT_STEPS = 8
 
 type PruneFn = (log: SessionLog, opts: { turnId: string; minChars?: number; headChars?: number; tailChars?: number }) => Array<{ seq: number; chars: number }>
-type InTurnApply = (log: SessionLog, opts: { turnId?: string; inTurn: { turnId: string; protectLastSteps?: number }; summarize?: (events: readonly SessionEvent[]) => string }) => SessionEvent
+type InTurnApply = (log: SessionLog, opts: { turnId?: string; inTurn: { turnId: string; protectLastSteps?: number }; summarize?: (events: readonly SessionEvent[], prior?: readonly PriorSummary[]) => string; mergePriorSummaries?: boolean }) => SessionEvent
+type RegularApply = (log: SessionLog, opts: { turnId?: string; protectLastTurns?: number; mergePriorSummaries?: boolean }) => SessionEvent
+
+/** K-5：内核活着的前序摘要（liveSummaries 的返回项——结构子集；钉旧内核的类型声明里没有它，故本地定义） */
+export interface PriorSummary {
+  seq: number
+  mode?: 'in-turn'
+  summary: string
+}
+type LiveSummariesFn = (log: SessionLog) => PriorSummary[]
+
+/**
+ * K-5（内核 1.30）前序摘要合并在位性：liveSummaries 出面 = 可合并；缺席 = null（钉旧内核——前序摘要各自顺延）。
+ * 类型面经 unknown 读取（钉旧内核的类型声明里没有这个导出）。
+ */
+export function kernelLiveSummaries(ns: unknown = carRuntime): LiveSummariesFn | null {
+  const fn = (ns as { liveSummaries?: unknown }).liveSummaries
+  return typeof fn === 'function' ? (fn as LiveSummariesFn) : null
+}
+
+/** 合并选项：内核在位 = 开启；缺席 = 空对象（不向旧内核传它不认识的选项——调用形态不变）。只经下面两个包装交给内核 */
+export function mergePriorOpt(ns: unknown = carRuntime): { mergePriorSummaries?: boolean } {
+  return kernelLiveSummaries(ns) ? { mergePriorSummaries: true } : {}
+}
+
+/** compact 事件取代了几份前序摘要（payload.supersedes 长度）；无键 / 空数组 / 非数组 = 0（不注明） */
+export function mergedCountOf(payload: unknown): number {
+  const p = (payload ?? null) as { supersedes?: unknown } | null
+  return Array.isArray(p?.supersedes) ? p.supersedes.length : 0
+}
 
 /** K-3 写入点在位性：缺席 = null（钉已发布的旧内核） */
 export function kernelPruneToolResults(ns: unknown = carRuntime): PruneFn | null {
@@ -37,14 +70,26 @@ export function kernelPruneToolResults(ns: unknown = carRuntime): PruneFn | null
   return typeof fn === 'function' ? (fn as PruneFn) : null
 }
 
-/** K-2 回合内压缩（按步保护）：内核缺席 = null（调用方按降级处理，禁私补） */
+/** K-2 回合内压缩（按步保护）：内核缺席 = null（调用方按降级处理，禁私补）；内核 ≥ 1.30 时开启前序摘要合并 */
 export function applyInTurnCompaction(
   log: SessionLog,
-  opts: { turnId?: string; inTurn: { turnId: string; protectLastSteps?: number }; summarize?: (events: readonly SessionEvent[]) => string },
+  opts: { turnId?: string; inTurn: { turnId: string; protectLastSteps?: number }; summarize?: (events: readonly SessionEvent[], prior?: readonly PriorSummary[]) => string },
   ns: unknown = carRuntime,
 ): SessionEvent | null {
   if (!kernelPruneToolResults(ns)) return null
-  return (ns as { applyCompaction: InTurnApply }).applyCompaction(log, opts)
+  return (ns as { applyCompaction: InTurnApply }).applyCompaction(log, { ...opts, ...mergePriorOpt(ns) })
+}
+
+/**
+ * 常规压缩（立即压缩 session:compact / 回合开始前的自动压缩 / 超窗降级的强制压缩）：内核 ≥ 1.30 时开启前序
+ * 摘要合并——否则一次常规压缩会把此前的检查点摘要整份丢掉（1.14 起的既有行为，有了合并之后不再保留）。
+ */
+export function applyRegularCompaction(
+  log: SessionLog,
+  opts: { turnId?: string; protectLastTurns?: number },
+  ns: unknown = carRuntime,
+): SessionEvent {
+  return (ns as { applyCompaction: RegularApply }).applyCompaction(log, { ...opts, ...mergePriorOpt(ns) })
 }
 
 export interface InTurnPlan {
@@ -68,7 +113,11 @@ export function inTurnDoctorRow(ns: unknown = carRuntime): DoctorRow {
   const summary = kernelPlanCompaction(ns)
     ? '检查点摘要由模型生成（未成退回确定性摘要）'
     : '内核未出面 planCompaction——检查点摘要只用确定性摘要'
-  return { label: '回合内压缩', ok: true, detail: `内核 pruneToolResults 在位（内核 1.29 seam 出面）——步前检查、按步保护、超窗重试已接入；${summary}` }
+  // K-5：前序摘要合并的在位性如实陈述（钉旧内核 = 各自顺延）
+  const merge = kernelLiveSummaries(ns)
+    ? '前序摘要合并已接入（内核 1.30 seam 出面 liveSummaries）——任一时刻上下文里至多一份摘要'
+    : '内核未出面 liveSummaries——前序摘要各自顺延（不合并）'
+  return { label: '回合内压缩', ok: true, detail: `内核 pruneToolResults 在位（内核 1.29 seam 出面）——步前检查、按步保护、超窗重试已接入；${summary}；${merge}` }
 }
 
 interface CompactLike { kind: string; seq: number; turnId?: string; payload?: unknown }

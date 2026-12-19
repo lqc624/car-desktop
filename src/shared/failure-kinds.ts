@@ -110,5 +110,23 @@ export function turnFailureView(meta: Record<string, unknown>): TurnFailureView 
   return { label: '回合失败', cause: hasDetail ? normalizeFailureDetail(detail) : '内核未给出错误详情（审计页查 turnEnd）', hint, retryable }
 }
 
+/**
+ * 失败状态条（0.23.1 turnEnd 状态条的单一真源）：error 收口 → 「标签：成因 · 提示」；非 error → null。
+ * 文案逐字节 = 0.23.1 在 App 里的内联拼法（zb27 口径不动）——CR-3 修只治「迟滞」，不改字。
+ */
+export function failureStatusLine(meta: Record<string, unknown>): string | null {
+  if (String(meta['reason'] ?? '') !== 'error') return null
+  const fv = turnFailureView(meta)
+  return `${fv.label}${fv.cause ? `：${fv.cause}` : ''}${fv.hint ? ` · ${fv.hint}` : ''}`
+}
+
+/**
+ * 失败状态条的提交延迟（毫秒）——CR-3 修「顶部状态条滞后」。
+ * 回合 error 收口（max-steps 等）后，驱动器在同一拍的收口回调里就落续段叙事（scheduled / wrapup / stopped…）；
+ * 延迟一拍再上状态条，叙事一到即取消（窗口内）或清掉（已上屏）——Run 续轮 / 收尾 / 止损收口后屏顶不再挂
+ * 「发送继续」的失败提示；没被驱动器承接的失败（白名单外 error / 单轮故障 / 退避等待中的重试）照 0.23.1 上屏。
+ */
+export const FAILURE_STATUS_DELAY_MS = 150
+
 /** 内核注册表对拍（9 类全在表——漏项 fail-visible 供测试钉死） */
 export const FAILURE_KIND_IDS = Object.keys(FAILURE_KIND_LABEL)

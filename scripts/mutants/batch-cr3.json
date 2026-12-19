@@ -1,0 +1,798 @@
+[
+  {
+    "id": "C01 收尾轮缺省关",
+    "file": "src/host-core/continuation-run.ts",
+    "find": "    wrapup: true,\n  }\n}",
+    "replace": "    wrapup: false,\n  }\n}",
+    "count": 1,
+    "specs": [
+      "zb39-wrapup-continue.spec.ts"
+    ],
+    "pattern": "zb39-1",
+    "targets": [
+      "zb39-1"
+    ],
+    "desc": "C01 收尾轮缺省关——锚点预检与变异验证见 v0.26 批 C CR-3 落码记录"
+  },
+  {
+    "id": "C02 收尾轮开关非法值不回缺省",
+    "file": "src/host-core/continuation-run.ts",
+    "find": "    wrapup: typeof r['wrapup'] === 'boolean' ? r['wrapup'] : d.wrapup,",
+    "replace": "    wrapup: r['wrapup'] === true,",
+    "count": 1,
+    "specs": [
+      "zb39-wrapup-continue.spec.ts"
+    ],
+    "pattern": "zb39-1",
+    "targets": [
+      "zb39-1"
+    ],
+    "desc": "C02 收尾轮开关非法值不回缺省——锚点预检与变异验证见 v0.26 批 C CR-3 落码记录"
+  },
+  {
+    "id": "C03 收尾原因码集合少一种（retry-exhausted）",
+    "file": "src/host-core/continuation-run.ts",
+    "find": "  'budget-rounds', 'budget-steps', 'budget-wall-clock', 'budget-requests',\n  'no-progress', 'deny-budget', 'retry-exhausted',\n])",
+    "replace": "  'budget-rounds', 'budget-steps', 'budget-wall-clock', 'budget-requests',\n  'no-progress', 'deny-budget',\n])",
+    "count": 1,
+    "specs": [
+      "zb39-wrapup-continue.spec.ts"
+    ],
+    "pattern": "zb39-2",
+    "targets": [
+      "zb39-2"
+    ],
+    "desc": "C03 收尾原因码集合少一种（retry-exhausted）——锚点预检与变异验证见 v0.26 批 C CR-3 落码记录"
+  },
+  {
+    "id": "C04 开关关掉仍带收尾标记",
+    "file": "src/host-core/continuation-run.ts",
+    "find": "    wrapup: code !== null && WRAPUP_CODES.has(code) && settings.wrapup,",
+    "replace": "    wrapup: code !== null && WRAPUP_CODES.has(code),",
+    "count": 1,
+    "specs": [
+      "zb39-wrapup-continue.spec.ts"
+    ],
+    "pattern": "zb39-2",
+    "targets": [
+      "zb39-2"
+    ],
+    "desc": "C04 开关关掉仍带收尾标记——锚点预检与变异验证见 v0.26 批 C CR-3 落码记录"
+  },
+  {
+    "id": "C05 任何原因码都带收尾（含用户停止 / 连续执行关闭）",
+    "file": "src/host-core/continuation-run.ts",
+    "find": "    wrapup: code !== null && WRAPUP_CODES.has(code) && settings.wrapup,",
+    "replace": "    wrapup: code !== null && settings.wrapup,",
+    "count": 1,
+    "specs": [
+      "zb39-wrapup-continue.spec.ts"
+    ],
+    "pattern": "zb39-2",
+    "targets": [
+      "zb39-2"
+    ],
+    "desc": "C05 任何原因码都带收尾（含用户停止 / 连续执行关闭）——锚点预检与变异验证见 v0.26 批 C CR-3 落码记录"
+  },
+  {
+    "id": "C06 收尾轮收口不再续轮→改回续轮",
+    "file": "src/host-core/continuation-run.ts",
+    "find": "  const wrap = wrapupFor(events, close.turnId)\n  if (wrap) {",
+    "replace": "  const wrap = wrapupFor(events, close.turnId)\n  if (false && wrap) {",
+    "count": 1,
+    "specs": [
+      "zb39-wrapup-continue.spec.ts"
+    ],
+    "pattern": "zb39-3",
+    "targets": [
+      "zb39-3"
+    ],
+    "desc": "C06 收尾轮收口不再续轮→改回续轮——锚点预检与变异验证见 v0.26 批 C CR-3 落码记录"
+  },
+  {
+    "id": "C07 收尾轮被用户停止 → 不落 user-stopped",
+    "file": "src/host-core/continuation-run.ts",
+    "find": "    if (close.reason === 'aborted') return stop('user-stopped', null)",
+    "replace": "    if (close.reason === 'aborted') return stop(null, null)",
+    "count": 1,
+    "specs": [
+      "zb39-wrapup-continue.spec.ts"
+    ],
+    "pattern": "zb39-3",
+    "targets": [
+      "zb39-3"
+    ],
+    "desc": "C07 收尾轮被用户停止 → 不落 user-stopped——锚点预检与变异验证见 v0.26 批 C CR-3 落码记录"
+  },
+  {
+    "id": "C08 收尾叙事里的原因码不校验",
+    "file": "src/host-core/continuation-run.ts",
+    "find": "    const code = isStopCode(wrap['code']) ? wrap['code'] : null",
+    "replace": "    const code = wrap['code'] as StopCode",
+    "count": 1,
+    "specs": [
+      "zb39-wrapup-continue.spec.ts"
+    ],
+    "pattern": "zb39-3",
+    "targets": [
+      "zb39-3"
+    ],
+    "desc": "C08 收尾叙事里的原因码不校验——锚点预检与变异验证见 v0.26 批 C CR-3 落码记录"
+  },
+  {
+    "id": "C09 收尾轮收口不沿用止损说明",
+    "file": "src/host-core/continuation-run.ts",
+    "find": "      message: code && typeof wrap['message'] === 'string' ? wrap['message'] : null,",
+    "replace": "      message: null,",
+    "count": 1,
+    "specs": [
+      "zb39-wrapup-continue.spec.ts"
+    ],
+    "pattern": "zb39-3",
+    "targets": [
+      "zb39-3"
+    ],
+    "desc": "C09 收尾轮收口不沿用止损说明——锚点预检与变异验证见 v0.26 批 C CR-3 落码记录"
+  },
+  {
+    "id": "C10 收尾轮收口仍带收尾标记（再出第二个收尾轮）",
+    "file": "src/host-core/continuation-run.ts",
+    "find": "      wrapup: false, summary: run.summary,\n    }",
+    "replace": "      wrapup: settings.wrapup, summary: run.summary,\n    }",
+    "count": 1,
+    "specs": [
+      "zb39-wrapup-continue.spec.ts"
+    ],
+    "pattern": "zb39-3",
+    "targets": [
+      "zb39-3"
+    ],
+    "desc": "C10 收尾轮收口仍带收尾标记（再出第二个收尾轮）——锚点预检与变异验证见 v0.26 批 C CR-3 落码记录"
+  },
+  {
+    "id": "C11 收尾叙事的 reason 也数成重试",
+    "file": "src/host-core/continuation-run.ts",
+    "find": "    if (sched?.['outcome'] !== 'scheduled') continue\n",
+    "replace": "    if (false) continue\n",
+    "count": 1,
+    "specs": [
+      "zb39-wrapup-continue.spec.ts"
+    ],
+    "pattern": "zb39-3",
+    "targets": [
+      "zb39-3"
+    ],
+    "desc": "C11 收尾叙事的 reason 也数成重试——锚点预检与变异验证见 v0.26 批 C CR-3 落码记录"
+  },
+  {
+    "id": "C12 收尾轮不算进 Run（scheduledFor 只认 scheduled）",
+    "file": "src/host-core/continuation-run.ts",
+    "find": "    if ((p['outcome'] === 'scheduled' || p['outcome'] === 'wrapup') && p['continuationTurnId'] === turnId) return p",
+    "replace": "    if (p['outcome'] === 'scheduled' && p['continuationTurnId'] === turnId) return p",
+    "count": 1,
+    "specs": [
+      "zb39-wrapup-continue.spec.ts"
+    ],
+    "pattern": "zb39-3",
+    "targets": [
+      "zb39-3"
+    ],
+    "desc": "C12 收尾轮不算进 Run（scheduledFor 只认 scheduled）——锚点预检与变异验证见 v0.26 批 C CR-3 落码记录"
+  },
+  {
+    "id": "C13 收口汇总：工具调用分类计数漏掉",
+    "file": "src/host-core/continuation-run.ts",
+    "find": "      out.byTool.set(toolOf(e), (out.byTool.get(toolOf(e)) ?? 0) + 1)\n",
+    "replace": "\n",
+    "count": 1,
+    "specs": [
+      "zb39-wrapup-continue.spec.ts"
+    ],
+    "pattern": "zb39-4",
+    "targets": [
+      "zb39-4"
+    ],
+    "desc": "C13 收口汇总：工具调用分类计数漏掉——锚点预检与变异验证见 v0.26 批 C CR-3 落码记录"
+  },
+  {
+    "id": "C14 收口汇总：失败调用不计失败",
+    "file": "src/host-core/continuation-run.ts",
+    "find": "      out.failedTotal++\n      out.failedByTool.set(tool, (out.failedByTool.get(tool) ?? 0) + 1)\n",
+    "replace": "      // 失败调用不计\n",
+    "count": 1,
+    "specs": [
+      "zb39-wrapup-continue.spec.ts"
+    ],
+    "pattern": "zb39-4",
+    "targets": [
+      "zb39-4"
+    ],
+    "desc": "C14 收口汇总：失败调用不计失败——锚点预检与变异验证见 v0.26 批 C CR-3 落码记录"
+  },
+  {
+    "id": "C15 收口汇总：写入文件按调用计而不是按路径去重",
+    "file": "src/host-core/continuation-run.ts",
+    "find": "      if (typeof path === 'string') out.paths.add(path)",
+    "replace": "      if (typeof path === 'string') out.paths.add(key)",
+    "count": 1,
+    "specs": [
+      "zb39-wrapup-continue.spec.ts"
+    ],
+    "pattern": "zb39-4",
+    "targets": [
+      "zb39-4"
+    ],
+    "desc": "C15 收口汇总：写入文件按调用计而不是按路径去重——锚点预检与变异验证见 v0.26 批 C CR-3 落码记录"
+  },
+  {
+    "id": "C16 验证证据：不算最后一次写入的时间界",
+    "file": "src/host-core/continuation-run.ts",
+    "find": "  return scan.bashTests.filter((b) => b.seq > scan.lastWriteSeq && exits.get(b.taskId) === true).length",
+    "replace": "  return scan.bashTests.filter((b) => exits.get(b.taskId) === true).length",
+    "count": 1,
+    "specs": [
+      "zb39-wrapup-continue.spec.ts"
+    ],
+    "pattern": "zb39-4",
+    "targets": [
+      "zb39-4"
+    ],
+    "desc": "C16 验证证据：不算最后一次写入的时间界——锚点预检与变异验证见 v0.26 批 C CR-3 落码记录"
+  },
+  {
+    "id": "C17 验证证据：被终止的测试也算成功退出",
+    "file": "src/host-core/continuation-run.ts",
+    "find": "    exits.set(p['taskId'], p['exitCode'] === 0 && p['stopped'] !== true)",
+    "replace": "    exits.set(p['taskId'], p['exitCode'] === 0)",
+    "count": 1,
+    "specs": [
+      "zb39-wrapup-continue.spec.ts"
+    ],
+    "pattern": "zb39-4",
+    "targets": [
+      "zb39-4"
+    ],
+    "desc": "C17 验证证据：被终止的测试也算成功退出——锚点预检与变异验证见 v0.26 批 C CR-3 落码记录"
+  },
+  {
+    "id": "C18 测试命令后的控制符 / 管道不拒",
+    "file": "src/host-core/continuation-run.ts",
+    "find": "  return m !== null && !/[;|&`]|\\$\\(/.test(command.slice(m.index + m[0].length))",
+    "replace": "  return m !== null",
+    "count": 1,
+    "specs": [
+      "zb39-wrapup-continue.spec.ts"
+    ],
+    "pattern": "zb39-4",
+    "targets": [
+      "zb39-4"
+    ],
+    "desc": "C18 测试命令后的控制符 / 管道不拒——锚点预检与变异验证见 v0.26 批 C CR-3 落码记录"
+  },
+  {
+    "id": "C19 收尾提示词去掉「不要调用工具」",
+    "file": "src/host-core/continuation-run.ts",
+    "find": "。不要调用工具，不要继续执行任务；",
+    "replace": "。不要继续执行任务；",
+    "count": 1,
+    "specs": [
+      "zb39-wrapup-continue.spec.ts"
+    ],
+    "pattern": "zb39-5",
+    "targets": [
+      "zb39-5"
+    ],
+    "desc": "C19 收尾提示词去掉「不要调用工具」——锚点预检与变异验证见 v0.26 批 C CR-3 落码记录"
+  },
+  {
+    "id": "C20 收尾提示词前缀改掉",
+    "file": "src/host-core/continuation-run.ts",
+    "find": "[收尾说明] 连续执行已自动停止",
+    "replace": "[收尾] 连续执行已自动停止",
+    "count": 1,
+    "specs": [
+      "zb39-wrapup-continue.spec.ts"
+    ],
+    "pattern": "zb39-5",
+    "targets": [
+      "zb39-5"
+    ],
+    "desc": "C20 收尾提示词前缀改掉——锚点预检与变异验证见 v0.26 批 C CR-3 落码记录"
+  },
+  {
+    "id": "S01 队列非空也追加收尾轮",
+    "file": "src/host-core/session-handle.ts",
+    "find": "          if (verdict.wrapup && pendingBefore === 0 && !this.queuePaused) {\r\n            this.enqueueWrapup(verdict)\r\n          } else {\r\n            this.stopRun(verdict)\r\n          }",
+    "replace": "          if (verdict.wrapup && !this.queuePaused) {\r\n            this.enqueueWrapup(verdict)\r\n          } else {\r\n            this.stopRun(verdict)\r\n          }",
+    "count": 1,
+    "specs": [
+      "zb39-wrapup-continue.spec.ts"
+    ],
+    "pattern": "zb39-8",
+    "targets": [
+      "zb39-8"
+    ],
+    "desc": "S01 队列非空也追加收尾轮——锚点预检与变异验证见 v0.26 批 C CR-3 落码记录"
+  },
+  {
+    "id": "S02 暂停位已置也追加收尾轮（排进暂停队列）",
+    "file": "src/host-core/session-handle.ts",
+    "find": "          if (verdict.wrapup && pendingBefore === 0 && !this.queuePaused) {\r\n            this.enqueueWrapup(verdict)\r\n          } else {\r\n            this.stopRun(verdict)\r\n          }",
+    "replace": "          if (verdict.wrapup && pendingBefore === 0) {\r\n            this.enqueueWrapup(verdict)\r\n          } else {\r\n            this.stopRun(verdict)\r\n          }",
+    "count": 1,
+    "specs": [
+      "zb39-wrapup-continue.spec.ts"
+    ],
+    "pattern": "zb39-21",
+    "targets": [
+      "zb39-21"
+    ],
+    "desc": "S02 暂停位已置也追加收尾轮（排进暂停队列）——锚点预检与变异验证见 v0.26 批 C CR-3 落码记录"
+  },
+  {
+    "id": "S03 pendingBefore 恒 0（队列非空也照算空）",
+    "file": "src/host-core/session-handle.ts",
+    "find": "        const pendingBefore = pendingSteerTurns(this.log).length\r\n",
+    "replace": "        const pendingBefore = 0\r\n",
+    "count": 1,
+    "specs": [
+      "zb39-wrapup-continue.spec.ts"
+    ],
+    "pattern": "zb39-8",
+    "targets": [
+      "zb39-8"
+    ],
+    "desc": "S03 pendingBefore 恒 0（队列非空也照算空）——锚点预检与变异验证见 v0.26 批 C CR-3 落码记录"
+  },
+  {
+    "id": "S04 带收尾标记也直接落 stopped",
+    "file": "src/host-core/session-handle.ts",
+    "find": "            this.enqueueWrapup(verdict)\r\n",
+    "replace": "            this.stopRun(verdict)\r\n",
+    "count": 1,
+    "specs": [
+      "zb39-wrapup-continue.spec.ts"
+    ],
+    "pattern": "zb39-6",
+    "targets": [
+      "zb39-6"
+    ],
+    "desc": "S04 带收尾标记也直接落 stopped——锚点预检与变异验证见 v0.26 批 C CR-3 落码记录"
+  },
+  {
+    "id": "S05 收尾叙事轮号不多加一",
+    "file": "src/host-core/session-handle.ts",
+    "find": "      outcome: 'wrapup',\r\n      runId: verdict.runId,\r\n      round: verdict.round + 1,",
+    "replace": "      outcome: 'wrapup',\r\n      runId: verdict.runId,\r\n      round: verdict.round,",
+    "count": 1,
+    "specs": [
+      "zb39-wrapup-continue.spec.ts"
+    ],
+    "pattern": "zb39-6",
+    "targets": [
+      "zb39-6"
+    ],
+    "desc": "S05 收尾叙事轮号不多加一——锚点预检与变异验证见 v0.26 批 C CR-3 落码记录"
+  },
+  {
+    "id": "S06 收尾叙事说明写成原因码",
+    "file": "src/host-core/session-handle.ts",
+    "find": "      code: verdict.code,\r\n      message: verdict.message,\r\n      cause: verdict.cause,",
+    "replace": "      code: verdict.code,\r\n      message: verdict.reason,\r\n      cause: verdict.cause,",
+    "count": 1,
+    "specs": [
+      "zb39-wrapup-continue.spec.ts"
+    ],
+    "pattern": "zb39-6",
+    "targets": [
+      "zb39-6"
+    ],
+    "desc": "S06 收尾叙事说明写成原因码——锚点预检与变异验证见 v0.26 批 C CR-3 落码记录"
+  },
+  {
+    "id": "S07 收尾 user 事件的轮号不对",
+    "file": "src/host-core/session-handle.ts",
+    "find": "      source: 'wrapup', runId: verdict.runId, round: verdict.round + 1,",
+    "replace": "      source: 'wrapup', runId: verdict.runId, round: verdict.round,",
+    "count": 1,
+    "specs": [
+      "zb39-wrapup-continue.spec.ts"
+    ],
+    "pattern": "zb39-6",
+    "targets": [
+      "zb39-6"
+    ],
+    "desc": "S07 收尾 user 事件的轮号不对——锚点预检与变异验证见 v0.26 批 C CR-3 落码记录"
+  },
+  {
+    "id": "S08 收尾提示词不带停止原因",
+    "file": "src/host-core/session-handle.ts",
+    "find": "    this.log.append('user', 'user', continuationId, wrapupPrompt(verdict.message), {",
+    "replace": "    this.log.append('user', 'user', continuationId, wrapupPrompt(null), {",
+    "count": 1,
+    "specs": [
+      "zb39-wrapup-continue.spec.ts"
+    ],
+    "pattern": "zb39-6",
+    "targets": [
+      "zb39-6"
+    ],
+    "desc": "S08 收尾提示词不带停止原因——锚点预检与变异验证见 v0.26 批 C CR-3 落码记录"
+  },
+  {
+    "id": "S09 收尾轮不登记 autoContinuations（让位与快照识别不到）",
+    "file": "src/host-core/session-handle.ts",
+    "find": "    this.autoContinuations.set(continuationId, {\r\n      reason: verdict.reason, sourceTurnId: verdict.sourceTurnId, runId: verdict.runId, round: verdict.round + 1, stop: verdict,\r\n    })\r\n",
+    "replace": "    // 不登记 autoContinuations\r\n",
+    "count": 1,
+    "specs": [
+      "zb39-wrapup-continue.spec.ts"
+    ],
+    "pattern": "zb39-22",
+    "targets": [
+      "zb39-22"
+    ],
+    "desc": "S09 收尾轮不登记 autoContinuations（让位与快照识别不到）——锚点预检与变异验证见 v0.26 批 C CR-3 落码记录"
+  },
+  {
+    "id": "S10 让位撤回收尾轮后不补落 stopped",
+    "file": "src/host-core/session-handle.ts",
+    "find": "      if (auto.stop) this.stopRun(auto.stop)\r\n",
+    "replace": "      // 不补 stopped\r\n",
+    "count": 1,
+    "specs": [
+      "zb39-wrapup-continue.spec.ts"
+    ],
+    "pattern": "zb39-22",
+    "targets": [
+      "zb39-22"
+    ],
+    "desc": "S10 让位撤回收尾轮后不补落 stopped——锚点预检与变异验证见 v0.26 批 C CR-3 落码记录"
+  },
+  {
+    "id": "S11 收尾 / 止损叙事都不带收口汇总",
+    "file": "src/host-core/session-handle.ts",
+    "find": "      summary: verdict.summary,\r\n",
+    "replace": "",
+    "count": 2,
+    "specs": [
+      "zb39-wrapup-continue.spec.ts"
+    ],
+    "pattern": "zb39-6",
+    "targets": [
+      "zb39-6"
+    ],
+    "desc": "S11 收尾 / 止损叙事都不带收口汇总——锚点预检与变异验证见 v0.26 批 C CR-3 落码记录"
+  },
+  {
+    "id": "S12 finished 叙事不带收口汇总",
+    "file": "src/host-core/session-handle.ts",
+    "find": "      budget: closing.budget,\r\n      summary: closing.run.summary,\r\n",
+    "replace": "      budget: closing.budget,\r\n",
+    "count": 1,
+    "specs": [
+      "zb39-wrapup-continue.spec.ts"
+    ],
+    "pattern": "zb39-23",
+    "targets": [
+      "zb39-23"
+    ],
+    "desc": "S12 finished 叙事不带收口汇总——锚点预检与变异验证见 v0.26 批 C CR-3 落码记录"
+  },
+  {
+    "id": "R01 收尾叙事也出检查点行",
+    "file": "src/renderer/run-progress.ts",
+    "find": "  return fact && fact.outcome !== 'stopped' && fact.outcome !== 'wrapup' ? fact : null",
+    "replace": "  return fact && fact.outcome !== 'stopped' ? fact : null",
+    "count": 1,
+    "specs": [
+      "zb39-wrapup-continue.spec.ts"
+    ],
+    "pattern": "zb39-15",
+    "targets": [
+      "zb39-15"
+    ],
+    "desc": "R01 收尾叙事也出检查点行——锚点预检与变异验证见 v0.26 批 C CR-3 落码记录"
+  },
+  {
+    "id": "R02 收尾轮不算进 Run 段",
+    "file": "src/renderer/run-progress.ts",
+    "find": "      if (fact.outcome === 'wrapup') {\n        // 收尾轮是 Run 的最后一轮（其后只有 stopped / 让位叙事）\n        const next = str(payloadOf(e)['continuationTurnId'])\n        if (next && !d.rounds.includes(next)) d.rounds.push(next)\n      }\n",
+    "replace": "",
+    "count": 1,
+    "specs": [
+      "zb39-wrapup-continue.spec.ts"
+    ],
+    "pattern": "zb39-15",
+    "targets": [
+      "zb39-15"
+    ],
+    "desc": "R02 收尾轮不算进 Run 段——锚点预检与变异验证见 v0.26 批 C CR-3 落码记录"
+  },
+  {
+    "id": "R03 收尾行文案改掉（不再说「不再自动续轮」）",
+    "file": "src/renderer/run-progress.ts",
+    "find": "。其后不再自动续轮，只让模型交代",
+    "replace": "。其后只让模型交代",
+    "count": 1,
+    "specs": [
+      "zb39-wrapup-continue.spec.ts"
+    ],
+    "pattern": "zb39-15",
+    "targets": [
+      "zb39-15"
+    ],
+    "desc": "R03 收尾行文案改掉（不再说「不再自动续轮」）——锚点预检与变异验证见 v0.26 批 C CR-3 落码记录"
+  },
+  {
+    "id": "R04 止损之后同 Run 的新叙事不算链尾后移",
+    "file": "src/renderer/run-progress.ts",
+    "find": "    if (isContinuation(n) || SUBSTANTIVE.has(n.kind)) return false",
+    "replace": "    if (SUBSTANTIVE.has(n.kind)) return false",
+    "count": 1,
+    "specs": [
+      "zb39-wrapup-continue.spec.ts"
+    ],
+    "pattern": "zb39-18",
+    "targets": [
+      "zb39-18"
+    ],
+    "desc": "R04 止损之后同 Run 的新叙事不算链尾后移——锚点预检与变异验证见 v0.26 批 C CR-3 落码记录"
+  },
+  {
+    "id": "R05 止损之后回合收口不算链尾后移",
+    "file": "src/renderer/run-progress.ts",
+    "find": "    if (n.kind === 'turnEnd' && !n.turnId.startsWith('authz:')) return false\n",
+    "replace": "",
+    "count": 1,
+    "specs": [
+      "zb39-wrapup-continue.spec.ts"
+    ],
+    "pattern": "zb39-18",
+    "targets": [
+      "zb39-18"
+    ],
+    "desc": "R05 止损之后回合收口不算链尾后移——锚点预检与变异验证见 v0.26 批 C CR-3 落码记录"
+  },
+  {
+    "id": "R06 本 Run 仍在执行也出动作条",
+    "file": "src/renderer/run-progress.ts",
+    "find": "  return stop.atTail && live?.runId !== stop.runId",
+    "replace": "  return stop.atTail",
+    "count": 1,
+    "specs": [
+      "zb39-wrapup-continue.spec.ts"
+    ],
+    "pattern": "zb39-18",
+    "targets": [
+      "zb39-18"
+    ],
+    "desc": "R06 本 Run 仍在执行也出动作条——锚点预检与变异验证见 v0.26 批 C CR-3 落码记录"
+  },
+  {
+    "id": "R07 无失败无被拒的措辞改掉",
+    "file": "src/renderer/run-progress.ts",
+    "find": "  if (s.failed.total === 0 && s.denied === 0) lines.push('失败汇总：无工具失败、无授权被拒')",
+    "replace": "  if (s.failed.total === 0 && s.denied === 0) lines.push('失败汇总：无工具失败')",
+    "count": 1,
+    "specs": [
+      "zb39-wrapup-continue.spec.ts"
+    ],
+    "pattern": "zb39-17",
+    "targets": [
+      "zb39-17"
+    ],
+    "desc": "R07 无失败无被拒的措辞改掉——锚点预检与变异验证见 v0.26 批 C CR-3 落码记录"
+  },
+  {
+    "id": "R08 验证证据成功分支改掉",
+    "file": "src/renderer/run-progress.ts",
+    "find": "      ? `验证证据：最后一次写入之后有 ${s.verified} 条测试命令成功退出`",
+    "replace": "      ? `验证证据：有 ${s.verified} 条测试命令成功退出`",
+    "count": 1,
+    "specs": [
+      "zb39-wrapup-continue.spec.ts"
+    ],
+    "pattern": "zb39-17",
+    "targets": [
+      "zb39-17"
+    ],
+    "desc": "R08 验证证据成功分支改掉——锚点预检与变异验证见 v0.26 批 C CR-3 落码记录"
+  },
+  {
+    "id": "R09 完成标注不看验证证据（永远模型自报）",
+    "file": "src/renderer/run-progress.ts",
+    "find": "  return fact.summary.verified > 0\n    ? { kind: 'verified', text: '已验证（测试命令成功退出）' }\n    : { kind: 'self-reported', text: '完成：模型自报' }",
+    "replace": "  return fact.summary.verified > 0\n    ? { kind: 'self-reported', text: '完成：模型自报' }\n    : { kind: 'self-reported', text: '完成：模型自报' }",
+    "count": 1,
+    "specs": [
+      "zb39-wrapup-continue.spec.ts"
+    ],
+    "pattern": "zb39-17",
+    "targets": [
+      "zb39-17"
+    ],
+    "desc": "R09 完成标注不看验证证据（永远模型自报）——锚点预检与变异验证见 v0.26 批 C CR-3 落码记录"
+  },
+  {
+    "id": "R10 完成标注不看 outcome（止损行也出标注）",
+    "file": "src/renderer/run-progress.ts",
+    "find": "  if (fact.outcome !== 'finished' || !fact.summary) return { kind: 'none', text: '' }",
+    "replace": "  if (!fact.summary) return { kind: 'none', text: '' }",
+    "count": 1,
+    "specs": [
+      "zb39-wrapup-continue.spec.ts"
+    ],
+    "pattern": "zb39-17",
+    "targets": [
+      "zb39-17"
+    ],
+    "desc": "R10 完成标注不看 outcome（止损行也出标注）——锚点预检与变异验证见 v0.26 批 C CR-3 落码记录"
+  },
+  {
+    "id": "R11 续轮事实不认 meta.source",
+    "file": "src/renderer/run-progress.ts",
+    "find": "  if (source !== 'continuation' && source !== 'wrapup') return null",
+    "replace": "  if (source === undefined) return null",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts",
+      "zb39-wrapup-continue.spec.ts"
+    ],
+    "pattern": "续轮细分隔线",
+    "targets": [
+      "zb37-5"
+    ],
+    "desc": "R11 续轮事实不认 meta.source——锚点预检与变异验证见 v0.26 批 C CR-3 落码记录"
+  },
+  {
+    "id": "R12 收尾分隔线文案改掉",
+    "file": "src/renderer/run-progress.ts",
+    "find": "  if (fact.source === 'wrapup') return `${head} · 收尾说明（连续执行已自动停止，其后不再自动续轮）${state.pending ? ' · 待执行' : ''}`",
+    "replace": "  if (fact.source === 'wrapup') return `${head} · 收尾说明${state.pending ? ' · 待执行' : ''}`",
+    "count": 1,
+    "specs": [
+      "zb39-wrapup-continue.spec.ts"
+    ],
+    "pattern": "zb39-16",
+    "targets": [
+      "zb39-16"
+    ],
+    "desc": "R12 收尾分隔线文案改掉——锚点预检与变异验证见 v0.26 批 C CR-3 落码记录"
+  },
+  {
+    "id": "A01 App 止损行不判定链尾（恒挂动作条）",
+    "file": "src/renderer/App.tsx",
+    "find": "          stop: { ...fact, atTail: stopAtTail(events, i) },",
+    "replace": "          stop: { ...fact, atTail: true },",
+    "count": 1,
+    "specs": [
+      "zb39-wrapup-continue.spec.ts"
+    ],
+    "pattern": "zb39-20",
+    "targets": [
+      "zb39-20"
+    ],
+    "desc": "A01 App 止损行不判定链尾（恒挂动作条）——锚点预检与变异验证见 v0.26 批 C CR-3 落码记录"
+  },
+  {
+    "id": "A02 App 继续执行不带 resumeQueue",
+    "file": "src/renderer/App.tsx",
+    "find": "    continueRun: () => void sendText(CONTINUE_RUN_PROMPT, undefined, { resumeQueue: true }),",
+    "replace": "    continueRun: () => void sendText(CONTINUE_RUN_PROMPT),",
+    "count": 1,
+    "specs": [
+      "zb39-wrapup-continue.spec.ts"
+    ],
+    "pattern": "zb39-20",
+    "targets": [
+      "zb39-20"
+    ],
+    "desc": "A02 App 继续执行不带 resumeQueue——锚点预检与变异验证见 v0.26 批 C CR-3 落码记录"
+  },
+  {
+    "id": "A03 ChatStream 收尾行分支去掉",
+    "file": "src/renderer/ChatStream.tsx",
+    "find": "  if (item.wrapup) return <WrapupRow item={item} />\n",
+    "replace": "",
+    "count": 1,
+    "specs": [
+      "zb39-wrapup-continue.spec.ts"
+    ],
+    "pattern": "zb39-20",
+    "targets": [
+      "zb39-20"
+    ],
+    "desc": "A03 ChatStream 收尾行分支去掉——锚点预检与变异验证见 v0.26 批 C CR-3 落码记录"
+  },
+  {
+    "id": "A04 ChatStream 动作条不看本 Run 是否在跑",
+    "file": "src/renderer/ChatStream.tsx",
+    "find": "  if (dismissed || !stopBarVisible(stop, live.progress)) return null",
+    "replace": "  if (dismissed || !stopBarVisible(stop, null)) return null",
+    "count": 1,
+    "specs": [
+      "zb39-wrapup-continue.spec.ts"
+    ],
+    "pattern": "zb39-20",
+    "targets": [
+      "zb39-20"
+    ],
+    "desc": "A04 ChatStream 动作条不看本 Run 是否在跑——锚点预检与变异验证见 v0.26 批 C CR-3 落码记录"
+  },
+  {
+    "id": "A05 chat-flow 忽略续轮来源",
+    "file": "src/renderer/chat-flow.ts",
+    "find": " && a.prompt === b.prompt && a.source === b.source)",
+    "replace": " && a.prompt === b.prompt)",
+    "count": 1,
+    "specs": [
+      "zb39-wrapup-continue.spec.ts"
+    ],
+    "pattern": "zb39-15",
+    "targets": [
+      "zb39-15"
+    ],
+    "desc": "A05 chat-flow 忽略续轮来源——锚点预检与变异验证见 v0.26 批 C CR-3 落码记录"
+  },
+  {
+    "id": "A06 chat-flow 行等值忽略止损 / 收尾事实与链尾判定",
+    "file": "src/renderer/chat-flow.ts",
+    "find": " && sameCheckpoint(a.stop, c.stop) && a.stop?.atTail === c.stop?.atTail && sameCheckpoint(a.wrapup, c.wrapup)",
+    "replace": "",
+    "count": 1,
+    "specs": [
+      "zb39-wrapup-continue.spec.ts"
+    ],
+    "pattern": "zb39-15",
+    "targets": [
+      "zb39-15"
+    ],
+    "desc": "A06 chat-flow 行等值忽略止损 / 收尾事实与链尾判定——锚点预检与变异验证见 v0.26 批 C CR-3 落码记录"
+  },
+  {
+    "id": "A07 chat-flow 检查点等值忽略用量与收口汇总",
+    "file": "src/renderer/chat-flow.ts",
+    "find": "    && sameUsage(a.usage, b.usage) && sameSummary(a.summary, b.summary)\n",
+    "replace": "",
+    "count": 1,
+    "specs": [
+      "zb39-wrapup-continue.spec.ts"
+    ],
+    "pattern": "zb39-15",
+    "targets": [
+      "zb39-15"
+    ],
+    "desc": "A07 chat-flow 检查点等值忽略用量与收口汇总——锚点预检与变异验证见 v0.26 批 C CR-3 落码记录"
+  },
+  {
+    "id": "A08 service 不校验收尾轮开关",
+    "file": "src/host-core/service.ts",
+    "find": "        if (patch['wrapup'] !== undefined && typeof patch['wrapup'] !== 'boolean') {\r\n",
+    "replace": "        if (false) {\r\n",
+    "count": 1,
+    "specs": [
+      "zb39-wrapup-continue.spec.ts"
+    ],
+    "pattern": "zb39-20",
+    "targets": [
+      "zb39-20"
+    ],
+    "desc": "A08 service 不校验收尾轮开关——锚点预检与变异验证见 v0.26 批 C CR-3 落码记录"
+  },
+  {
+    "id": "A09 设置面收尾轮开关不写设置",
+    "file": "src/renderer/views/SettingsView.tsx",
+    "find": "<input type=\"checkbox\" checked={cont.wrapup} onChange={(e) => void saveContinuation({ wrapup: e.target.checked })} />",
+    "replace": "<input type=\"checkbox\" checked={cont.wrapup} />",
+    "count": 1,
+    "specs": [
+      "zb39-wrapup-continue.spec.ts"
+    ],
+    "pattern": "zb39-20",
+    "targets": [
+      "zb39-20"
+    ],
+    "desc": "A09 设置面收尾轮开关不写设置——锚点预检与变异验证见 v0.26 批 C CR-3 落码记录"
+  }
+]

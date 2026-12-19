@@ -2,8 +2,8 @@
   {
     "id": "R01 叙事无 progress 也成检查点事实",
     "file": "src/renderer/run-progress.ts",
-    "find": "const progress = p['progress'] && typeof p['progress'] === 'object' ? (p['progress'] as Record<string, unknown>) : null",
-    "replace": "const progress = p['progress'] && typeof p['progress'] === 'object' ? (p['progress'] as Record<string, unknown>) : ({ stepsTotal: 0 } as Record<string, unknown>)",
+    "find": "  const progress = obj(p['progress'])",
+    "replace": "  const progress = obj(p['progress']) ?? ({ stepsTotal: 0 } as Record<string, unknown>)",
     "count": 1,
     "specs": [
       "zb37-run-progress.spec.ts"
@@ -38,7 +38,7 @@
   {
     "id": "R03 止损叙事也出检查点行",
     "file": "src/renderer/run-progress.ts",
-    "find": "return fact && fact.outcome !== 'stopped' ? fact : null",
+    "find": "return fact && fact.outcome !== 'stopped' && fact.outcome !== 'wrapup' ? fact : null",
     "replace": "return fact",
     "count": 1,
     "specs": [
@@ -56,7 +56,7 @@
   {
     "id": "R04 不认 finished 收口叙事",
     "file": "src/renderer/run-progress.ts",
-    "find": "if (outcome !== 'scheduled' && outcome !== 'finished' && outcome !== 'stopped') return null",
+    "find": "if (outcome !== 'scheduled' && outcome !== 'finished' && outcome !== 'stopped' && outcome !== 'wrapup') return null",
     "replace": "if (outcome !== 'scheduled' && outcome !== 'stopped') return null",
     "count": 1,
     "specs": [
@@ -272,8 +272,8 @@
   {
     "id": "R16 有 meta 就算续轮",
     "file": "src/renderer/run-progress.ts",
-    "find": "if (!meta || meta['source'] !== 'continuation') return null",
-    "replace": "if (!meta) return null",
+    "find": "  if (source !== 'continuation' && source !== 'wrapup') return null",
+    "replace": "  if (source === undefined) return null",
     "count": 1,
     "specs": [
       "zb37-run-progress.spec.ts"

@@ -152,8 +152,8 @@
   {
     "id": "N11 退回确定性摘要不留痕",
     "file": "src/host-core/session-handle.ts",
-    "find": "      : { type: 'context/compact', outcome: 'checkpoint', source: 'deterministic', reason: why })",
-    "replace": "      : { type: 'context/compact', outcome: 'checkpoint', source: 'model', reason: why })",
+    "find": "      : { type: 'context/compact', outcome: 'checkpoint', source: 'deterministic', reason: why, ...(merged ? { merged } : {}) })",
+    "replace": "      : { type: 'context/compact', outcome: 'checkpoint', source: 'model', reason: why, ...(merged ? { merged } : {}) })",
     "count": 1,
     "specs": [
       "zb36-checkpoint-summary.spec.ts"

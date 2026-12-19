@@ -2,7 +2,8 @@
  * 0.26.0 批 D（P1 / P3）：会话压缩的展示面与预检——纯函数面（node 可测，不落链、不持久）。
  *
  *  - compactFactOf / compactLineText：从链上 `compact` 事件 payload 取压缩事实，生成「历史已压缩：折叠 N 回合 / M 条事件」
- *    叙事分隔条文案（老链缺字段 → 返回 null，调用方退化回旧文案）；
+ *    叙事分隔条文案（老链缺字段 → 返回 null，调用方退化回旧文案）；K-5（内核 1.30）：supersedes → 尾部
+ *    「（合并了 N 份前序摘要）」注记（mergedSuffix——检查点叙事行共用）；
  *  - compactAvailability：与内核 `planCompaction` 同口径的前端预检——保护起点（最近 4 个回合首事件）落在
  *    下界（上次压缩边界与首个 system 之后）以内 = 当前不可压缩。只做菜单置灰提示，真值仍由内核兜底（fail-visible）。
  */
@@ -60,19 +61,29 @@ export function compactFactOf(payload: unknown): CompactFact | null {
   const inTurn = p?.['mode'] === 'in-turn' && typeof p['turnId'] === 'string'
     ? { turnId: p['turnId'], compactedSteps: typeof p['compactedSteps'] === 'number' ? (p['compactedSteps'] as number) : null }
     : undefined
-  return { turns, events, upTo, summary, ...(inTurn ? { inTurn } : {}) }
+  // K-5（内核 1.30）：supersedes = 被本次摘要取代的前序摘要 seq——长度即合并份数；非法 / 空 = 不注明
+  const supersedes = p?.['supersedes']
+  const merged = Array.isArray(supersedes) && supersedes.length > 0 && supersedes.every((n) => typeof n === 'number') ? supersedes.length : undefined
+  return { turns, events, upTo, summary, ...(inTurn ? { inTurn } : {}), ...(merged ? { merged } : {}) }
+}
+
+/** K-5：合并注记——「（合并了 N 份前序摘要）」；非正整数（含无键）= 空串（1.26 文案不变）。分隔条与检查点叙事共用 */
+export function mergedSuffix(merged: unknown): string {
+  return typeof merged === 'number' && Number.isInteger(merged) && merged > 0 ? `（合并了 ${merged} 份前序摘要）` : ''
 }
 
 /** 分隔条主文案：`历史已压缩：折叠 7 回合 / 56 条事件`（缺项按有项拼；全缺 = `历史已压缩`）；
- *  回合内压缩 = `回合内压缩：折叠前 N 步`（本回合的用户原话、常驻注入与最近几步保留原文） */
+ *  回合内压缩 = `回合内压缩：折叠前 N 步`（本回合的用户原话、常驻注入与最近几步保留原文）；
+ *  合并过前序摘要的（K-5）尾部带「（合并了 N 份前序摘要）」 */
 export function compactLineText(fact: CompactFact): string {
+  const note = mergedSuffix(fact.merged)
   if (fact.inTurn) {
     return fact.inTurn.compactedSteps !== null && fact.inTurn.compactedSteps > 0
-      ? `回合内压缩：折叠前 ${fact.inTurn.compactedSteps} 步（本回合的用户原话与最近几步保留原文）`
-      : '回合内压缩：只折叠了更早的内容（本回合的步尚未折叠）'
+      ? `回合内压缩：折叠前 ${fact.inTurn.compactedSteps} 步（本回合的用户原话与最近几步保留原文）${note}`
+      : `回合内压缩：只折叠了更早的内容（本回合的步尚未折叠）${note}`
   }
   const bits: string[] = []
   if (fact.turns !== null) bits.push(`折叠 ${fact.turns} 回合`)
   if (fact.events !== null) bits.push(`${fact.events} 条事件`)
-  return bits.length > 0 ? `历史已压缩：${bits.join(' / ')}` : '历史已压缩'
+  return (bits.length > 0 ? `历史已压缩：${bits.join(' / ')}` : '历史已压缩') + note
 }

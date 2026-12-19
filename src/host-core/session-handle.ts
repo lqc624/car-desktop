@@ -24,7 +24,6 @@ import {
   SessionLog,
   AuthzService,
   shouldCompact,
-  applyCompaction,
   recoverInterrupted,
   buildMemoryIndex,
   recallMemories,
@@ -59,12 +58,15 @@ import {
   checkpointDecide,
   factoryContinuationSettings,
   runClosing,
+  runOf,
+  wrapupPrompt,
+  type ClosingSummary,
   type ContinueVerdict,
   type ContinuationSettings,
   type StopVerdict,
 } from './continuation-run.ts'
 import { runProgressOf } from './runProgress.ts'
-import { applyInTurnCompaction, inTurnPressureSeq, IN_TURN_PROTECT_STEPS, kernelPlanCompaction, kernelPruneToolResults, type InTurnPlan } from './turnCompact.ts'
+import { applyInTurnCompaction, applyRegularCompaction, inTurnPressureSeq, IN_TURN_PROTECT_STEPS, kernelLiveSummaries, kernelPlanCompaction, kernelPruneToolResults, mergedCountOf, type InTurnPlan } from './turnCompact.ts'
 import {
   buildCheckpointPrompt,
   CHECKPOINT_TIMEOUT_MS,
@@ -327,9 +329,10 @@ export class SessionHandle {
   /**
    * 自动续轮标记（续轮 turnId → 所属 Run / 轮号 / 预约它的源回合）：跟随意图生命周期，不因后续用户消息
    * 清除——人类优先围栏（Q-CR3）据此识别队列里的自动续轮。CR-1 起续轮次数由 Run 预算约束（驱动器纯函数
-   * 裁决），不再有「至多 1 段」的宿主侧硬上限。
+   * 裁决），不再有「至多 1 段」的宿主侧硬上限。CR-3 收尾轮同样在册；stop = 收尾轮对应的止损裁决
+   * （收尾轮让位撤回时据此直接落 stopped——收尾叙事之后必须有终态叙事）。
    */
-  private readonly autoContinuations = new Map<string, { reason: ContinuationReason; sourceTurnId: string; runId: string; round: number }>()
+  private readonly autoContinuations = new Map<string, { reason: ContinuationReason | null; sourceTurnId: string; runId: string; round: number; stop?: StopVerdict }>()
   /**
    * CR-1：退避等待中的重试轮（可续失败白名单内的瞬时故障——到点才入队）。等待期间用户停止 → stopped
    * （user-stopped）；用户新消息入队 → withdrawn（human-first，续轮尚未落链，无需撤回）。
@@ -713,7 +716,7 @@ export class SessionHandle {
 
   /** 立即压缩（S5 / D-S5-2 IPC session:compact）：fail-visible（CAR-E-COMPACT-* 向渲染层传播）；保护段 N 来自配置 */
   compactNow(): { seq: number; compactedUpTo: number; compactedEvents: number } {
-    const ev = applyCompaction(this.log, { turnId: 'compaction', protectLastTurns: this.compactionCfg?.protectLastTurns ?? 4 })
+    const ev = applyRegularCompaction(this.log, { turnId: 'compaction', protectLastTurns: this.compactionCfg?.protectLastTurns ?? 4 })
     const p = ev.payload as { compactedUpTo: number; compactedEvents: number }
     return { seq: ev.seq, compactedUpTo: p.compactedUpTo, compactedEvents: p.compactedEvents }
   }
@@ -874,7 +877,7 @@ export class SessionHandle {
     const armed = this.armedCompactionCfg()
     if (armed && shouldCompact(this.log, armed)) {
       try {
-        applyCompaction(this.log, { turnId: 'compaction', protectLastTurns: armed.protectLastTurns ?? 4 })
+        applyRegularCompaction(this.log, { turnId: 'compaction', protectLastTurns: armed.protectLastTurns ?? 4 })
       } catch (err) {
         console.error('[host] 自动压缩跳过（无可折叠区间）：', err instanceof Error ? err.message : err)
       }
@@ -1305,19 +1308,27 @@ export class SessionHandle {
         // CR-1 续轮驱动器：检查点裁决（纯函数——只读链上事实与设置）→ 续轮 / 止损 / 收尾。
         // 2026-12-19 用户裁决 Q-CR7：输出截断（max-tokens）不再自动续。
         const close = closeFactOf(this.log.events[this.log.events.length - 1] as unknown as SessionEventDTO)
+        // CR-3：裁决之前先数排队回合——止损带收尾标记时，队列里有别的排队回合就不追加收尾轮（排队的
+        // 用户消息先执行，不在它后面补一个迟到的收尾）；收尾轮自己入队后会多算一条，故在此取数。
+        // 暂停位已置（用户刚点过停止 / 回合故障）同样不追加——收尾轮是自动回合，不排进暂停队列
+        const pendingBefore = pendingSteerTurns(this.log).length
         const verdict = close
           ? checkpointDecide(this.log.events as unknown as readonly SessionEventDTO[], close, settings, Date.now(), this.deps.retryableErrorCodes)
           : null
         if (verdict?.kind === 'continue') {
           this.scheduleRound(verdict)
         } else if (verdict?.kind === 'stop') {
-          this.stopRun(verdict)
+          if (verdict.wrapup && pendingBefore === 0 && !this.queuePaused) {
+            this.enqueueWrapup(verdict)
+          } else {
+            this.stopRun(verdict)
+          }
         } else if (verdict?.kind === 'finish' && close) {
           this.finishRun(close.turnId, settings)
         }
         // 0.24.0（ZS-1）：真正的 provider / 装配错误 = 队列暂停；步数边界与驱动器已裁决续轮 / 重试的失败
         // 排除在外——续轮就排在队首，暂停位会把它扣住（自动重试须自动执行）；止损与静默收尾仍暂停
-        if (result.reason === 'error' && close?.detail !== 'max-steps' && verdict?.kind !== 'continue' && pendingSteerTurns(this.log).length > 0) {
+        if (result.reason === 'error' && close?.detail !== 'max-steps' && verdict?.kind !== 'continue' && pendingBefore > 0) {
           this.queuePaused = true
         }
         this.afterTurnClosed()
@@ -1435,11 +1446,16 @@ export class SessionHandle {
   /**
    * 检查点摘要路径（Q-CR9，设计 §13.9）：旁路请求模型摘要 → 以内核摘要缝注入落链；请求未成（失败 / 空 / 超时）
    * 退回确定性摘要。本方法不抛错；用户停止 / 句柄已关 = 不再压缩。
+   * 前序摘要合并（K-5 / 内核 1.30，设计 §13.13）：请求之前先取此刻活着的前序摘要交给提示词——摘要成功即取代它们；
+   * 退回路径经内核缺省合并器同样取代（前序原文保留）。旧内核（探不到 liveSummaries）= 维持各自顺延。
    */
   private async checkpointThenCompact(turnId: string, inTurn: { turnId: string; protectLastSteps: number }, plan: InTurnPlan, forced: boolean): Promise<boolean> {
     const kept = new Set(plan.inTurn?.keptSeqs ?? [])
     const folded = plan.events.filter((e) => !kept.has(e.seq))
     const transcript = renderCheckpointTranscript(folded)
+    // 与落链时的取代判据是内核的同一个函数（liveSummaries）：摘要器拿什么做前序、compact 就取代什么
+    const liveFn = kernelLiveSummaries()
+    const prior = liveFn ? liveFn(this.log).map((s) => s.summary) : []
     let text: string | null = null
     let usage: CheckpointUsage | undefined
     let why = '折叠区间内没有可摘要的记录'
@@ -1449,7 +1465,7 @@ export class SessionHandle {
       this.requestProgressChange()
       let outcome: CheckpointOutcome | null
       try {
-        outcome = await this.runCheckpoint(buildCheckpointPrompt(transcript, { turnId, foldedSteps: plan.inTurn?.compactedSteps ?? 0, foldedEvents: folded.length }))
+        outcome = await this.runCheckpoint(buildCheckpointPrompt(transcript, { turnId, foldedSteps: plan.inTurn?.compactedSteps ?? 0, foldedEvents: folded.length }, prior))
       } finally {
         this.sideWork = null
         this.requestProgressChange()
@@ -1459,16 +1475,19 @@ export class SessionHandle {
       usage = outcome?.usage
       if (!text) why = describeCheckpointFailure(outcome ?? null, this.checkpointTimeoutMs())
     }
+    let compacted: ReturnType<typeof applyInTurnCompaction>
     try {
-      applyInTurnCompaction(this.log, { turnId: 'compaction', inTurn, ...(text ? { summarize: () => text } : {}) })
+      compacted = applyInTurnCompaction(this.log, { turnId: 'compaction', inTurn, ...(text ? { summarize: () => text } : {}) })
     } catch (err) {
       this.appendContextNote(turnId, 'skipped', `${forced ? '强制压缩未执行：' : ''}${err instanceof Error ? err.message : String(err)}`)
       return false
     }
-    // 留痕：摘要请求不进主链——它的用量在此落链（计量事实）；退回确定性摘要时写明原因
+    // 留痕：摘要请求不进主链——它的用量在此落链（计量事实）；退回确定性摘要时写明原因；
+    // 合并份数取自实际落链的 compact 载荷（取代了几份前序摘要；无 = 不注明）
+    const merged = mergedCountOf(compacted?.payload)
     this.log.append('runtime', 'system', turnId, text
-      ? { type: 'context/compact', outcome: 'checkpoint', source: 'model', chars: text.length, ...(usage ? { usage } : {}) }
-      : { type: 'context/compact', outcome: 'checkpoint', source: 'deterministic', reason: why })
+      ? { type: 'context/compact', outcome: 'checkpoint', source: 'model', chars: text.length, ...(usage ? { usage } : {}), ...(merged ? { merged } : {}) }
+      : { type: 'context/compact', outcome: 'checkpoint', source: 'deterministic', reason: why, ...(merged ? { merged } : {}) })
     return true
   }
 
@@ -1527,11 +1546,12 @@ export class SessionHandle {
    */
   private scheduleRound(verdict: ContinueVerdict): void {
     if (verdict.forcedCompaction && !this.shrinkContextForRetry()) {
-      // 已无可折叠区间 = 上下文无法再缩小——重试只会再次超窗，按现状收口
+      // 已无可折叠区间 = 上下文无法再缩小——重试只会再次超窗，按现状收口；不出收尾轮（上下文缩不下去，收尾请求只会再超窗）
       this.stopRun({
         ...verdict, kind: 'stop', code: 'retry-exhausted',
         message: '上下文疑似超出窗口，且已无可折叠的历史——不再自动重试',
         cause: verdict.reason, reason: verdict.reason,
+        wrapup: false, summary: this.summaryOf(verdict.sourceTurnId),
       })
       return
     }
@@ -1556,7 +1576,7 @@ export class SessionHandle {
    */
   private shrinkContextForRetry(): boolean {
     try {
-      applyCompaction(this.log, { turnId: 'compaction', protectLastTurns: 1 })
+      applyRegularCompaction(this.log, { turnId: 'compaction', protectLastTurns: 1 })
       return true
     } catch (err) {
       console.warn(`[host] 超窗降级：强制压缩未执行（${err instanceof Error ? err.message : String(err)}）`)
@@ -1592,9 +1612,45 @@ export class SessionHandle {
   }
 
   /**
+   * CR-3 收尾轮（设计 §6.8；2026-12-19 用户裁决 Q-CR5 默认开启）：有原因码的自动止损之后追加一轮，只交代
+   * 不续跑。与续轮同一入队通道（新 turnId + 叙事 + user 事件全部落链，经 FIFO 泵执行）。收尾叙事记下
+   * 原因码 / 说明 / 成因 / 可续成因——收尾轮收口后 checkpointDecide 沿用它落 stopped（不变量 4：不再续轮，
+   * 也不再出第二个收尾轮）。
+   */
+  private enqueueWrapup(verdict: StopVerdict): void {
+    const continuationId = 'T' + String(++this.turnSeq)
+    this.log.append('runtime', 'system', verdict.sourceTurnId, {
+      type: 'turn/continuation',
+      outcome: 'wrapup',
+      runId: verdict.runId,
+      round: verdict.round + 1,
+      sourceTurnId: verdict.sourceTurnId,
+      continuationTurnId: continuationId,
+      reason: verdict.reason,
+      code: verdict.code,
+      message: verdict.message,
+      cause: verdict.cause,
+      attempt: verdict.round + 1,
+      maxAttempts: verdict.budget.rounds.max,
+      progress: verdict.progress,
+      budget: verdict.budget,
+      summary: verdict.summary,
+    })
+    // 收尾 user 事件 = 内核回合契约要求的一条已落链 user 事件；meta.source 让渲染层把它与人的消息区分
+    this.log.append('user', 'user', continuationId, wrapupPrompt(verdict.message), {
+      source: 'wrapup', runId: verdict.runId, round: verdict.round + 1,
+    })
+    this.queuedIntents.set(continuationId, false)
+    this.autoContinuations.set(continuationId, {
+      reason: verdict.reason, sourceTurnId: verdict.sourceTurnId, runId: verdict.runId, round: verdict.round + 1, stop: verdict,
+    })
+    this.deps.onRuntimeChange?.()
+  }
+
+  /**
    * 止损叙事：code / message = 止损原因码与说明（预算 / 无进展 / 拒绝熔断 / 重试用尽 / 用户停止 / 开关关闭）；
    * 续轮中途以不可续成因收口时无 code，只有 cause（收口事实）。审计与渲染都读这两个字段，
-   * 不读预约时的旧成因。
+   * 不读预约时的旧成因。CR-3：带收口汇总（R7）。
    */
   private stopRun(verdict: StopVerdict): void {
     this.log.append('runtime', 'system', verdict.sourceTurnId, {
@@ -1610,8 +1666,14 @@ export class SessionHandle {
       maxAttempts: verdict.budget.rounds.max,
       progress: verdict.progress,
       budget: verdict.budget,
+      summary: verdict.summary,
     })
     this.deps.onRuntimeChange?.()
+  }
+
+  /** 止损叙事的收口汇总：从「续轮」裁决转「止损」的两处（强制压缩失败 / 退避等待中被停止）现场取 Run 事实 */
+  private summaryOf(turnId: string): ClosingSummary {
+    return runOf(this.log.events as unknown as readonly SessionEventDTO[], turnId).summary
   }
 
   /**
@@ -1632,6 +1694,7 @@ export class SessionHandle {
       maxAttempts: settings.budget.maxRounds,
       progress: closing.progress,
       budget: closing.budget,
+      summary: closing.run.summary,
     })
   }
 
@@ -1675,6 +1738,8 @@ export class SessionHandle {
         attempt: auto.round,
         maxAttempts: this.continuationSettings().budget.maxRounds,
       })
+      // CR-3：让位的是收尾轮 → Run 的止损照常落账（收尾叙事之后必须有终态叙事——否则链上只有「收尾轮」没有止损）
+      if (auto.stop) this.stopRun(auto.stop)
       this.deps.onRuntimeChange?.()
     }
   }
@@ -1691,6 +1756,7 @@ export class SessionHandle {
     this.stopRun({
       ...pending.verdict, kind: 'stop', code: 'user-stopped', message: '已按你的停止指令结束',
       cause: pending.verdict.reason, reason: pending.verdict.reason,
+      wrapup: false, summary: this.summaryOf(pending.verdict.sourceTurnId),
     })
     return true
   }

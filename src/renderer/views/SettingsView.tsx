@@ -353,6 +353,10 @@ export function SettingsView({ selected, onEndpointChanged, onKeybindingsChanged
             <input type="checkbox" checked={cont.mode === 'auto'} onChange={(e) => void saveContinuation({ mode: e.target.checked ? 'auto' : 'off' })} />
             自动续轮（关闭 = 达到单回合步数上限即停，由你手动继续）
           </label>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <input type="checkbox" checked={cont.wrapup} onChange={(e) => void saveContinuation({ wrapup: e.target.checked })} />
+            收尾轮（自动止损后让模型交代「已完成 / 未完成 / 如何验证 / 需要你做什么」，不再续跑）
+          </label>
           <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
             <NumField label="轮次上限" value={cont.budget.maxRounds} min={1} max={64} onSave={(n) => saveContinuation({ budget: { maxRounds: n } })} />
             <NumField label="步数预算" value={cont.budget.maxSteps} min={1} max={4096} onSave={(n) => saveContinuation({ budget: { maxSteps: n } })} />

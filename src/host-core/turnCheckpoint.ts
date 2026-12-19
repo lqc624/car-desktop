@@ -9,9 +9,11 @@
  *  - 只在回合内压缩启用；回合开始前的压缩维持确定性摘要；
  *  - **失败退回**：摘要请求失败 / 返回空 / 超时 → 退回内核的确定性摘要，回合不中断；
  *  - 摘要输入 = 折叠区间去掉保留为原文的事件（内核 planCompaction 的 inTurn.keptSeqs）——本回合用户原话、
- *    常驻注入、排队输入已是活消息，不重复；前序摘要各自顺延保留、不合并（「合并为一份」需要投影层的取代
- *    规则，不在本批——设计回填登记）；
- *  - **输入有界**：逐事件截断 + 总量封顶（保留开头与结尾，中间按整行省略）；输出封顶。
+ *    常驻注入、排队输入已是活消息，不重复；
+ *  - **前序摘要合并**（K-5 / 内核 1.30，设计 §13.13；钉旧内核 = 各自顺延）：请求之前先取此刻活着的前序摘要
+ *    （内核 liveSummaries——与落链时的取代判据同一函数），作为「前序摘要」段交给模型并附合并规则——摘要成功即
+ *    取代它们；模型摘要未成时退回内核的确定性摘要，同样取代（前序摘要原文保留，不丢信息）；
+ *  - **输入有界**：逐事件截断 + 总量封顶（保留开头与结尾，中间按整行省略）；前序摘要另有封顶（最旧的整份省略）；输出封顶。
  */
 import type { SessionEvent } from '@lqc123qwe/car-runtime'
 
@@ -31,6 +33,10 @@ export const CHECKPOINT_HEAD_KEEP_CHARS = 4_000
 export const CHECKPOINT_MAX_CHARS = 4_000
 /** 省略标记的预留量（字符） */
 const OMISSION_RESERVE_CHARS = 200
+/** K-5：前序摘要输入封顶（字符）——超出时从最旧的一份起整份省略（最近的摘要最相关） */
+export const CHECKPOINT_PRIOR_CHARS = 24_000
+/** 单份前序摘要的定界开销（两行定界符 + 分隔空行，字符） */
+const PRIOR_DELIMITER_CHARS = 40
 
 export interface CheckpointUsage { input: number; output: number; cacheRead?: number; cacheCreation?: number }
 
@@ -117,8 +123,40 @@ export function renderCheckpointTranscript(
   return `${head}\n…（中间省略 ${omitted} 条记录，约 ${full.length - head.length - tail.length} 字符）…\n${tail}`
 }
 
-/** 检查点摘要的提示词（固定八节 + DSH 压缩指令的三条规则；执行记录包在定界符内） */
-export function buildCheckpointPrompt(transcript: string, meta: { turnId: string; foldedSteps: number; foldedEvents: number }): string {
+/**
+ * K-5：前序摘要段（纯函数）。无前序 = null（调用方不加这一段）；有 = 链序（旧 → 新）逐份定界。总量超封顶 =
+ * 最旧的整份省略并在末尾写明份数（从最新的一份起向前收）；最新的一份独自超封顶 = 截顶并注明。
+ */
+export function renderCheckpointPrior(prior: readonly string[], budget = CHECKPOINT_PRIOR_CHARS): string | null {
+  if (prior.length === 0) return null
+  const kept: Array<{ index: number; text: string }> = []
+  let used = 0
+  for (let i = prior.length - 1; i >= 0; i--) {
+    const cost = prior[i]!.length + PRIOR_DELIMITER_CHARS
+    if (kept.length > 0 && used + cost > budget) break
+    kept.unshift({ index: i, text: prior[i]! })
+    used += cost
+  }
+  const omitted = kept[0]!.index // 保留的总是链尾连续的一段——之前的整份省略
+  const blocks = kept.map(({ index, text }) => {
+    let body = text
+    if (body.length + PRIOR_DELIMITER_CHARS > budget) {
+      const note = `\n…（前序摘要超长，已截断，原长 ${body.length} 字符）`
+      body = `${body.slice(0, Math.max(0, budget - PRIOR_DELIMITER_CHARS - note.length))}${note}`
+    }
+    return `<前序摘要 ${index + 1}/${prior.length}>\n${body}\n</前序摘要 ${index + 1}/${prior.length}>`
+  })
+  const out = blocks.join('\n\n')
+  return omitted > 0 ? `${out}\n…（另有 ${omitted} 份更早的前序摘要未列入：合计超出 ${budget} 字符）` : out
+}
+
+/**
+ * 检查点摘要的提示词（固定八节 + DSH 压缩指令的三条规则；执行记录包在定界符内）。
+ * prior（K-5）= 此刻活着的前序摘要（链序）；非空时在执行记录之前加「前序摘要」段与合并规则——本次摘要取代它们。
+ * 无前序 / 空数组 = 与 1.26 形态逐字节相同。
+ */
+export function buildCheckpointPrompt(transcript: string, meta: { turnId: string; foldedSteps: number; foldedEvents: number }, prior: readonly string[] = []): string {
+  const priorBlock = renderCheckpointPrior(prior)
   return [
     '你在为一次长任务执行生成「检查点摘要」。下面的执行记录即将从上下文中折叠掉，之后执行者只能看到你的摘要、看不到原始记录。请写一份让执行者能接着干下去的摘要。',
     '',
@@ -132,6 +170,18 @@ export function buildCheckpointPrompt(transcript: string, meta: { turnId: string
     `八节：${CHECKPOINT_SECTIONS.join('、')}`,
     '',
     `本次折叠：回合 ${meta.turnId} 的前 ${meta.foldedSteps} 步，共 ${meta.foldedEvents} 条记录。`,
+    // K-5（设计 §13.13）：DSH「已有摘要时合并为一份」——仍然有效的关键事实必须带入，被推翻的以本次为准
+    ...(priorBlock
+      ? [
+          '',
+          `此前已有 ${prior.length} 份摘要（见 <前序摘要>）。你这次的摘要将取代它们——合并规则：`,
+          'a. 仍然有效的关键事实（路径、命令、标识符、未完成事项、用户的纠正与要求）必须带入新摘要；',
+          'b. 被本次记录推翻的以本次为准，并写明「此前认为…，现为…」；',
+          'c. 不逐字照搬前序摘要——与前序有关的内容按八节重新归并；前序里有而本次记录无法核实的，照录并标「未确认」。',
+          '',
+          priorBlock,
+        ]
+      : []),
     '',
     '<执行记录>',
     transcript,

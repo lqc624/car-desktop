@@ -1,0 +1,167 @@
+[
+  {
+    "id": "X01 failureStatusLine 非 error 也返文案",
+    "file": "src/shared/failure-kinds.ts",
+    "find": "  if (String(meta['reason'] ?? '') !== 'error') return null\r\n",
+    "replace": "",
+    "count": 1,
+    "specs": [
+      "zb40-failure-status.spec.ts"
+    ],
+    "pattern": "zb40-1",
+    "targets": [
+      "zb40-1"
+    ],
+    "desc": "X01 failureStatusLine 非 error 也返文案——CR-3 修「顶部状态条滞后」的变异（靶 = zb40）"
+  },
+  {
+    "id": "X02 failureStatusLine 漏掉提示段",
+    "file": "src/shared/failure-kinds.ts",
+    "find": "  return `${fv.label}${fv.cause ? `：${fv.cause}` : ''}${fv.hint ? ` · ${fv.hint}` : ''}`",
+    "replace": "  return `${fv.label}${fv.cause ? `：${fv.cause}` : ''}`",
+    "count": 1,
+    "specs": [
+      "zb40-failure-status.spec.ts"
+    ],
+    "pattern": "zb40-1",
+    "targets": [
+      "zb40-1"
+    ],
+    "desc": "X02 failureStatusLine 漏掉提示段——CR-3 修「顶部状态条滞后」的变异（靶 = zb40）"
+  },
+  {
+    "id": "X03 提交延迟改成 0",
+    "file": "src/shared/failure-kinds.ts",
+    "find": "export const FAILURE_STATUS_DELAY_MS = 150",
+    "replace": "export const FAILURE_STATUS_DELAY_MS = 0",
+    "count": 1,
+    "specs": [
+      "zb40-failure-status.spec.ts"
+    ],
+    "pattern": "zb40-2",
+    "targets": [
+      "zb40-2"
+    ],
+    "desc": "X03 提交延迟改成 0——CR-3 修「顶部状态条滞后」的变异（靶 = zb40）"
+  },
+  {
+    "id": "X04 App 定时器换掉延迟常量（字面 0）",
+    "file": "src/renderer/App.tsx",
+    "find": "}, FAILURE_STATUS_DELAY_MS),",
+    "replace": "}, 0),",
+    "count": 1,
+    "specs": [
+      "zb40-failure-status.spec.ts"
+    ],
+    "pattern": "zb40-3",
+    "targets": [
+      "zb40-3"
+    ],
+    "desc": "X04 App 定时器换掉延迟常量（字面 0）——CR-3 修「顶部状态条滞后」的变异（靶 = zb40）"
+  },
+  {
+    "id": "X05 驱动器叙事到达不清状态条",
+    "file": "src/renderer/App.tsx",
+    "find": "            setStatus((s) => (s === pending.text ? null : s))\n",
+    "replace": "            // 不清\n",
+    "count": 1,
+    "specs": [
+      "zb40-failure-status.spec.ts"
+    ],
+    "pattern": "zb40-3",
+    "targets": [
+      "zb40-3"
+    ],
+    "desc": "X05 驱动器叙事到达不清状态条——CR-3 修「顶部状态条滞后」的变异（靶 = zb40）"
+  },
+  {
+    "id": "X06 清状态条不看内容（把别的提示也清）",
+    "file": "src/renderer/App.tsx",
+    "find": "setStatus((s) => (s === pending.text ? null : s))",
+    "replace": "setStatus(null)",
+    "count": 1,
+    "specs": [
+      "zb40-failure-status.spec.ts"
+    ],
+    "pattern": "zb40-3",
+    "targets": [
+      "zb40-3"
+    ],
+    "desc": "X06 清状态条不看内容（把别的提示也清）——CR-3 修「顶部状态条滞后」的变异（靶 = zb40）"
+  },
+  {
+    "id": "X07 新 error 不取消旧的在途条目",
+    "file": "src/renderer/App.tsx",
+    "find": "            if (pending && pending.timer !== null) clearTimeout(pending.timer)\n",
+    "replace": "            // 不取消旧条目\n",
+    "count": 1,
+    "specs": [
+      "zb40-failure-status.spec.ts"
+    ],
+    "pattern": "zb40-3",
+    "targets": [
+      "zb40-3"
+    ],
+    "desc": "X07 新 error 不取消旧的在途条目——CR-3 修「顶部状态条滞后」的变异（靶 = zb40）"
+  },
+  {
+    "id": "X08 卸载不清在途定时器",
+    "file": "src/renderer/App.tsx",
+    "find": "      if (failStatusRef.current) {\n        if (failStatusRef.current.timer !== null) clearTimeout(failStatusRef.current.timer)\n        failStatusRef.current = null\n      }\n",
+    "replace": "",
+    "count": 1,
+    "specs": [
+      "zb40-failure-status.spec.ts"
+    ],
+    "pattern": "zb40-3",
+    "targets": [
+      "zb40-3"
+    ],
+    "desc": "X08 卸载不清在途定时器——CR-3 修「顶部状态条滞后」的变异（靶 = zb40）"
+  },
+  {
+    "id": "X09 切走会话后仍补上状态条",
+    "file": "src/renderer/App.tsx",
+    "find": "if (!cur2 || cur2.wsId + '::' + cur2.sessionId !== key) return",
+    "replace": "if (!cur2) return",
+    "count": 1,
+    "specs": [
+      "zb40-failure-status.spec.ts"
+    ],
+    "pattern": "zb40-3",
+    "targets": [
+      "zb40-3"
+    ],
+    "desc": "X09 切走会话后仍补上状态条——CR-3 修「顶部状态条滞后」的变异（靶 = zb40）"
+  },
+  {
+    "id": "X10 定时器不核对是否仍是当前条目",
+    "file": "src/renderer/App.tsx",
+    "find": "                if (failStatusRef.current !== entry) return\n",
+    "replace": "",
+    "count": 1,
+    "specs": [
+      "zb40-failure-status.spec.ts"
+    ],
+    "pattern": "zb40-3",
+    "targets": [
+      "zb40-3"
+    ],
+    "desc": "X10 定时器不核对是否仍是当前条目——CR-3 修「顶部状态条滞后」的变异（靶 = zb40）"
+  },
+  {
+    "id": "X11 叙事到达不取消在途定时器",
+    "file": "src/renderer/App.tsx",
+    "find": "            if (pending.timer !== null) clearTimeout(pending.timer)\n            failStatusRef.current = null\n            setStatus((s) => (s === pending.text ? null : s))",
+    "replace": "            failStatusRef.current = null\n            setStatus((s) => (s === pending.text ? null : s))",
+    "count": 1,
+    "specs": [
+      "zb40-failure-status.spec.ts"
+    ],
+    "pattern": "zb40-3",
+    "targets": [
+      "zb40-3"
+    ],
+    "desc": "X11 叙事到达不取消在途定时器——CR-3 修「顶部状态条滞后」的变异（靶 = zb40）"
+  }
+]

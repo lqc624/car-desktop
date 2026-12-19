@@ -15,7 +15,7 @@
  * 渲染提示面纪律（1.19.0 延续）：不落链、不持久；屏面文字的事实本体仍是落链事件。
  */
 import type { ChatItem, FailActions, LineItem, MsgItem, ThinkItem, ToolCard, ToolItem } from './chat-items.ts'
-import type { CheckpointFact } from './run-progress.ts'
+import type { CheckpointFact, ClosingSummaryFact, RunUsage } from './run-progress.ts'
 // 相对导入带 .ts 后缀：本模块被 node（--experimental-transform-types）直接装载做行为测试——运行时导入无后缀解析不了
 import { toolCategory, toolNeedsAttention, type ToolCategory } from './tool-rows.ts'
 
@@ -266,10 +266,20 @@ const sameCompactFact = (a: LineItem['compact'], b: LineItem['compact']): boolea
 
 // CR-2：续轮事实 / 段头 / 检查点事实按值比较（buildChatItems 每次重建都是新对象——回合段 memo 的前提）
 const sameCont = (a: MsgItem['cont'], b: MsgItem['cont']): boolean =>
-  a === b || (!!a && !!b && a.runId === b.runId && a.round === b.round && a.reason === b.reason && a.prompt === b.prompt)
+  a === b || (!!a && !!b && a.runId === b.runId && a.round === b.round && a.reason === b.reason && a.prompt === b.prompt && a.source === b.source)
 
 const sameRunHead = (a: MsgItem['runHead'], b: MsgItem['runHead']): boolean =>
   a === b || (!!a && !!b && a.runId === b.runId && a.seq === b.seq && a.startTs === b.startTs && a.state === b.state && sameCheckpoint(a.last, b.last) && a.rounds.length === b.rounds.length && a.rounds.every((t, i) => t === b.rounds[i]))
+
+const sameCounters = (a: Record<string, number>, b: Record<string, number>): boolean => {
+  const keys = Object.keys(a)
+  return keys.length === Object.keys(b).length && keys.every((k) => a[k] === b[k])
+}
+const sameUsage = (a: RunUsage | null, b: RunUsage | null): boolean =>
+  a === b || (!!a && !!b && a.input === b.input && a.output === b.output && a.cacheRead === b.cacheRead && a.cacheCreation === b.cacheCreation && a.requests === b.requests)
+// CR-3：收口汇总按值比较（展开面读的是它——数字变了行必须重渲）
+const sameSummary = (a: ClosingSummaryFact | null, b: ClosingSummaryFact | null): boolean =>
+  a === b || (!!a && !!b && sameCounters(a.byTool, b.byTool) && a.failed.total === b.failed.total && sameCounters(a.failed.byTool, b.failed.byTool) && a.denied === b.denied && a.files === b.files && a.retries === b.retries && a.verified === b.verified)
 
 const sameCheckpoint = (a: CheckpointFact | null | undefined, b: CheckpointFact | null | undefined): boolean => {
   if (a === b) return true
@@ -277,6 +287,7 @@ const sameCheckpoint = (a: CheckpointFact | null | undefined, b: CheckpointFact 
   return a.seq === b.seq && a.outcome === b.outcome && a.runId === b.runId && a.round === b.round && a.stepsTotal === b.stepsTotal && a.toolCalls === b.toolCalls && a.writes === b.writes
     && a.reason === b.reason && a.code === b.code && a.message === b.message && a.elapsedMs === b.elapsedMs && a.todo?.done === b.todo?.done && a.todo?.total === b.todo?.total
     && a.budget.rounds.used === b.budget.rounds.used && a.budget.steps.used === b.budget.steps.used && a.budget.wallClock.used === b.budget.wallClock.used && a.budget.requests.used === b.budget.requests.used
+    && sameUsage(a.usage, b.usage) && sameSummary(a.summary, b.summary)
 }
 
 export function sameItem(a: ChatItem, b: ChatItem): boolean {
@@ -291,7 +302,7 @@ export function sameItem(a: ChatItem, b: ChatItem): boolean {
       return sameCard(a.card, (b as ToolItem).card)
     case 'line': {
       const c = b as LineItem
-      return a.tone === c.tone && a.text === c.text && a.autoAuthz === c.autoAuthz && a.subagentLink === c.subagentLink && a.auditJump === c.auditJump && a.turnFailed === c.turnFailed && sameFail(a.failActions, c.failActions) && sameCompactFact(a.compact, c.compact) && sameCheckpoint(a.checkpoint, c.checkpoint)
+      return a.tone === c.tone && a.text === c.text && a.autoAuthz === c.autoAuthz && a.subagentLink === c.subagentLink && a.auditJump === c.auditJump && a.turnFailed === c.turnFailed && sameFail(a.failActions, c.failActions) && sameCompactFact(a.compact, c.compact) && sameCheckpoint(a.checkpoint, c.checkpoint) && sameCheckpoint(a.stop, c.stop) && a.stop?.atTail === c.stop?.atTail && sameCheckpoint(a.wrapup, c.wrapup)
     }
     default: {
       const c = b as ThinkItem

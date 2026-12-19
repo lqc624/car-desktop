@@ -67,7 +67,7 @@ export function startMockGateway({ port = 0, chunkMs = 15, verbose = false } = {
         const autoToolResults = autoContinuation ? msgs.slice(autoAt + 1).filter((m) => m.role === 'tool').length : 0
         // TOOLFAIL 须排在 FAIL 前——'TOOLFAIL'.includes('FAIL')（批 B 实测踩坑）。
         // AGENT 只认用户首轮；自动续跑提示必须按 toolResult 进度执行，不能再次命中首轮台本。
-        const script = ['PERF:', 'MD', 'AGENT-PLAN', 'AGENT', 'TOOLS', 'AUTHZ', 'EXIT3', 'THINK', 'TOOLFAIL', 'FAIL', 'LONG', 'TALL'].find((k) => lastText.includes(k)) ?? 'echo'
+        const script = ['PERF:', 'MD', 'AGENT-WRAPUP', 'AGENT-PLAN', 'AGENT', 'TOOLS', 'AUTHZ', 'EXIT3', 'THINK', 'TOOLFAIL', 'FAIL', 'LONG', 'TALL'].find((k) => lastText.includes(k)) ?? 'echo'
         if (verbose || lastText.includes('AGENT') || autoContinuation) console.log(`[mock] call #${calls} script=${script} msgs=${msgs.length} toolResults=${toolResults} auto=${autoContinuation} autoToolResults=${autoToolResults} last=${JSON.stringify(lastText).slice(0, 140)}`)
         // FAIL 的第二请求：不可重试的 4xx → 内核 error 收口（必须先于 SSE writeHead(200)）
         if (script === 'FAIL' && toolResults >= 3) {
@@ -81,6 +81,18 @@ export function startMockGateway({ port = 0, chunkMs = 15, verbose = false } = {
           send({ index: 0, delta: {}, finish_reason: reason })
           res.write('data: [DONE]\n\n')
           res.end()
+        }
+        // CR-3（收尾轮 / 【继续执行】）：收尾提示词只交代（纯文本收尾 → 收口落 stopped，不再续轮）；
+        // 首轮与【继续执行】的消息各回一个 tool call → 步数上限 1 立刻触达 → 轮次预算止损 → 追加收尾轮
+        if (lastText.startsWith('[收尾说明')) {
+          send({ index: 0, delta: { role: 'assistant', content: 'AGENT-WRAPUP-DONE：收尾说明——已完成：读取 a.txt；未完成：其余；如何验证：链上工具结果；需要你做什么：决定是否继续。' }, finish_reason: null })
+          finish('stop')
+          return
+        }
+        if (lastText.startsWith('[继续执行') || script === 'AGENT-WRAPUP') {
+          send({ index: 0, delta: { tool_calls: [{ index: 0, id: `call_wrapup_${calls}`, type: 'function', function: { name: 'fs_read', arguments: JSON.stringify({ path: 'a.txt' }) } }] }, finish_reason: null })
+          finish('tool_calls')
+          return
         }
         if (script.startsWith('PERF:')) {
           const n = Math.max(1, Math.min(2000, Number(script.slice(5)) || 300))

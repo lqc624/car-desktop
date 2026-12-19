@@ -10,8 +10,14 @@
  *  - budget* / formatRunClock / runHeadView / runHeadText / activityView / progressSummary：段头、状态面板、
  *    当前活动行的取数与文案。
  *
+ * CR-3 收尾与恢复（设计 §6.8 / §6.2.2 / §6.11 R7 / R9）：
+ *  - wrapupFactOf / wrapupRowText：收尾叙事 → 收尾行；stopFactOf / continuationLineText：止损行（文案与
+ *    App 的旧叙事分支同源）；stopAtTail / stopBarVisible：止损动作条只挂链尾、且本 Run 没在执行；
+ *  - closingSummaryLines / completionLabel：收口汇总（R7）与完成标注——「完成」默认是模型自报，
+ *    仅当链上有验证证据（最后一次写入之后有测试命令成功退出）才标已验证。
+ *
  * 旧链兼容（T14 / T27）：续段叙事无 runId / progress、user 事件无 meta.source 的 12-17 之前的会话——以上
- * 各函数一律返回 null / 空集，调用方按现状渲染。
+ * 各函数一律返回 null / 空集，调用方按现状渲染；0.26.0 的 stopped / finished 叙事没有 summary 键 = 不出汇总、不下结论。
  */
 import type { RunBudgetCell, RunBudgetKey, RunProgressState } from '../shared/ipc-contract.ts'
 
@@ -40,18 +46,37 @@ export interface RunTodoView {
   current: string
 }
 
-export type CheckpointOutcome = 'scheduled' | 'finished' | 'stopped'
+export type CheckpointOutcome = 'scheduled' | 'finished' | 'stopped' | 'wrapup'
+
+/** Run 累计用量（叙事 progress.usage 的快照；非法 = null） */
+export interface RunUsage {
+  input: number
+  output: number
+  cacheRead: number
+  cacheCreation: number
+  requests: number
+}
+
+/** 收口汇总（R7）的屏面事实——宿主 ClosingSummary 落在 stopped / wrapup / finished 叙事上；非法 = null */
+export interface ClosingSummaryFact {
+  byTool: Record<string, number>
+  failed: { total: number; byTool: Record<string, number> }
+  denied: number
+  files: number
+  retries: number
+  verified: number
+}
 
 /** 一条检查点叙事（CR-1 形态：带 runId + progress）的屏面事实 */
 export interface CheckpointFact {
   seq: number
   outcome: CheckpointOutcome
   runId: string
-  /** scheduled = 即将执行的轮号；finished / stopped = 已执行的轮数 */
+  /** scheduled / wrapup = 即将执行的轮号；finished / stopped = 已执行的轮数 */
   round: number
   sourceTurnId: string
   reason: string | null
-  /** 止损原因码（仅 stopped） */
+  /** 止损原因码（stopped；收尾叙事沿用止损的原因码） */
   code: string | null
   message: string | null
   /** Run 累计步数（一次请求 = 一步） */
@@ -63,11 +88,46 @@ export interface CheckpointFact {
   /** 自 Run 起点起到该检查点 */
   elapsedMs: number
   budget: Record<RunBudgetKey, RunBudgetCell>
+  usage: RunUsage | null
+  /** 收口汇总（CR-3 起的 stopped / wrapup / finished 叙事；scheduled 与 0.26.0 的叙事 = null） */
+  summary: ClosingSummaryFact | null
 }
 
 const cellOf = (v: unknown): RunBudgetCell => {
   const c = v && typeof v === 'object' ? (v as Record<string, unknown>) : {}
   return { used: Math.max(0, num(c['used'])), max: num(c['max']) }
+}
+const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
+const obj = (v: unknown): Record<string, unknown> | null => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null)
+
+const counterMap = (v: unknown): Record<string, number> | null => {
+  const o = obj(v)
+  if (!o) return null
+  const out: Record<string, number> = {}
+  for (const [k, x] of Object.entries(o)) {
+    if (!isNum(x)) return null
+    out[k] = x
+  }
+  return out
+}
+
+/** 收口汇总的解析：结构不全 / 计数非有限数 = null（不猜——旧链叙事没有这个键） */
+const summaryOf = (v: unknown): ClosingSummaryFact | null => {
+  const s = obj(v)
+  if (!s) return null
+  const byTool = counterMap(s['byTool'])
+  const f = obj(s['failed'])
+  const failedByTool = f ? counterMap(f['byTool']) : null
+  if (!byTool || !f || !failedByTool || !isNum(f['total'])) return null
+  const { denied, files, retries, verified } = s
+  if (!isNum(denied) || !isNum(files) || !isNum(retries) || !isNum(verified)) return null
+  return { byTool, failed: { total: f['total'], byTool: failedByTool }, denied, files, retries, verified }
+}
+
+const usageOf = (v: unknown): RunUsage | null => {
+  const u = obj(v)
+  if (!u || !isNum(u['input']) || !isNum(u['output']) || !isNum(u['cacheRead']) || !isNum(u['cacheCreation']) || !isNum(u['requests'])) return null
+  return { input: u['input'], output: u['output'], cacheRead: u['cacheRead'], cacheCreation: u['cacheCreation'], requests: u['requests'] }
 }
 
 /** 检查点叙事 → 事实；旧版续段叙事（无 runId / 无 progress）与非叙事事件 = null（调用方走旧文案） */
@@ -75,12 +135,12 @@ export function checkpointOf(e: ChainEvent): CheckpointFact | null {
   if (!isContinuation(e)) return null
   const p = payloadOf(e)
   const outcome = p['outcome']
-  if (outcome !== 'scheduled' && outcome !== 'finished' && outcome !== 'stopped') return null
+  if (outcome !== 'scheduled' && outcome !== 'finished' && outcome !== 'stopped' && outcome !== 'wrapup') return null
   const runId = str(p['runId'])
-  const progress = p['progress'] && typeof p['progress'] === 'object' ? (p['progress'] as Record<string, unknown>) : null
+  const progress = obj(p['progress'])
   if (!runId || !progress || typeof progress['stepsTotal'] !== 'number') return null
   const t = progress['todo']
-  const budget = p['budget'] && typeof p['budget'] === 'object' ? (p['budget'] as Record<string, unknown>) : {}
+  const budget = obj(p['budget']) ?? {}
   return {
     seq: e.seq,
     outcome,
@@ -96,13 +156,32 @@ export function checkpointOf(e: ChainEvent): CheckpointFact | null {
     todo: t && typeof t === 'object' ? { done: num((t as Record<string, unknown>)['done']), total: num((t as Record<string, unknown>)['total']), current: String((t as Record<string, unknown>)['current'] ?? '') } : null,
     elapsedMs: Math.max(0, num(progress['elapsedMs'])),
     budget: { rounds: cellOf(budget['rounds']), steps: cellOf(budget['steps']), wallClock: cellOf(budget['wallClock']), requests: cellOf(budget['requests']) },
+    usage: usageOf(progress['usage']),
+    summary: summaryOf(p['summary']),
   }
 }
 
-/** 出检查点行的叙事：scheduled（检查点 → 续轮）/ finished（Run 正常收口）；stopped 走止损行、旧叙事走旧文案 */
+/** 出检查点行的叙事：scheduled（检查点 → 续轮）/ finished（Run 正常收口）；stopped 走止损行、wrapup 走收尾行、旧叙事走旧文案 */
 export function checkpointRowOf(e: ChainEvent): CheckpointFact | null {
   const fact = checkpointOf(e)
-  return fact && fact.outcome !== 'stopped' ? fact : null
+  return fact && fact.outcome !== 'stopped' && fact.outcome !== 'wrapup' ? fact : null
+}
+
+/** CR-1 形态的止损叙事 → 事实（带动作条数据）；旧链止损叙事（无 runId / progress）= null（走旧文案，无动作条） */
+export function stopFactOf(e: ChainEvent): CheckpointFact | null {
+  const fact = checkpointOf(e)
+  return fact && fact.outcome === 'stopped' ? fact : null
+}
+
+/** 收尾叙事 → 事实 */
+export function wrapupFactOf(e: ChainEvent): CheckpointFact | null {
+  const fact = checkpointOf(e)
+  return fact && fact.outcome === 'wrapup' ? fact : null
+}
+
+/** 收尾行文案：连续执行为什么停的（止损叙事里的原因码与说明）+ 这一轮要模型做什么 */
+export function wrapupRowText(f: CheckpointFact): string {
+  return `收尾轮 · 第 ${f.round} 轮：连续执行已自动停止——${f.message ?? f.code ?? '原因未记录'}。其后不再自动续轮，只让模型交代「已完成什么 / 未完成什么 / 如何验证 / 需要用户做什么」；不需要收尾说明可在设置里关闭收尾轮。`
 }
 
 /** 用量数字的屏面口径（与收口行 fmtTok 同规则：万位起折成 k） */
@@ -160,8 +239,9 @@ interface RunDraft {
 }
 
 /**
- * 多轮 Run 的段头表：seq（首轮首条 user 事件）→ RunHead。只登记**被续过**的 Run（至少一条 scheduled 叙事）
- * ——单轮即结束的普通回合没有段头，消息流与此前逐项一致；旧链续段（叙事无 runId）不登记。
+ * 多轮 Run 的段头表：seq（首轮首条 user 事件）→ RunHead。只登记**被续过**的 Run（至少一条 scheduled 叙事，
+ * 或 CR-3 的收尾叙事——止损后追加了一轮收尾）；单轮即结束的普通回合没有段头，消息流与此前逐项一致；
+ * 旧链续段（叙事无 runId）不登记。
  */
 export function runsOf(events: readonly ChainEvent[]): ReadonlyMap<number, RunHead> {
   const drafts = new Map<string, RunDraft>()
@@ -180,6 +260,11 @@ export function runsOf(events: readonly ChainEvent[]): ReadonlyMap<number, RunHe
       if (next && !d.rounds.includes(next)) d.rounds.push(next)
       d.state = 'open'
     } else {
+      if (fact.outcome === 'wrapup') {
+        // 收尾轮是 Run 的最后一轮（其后只有 stopped / 让位叙事）
+        const next = str(payloadOf(e)['continuationTurnId'])
+        if (next && !d.rounds.includes(next)) d.rounds.push(next)
+      }
       d.state = fact.outcome === 'finished' ? 'finished' : 'stopped'
     }
     d.last = fact
@@ -231,20 +316,22 @@ export function resumedMaxSteps(events: readonly ChainEvent[], idx: number): boo
 
 // ────────────── 续轮细分隔线（R2） ──────────────
 
-/** 续轮 user 事件（meta.source = continuation）的来源事实 */
+/** 驱动器写入的 user 事件（meta.source = continuation 续轮 / wrapup 收尾轮）的来源事实 */
 export interface ContFact {
+  source: 'continuation' | 'wrapup'
   runId: string | null
   round: number | null
   reason: string | null
-  /** 续轮提示词原文（链上 payload） */
+  /** 提示词原文（链上 payload） */
   prompt: string
 }
 
-/** 只认 meta.source = continuation；旧链的续段 user 事件无 meta → null（照常出用户气泡） */
+/** 只认 meta.source = continuation / wrapup；旧链的续段 user 事件无 meta → null（照常出用户气泡） */
 export function contFactOf(e: { payload: unknown; meta?: Record<string, unknown> | null }): ContFact | null {
   const meta = e.meta
-  if (!meta || meta['source'] !== 'continuation') return null
-  return { runId: str(meta['runId']), round: typeof meta['round'] === 'number' ? meta['round'] : null, reason: str(meta['reason']), prompt: String(e.payload ?? '') }
+  const source = meta?.['source']
+  if (source !== 'continuation' && source !== 'wrapup') return null
+  return { source, runId: str(meta!['runId']), round: typeof meta!['round'] === 'number' ? meta!['round'] : null, reason: str(meta!['reason']), prompt: String(e.payload ?? '') }
 }
 
 const RETRY_REASONS = new Set(['retryable-failure', 'context-limit'])
@@ -264,13 +351,134 @@ export function continuationReasonLabel(r: string): string {
             : r
 }
 
-/** 细分隔线文案：第 N 轮 · 成因，自动续跑；排队中 / 已让位如实标注 */
+/** 细分隔线文案：第 N 轮 · 成因，自动续跑；排队中 / 已让位如实标注；收尾轮 = 收尾说明（其后不再自动续轮） */
 export function runDividerText(fact: ContFact, state: { pending?: boolean; retracted?: boolean }): string {
   const head = fact.round !== null ? `第 ${fact.round} 轮` : '自动续跑'
-  if (state.retracted) return `${head} · 自动续跑已让位（你新发的消息先执行）`
+  if (state.retracted) return `${head} · ${fact.source === 'wrapup' ? '收尾轮' : '自动续跑'}已让位（你新发的消息先执行）`
+  if (fact.source === 'wrapup') return `${head} · 收尾说明（连续执行已自动停止，其后不再自动续轮）${state.pending ? ' · 待执行' : ''}`
   const retry = fact.reason !== null && RETRY_REASONS.has(fact.reason)
   const cause = fact.reason ? `${continuationReasonLabel(fact.reason)}，` : ''
   return `${head} · ${cause}自动${retry ? '重试' : '续跑'}${state.pending ? ' · 待执行' : ''}`
+}
+
+// ────────────── CR-3：止损行 / 止损动作条 / 收口汇总（R7 / R9） ──────────────
+
+/**
+ * 续段叙事的单行文案（scheduled / withdrawn / 止损——含旧链叙事）。App 的旧叙事分支与 CR-1 形态止损行
+ * 共用这一个源：同一条叙事在两处的文字逐字节相同，止损行只是多带了动作条数据。
+ */
+export function continuationLineText(p: Record<string, unknown>): string {
+  // 成因标签里的 max-tokens 仅为旧链兼容（2026-12-19 Q-CR7 起不再因输出截断续段）
+  const pReason = String(p['reason'] ?? '')
+  const reasonLabel = (r: string): string =>
+    r === 'max-tokens' ? '输出达到长度上限'
+      : r === 'max-steps' ? '达到单回合步数上限'
+        : r === 'incomplete-todos' ? '待办尚未完成'
+          : r === 'retryable-failure' ? '上一轮请求失败，自动重试'
+            : r === 'context-limit' ? '上下文疑似超窗，压缩后重试'
+              : r
+  const reason = reasonLabel(pReason)
+  const outcome = String(p['outcome'] ?? '')
+  const cause = String(p['cause'] ?? '')
+  // 旧叙事（无 runId）的「已自动续跑 N 次」读 maxAttempts；CR-1 起读轮号（续轮次数 = 轮号 − 1）
+  const round = Number(p['round'] ?? p['attempt'] ?? 1)
+  const times = p['runId'] ? String(Math.max(0, round - 1)) : String(p['maxAttempts'] ?? '1')
+  // CR-1 止损行：有原因码（预算 / 无进展 / 拒绝熔断 / 重试用尽 / 用户停止 / 开关关闭）时按原因码说话
+  const code = typeof p['code'] === 'string' ? p['code'] : ''
+  const message = typeof p['message'] === 'string' ? p['message'] : ''
+  const stopLabel = code === 'continuation-off'
+    ? '连续执行已关闭'
+    : code.startsWith('budget-') ? '自动续跑已停止（预算触达）' : '自动续跑已停止'
+  // stopped 行按「收口事实」说人话（旧链的 reason 可能是预约时的旧成因，以 cause 为准）
+  const stoppedText = cause === 'max-tokens'
+    ? '自动续跑已停止：续跑的输出达到长度上限——不再自动续（可手动继续）'
+    : cause === 'completed'
+      ? `自动续跑已停止：续跑后自然收尾，但待办仍有未完成项（已自动续跑 ${times} 次，可手动继续）`
+      : pReason === 'max-steps' || cause === 'max-steps'
+        ? `自动续跑已停止：续跑后又达到单回合步数上限（已自动续跑 ${times} 次，可手动继续）`
+        : `自动续跑已停止：${reason || cause || '未收口'}（请查看当前进度，可手动继续）`
+  if (outcome === 'scheduled') {
+    return p['runId']
+      ? `自动续跑：${reason} → 第 ${String(p['round'] ?? '?')} 轮 ${String(p['continuationTurnId'] ?? '?')}（已落链排队，继续执行而非等待追问）`
+      : `自动续跑：${reason} → ${String(p['continuationTurnId'] ?? '?')}（已落链排队，继续执行而非等待追问）`
+  }
+  if (outcome === 'withdrawn') {
+    // Q-CR3 人类优先（2026-12-19）：用户新消息先执行；让位的那段输入已撤回（行面置灰）
+    return `自动续跑已让位：你新发的消息先执行（原任务停在「${reason || '未记录的边界'}」处，需要时手动继续）`
+  }
+  if (code) return `${stopLabel}：${message || reason || cause}（需要时手动继续）`
+  return stoppedText
+}
+
+/**
+ * 止损动作条资格（§6.2.2 / T11）：止损叙事仍在链尾——其后没有用户或模型的新动作（新消息 = 用户已接手，
+ * 不再摆一个指向旧 Run 的【继续执行】）。后台任务退出 / 撤回 / 授权决策 / 结算 / 压缩叙事不算链尾后移。
+ */
+export function stopAtTail(events: readonly ChainEvent[], idx: number): boolean {
+  const e = events[idx]
+  if (!e || stopFactOf(e) === null) return false
+  for (let j = idx + 1; j < events.length; j++) {
+    const n = events[j]!
+    if (isContinuation(n) || SUBSTANTIVE.has(n.kind)) return false
+    if (n.kind === 'turnEnd' && !n.turnId.startsWith('authz:')) return false
+  }
+  return true
+}
+
+/** 止损动作条是否可见：链尾 + 本 Run 没在执行（收尾轮 / 后续轮还在跑时不出；别的 Run 在跑照出） */
+export function stopBarVisible(stop: { atTail: boolean; runId: string }, live: { runId: string } | null | undefined): boolean {
+  return stop.atTail && live?.runId !== stop.runId
+}
+
+/**
+ * 收口汇总（R7）的屏面行：工具调用按类别 / 写入与待办与重试 / 用量 / 失败汇总 / 验证证据。
+ * 事实全在叙事的 summary 键里（宿主 ClosingSummary 的快照）；没有（0.26.0 的叙事）= 空集。
+ */
+export function closingSummaryLines(fact: CheckpointFact): string[] {
+  const s = fact.summary
+  if (!s) return []
+  const lines: string[] = []
+  const tools = Object.entries(s.byTool).map(([k, v]) => `${k} ${v}`)
+  lines.push(`工具调用 ${fact.toolCalls}：${tools.length > 0 ? tools.join(' · ') : '无'}`)
+  const done: string[] = []
+  if (s.files > 0) done.push(`写入文件 ${s.files}`)
+  if (fact.todo) done.push(`待办 ${fact.todo.done}/${fact.todo.total}`)
+  if (s.retries > 0) done.push(`自动重试 ${s.retries} 轮`)
+  if (done.length > 0) lines.push(done.join(' · '))
+  if (fact.usage) {
+    const u = fact.usage
+    const cache = `${u.cacheRead > 0 ? ` / 缓存读 ${formatTokens(u.cacheRead)}` : ''}${u.cacheCreation > 0 ? ` / 缓存写 ${formatTokens(u.cacheCreation)}` : ''}`
+    lines.push(`用量 in ${formatTokens(u.input)} / out ${formatTokens(u.output)}${cache}（${u.requests} 次请求）`)
+  }
+  if (s.failed.total === 0 && s.denied === 0) lines.push('失败汇总：无工具失败、无授权被拒')
+  else {
+    const failed: string[] = []
+    if (s.failed.total > 0) {
+      const by = Object.entries(s.failed.byTool).map(([k, v]) => `${k} ${v}`)
+      failed.push(`工具失败 ${s.failed.total}${by.length > 0 ? `（${by.join(' · ')}）` : ''}`)
+    }
+    if (s.denied > 0) failed.push(`授权被拒 ${s.denied}`)
+    lines.push(`失败汇总：${failed.join(' · ')}`)
+  }
+  lines.push(
+    s.verified > 0
+      ? `验证证据：最后一次写入之后有 ${s.verified} 条测试命令成功退出`
+      : `验证证据：链上没有独立验证证据（${s.files > 0 ? '最后一次写入之后' : ''}没有成功退出的测试命令）`,
+  )
+  return lines
+}
+
+export type CompletionLabel = { kind: 'verified' | 'self-reported'; text: string } | { kind: 'none'; text: '' }
+
+/**
+ * 完成标注（R7 的「模型自报」口径）：finished 行才有——链上有验证证据 = 已验证；否则如实写「模型自报」。
+ * 没有汇总事实（0.26.0 的叙事）= 不下结论；止损行不出（证据在它自己的汇总里）。
+ */
+export function completionLabel(fact: CheckpointFact): CompletionLabel {
+  if (fact.outcome !== 'finished' || !fact.summary) return { kind: 'none', text: '' }
+  return fact.summary.verified > 0
+    ? { kind: 'verified', text: '已验证（测试命令成功退出）' }
+    : { kind: 'self-reported', text: '完成：模型自报' }
 }
 
 // ────────────── 段头 / 状态面板 / 当前活动（取数与文案） ──────────────

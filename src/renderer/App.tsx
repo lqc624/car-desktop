@@ -25,7 +25,7 @@ import type {
   WorkspaceInfo,
   NotExecutedTurn,
 } from '../shared/ipc-contract'
-import { ABORTED_AT_LABEL, failureKindLabel, turnFailureView } from '../shared/failure-kinds'
+import { ABORTED_AT_LABEL, failureKindLabel, FAILURE_STATUS_DELAY_MS, failureStatusLine, turnFailureView } from '../shared/failure-kinds'
 import { COMPACTION_THRESHOLD_PCT } from '../shared/compaction-policy'
 import { settlementRow, type SettlementLite } from '../shared/settlement-rows'
 import { browserRow } from '../shared/browser-rows'
@@ -92,9 +92,10 @@ import {
 import { allowedInEditable, matchAction, readBindings, type Combo, type KeyAction } from './keybindings.ts'
 import { questionMapOf, searchChatItems, type QuestionEntry, type SearchHit } from './chat-search.ts'
 import { filterSlashCommands, slashQuery, type SlashCommand } from './slash-commands.ts'
-import { compactAvailability, compactFactOf, compactLineText } from './compact-view.ts'
+import { compactAvailability, compactFactOf, compactLineText, mergedSuffix } from './compact-view.ts'
 import type { KV } from './kv.ts'
 // CR-2 可读进度（设计 §6.9 ~ §6.11）：检查点行 / Run 段头 / 续轮细分隔线 / 状态面板取数与文案——纯函数面
+// CR-3：收尾行 / 止损行（文案同源）/ 止损动作条的链尾判定
 import {
   activityView,
   budgetAmber,
@@ -102,6 +103,7 @@ import {
   checkpointRowOf,
   checkpointRowText,
   contFactOf,
+  continuationLineText,
   progressSummary,
   resumedMaxSteps,
   runHeadText,
@@ -109,8 +111,13 @@ import {
   runsOf,
   runTurnsOf,
   sourceTurnUsage,
+  stopAtTail,
+  stopFactOf,
+  wrapupFactOf,
+  wrapupRowText,
   type RunHead,
 } from './run-progress.ts'
+import { CONTINUE_RUN_PROMPT } from '../shared/run-prompts.ts'
 
 /**
  * S2 会话主旅程（渲染薄皮，逻辑下沉宿主——D-S2-1 事件级流式：屏幕上每个字都来自
@@ -443,7 +450,7 @@ function buildChatItems(events: SessionEventDTO[], runningTurnId: string | undef
       else if (type === 'session/rename') items.push({ seq: e.seq, kind: 'line', tone: 'dim', text: `会话重命名 → ${String(p['title'] ?? '?')}` })
       else if (type === 'session/policy') items.push({ seq: e.seq, kind: 'line', tone: 'dim', text: `会话策略 → ${String(p['policy'] ?? '?')}（session/policy 已落链）` })
       // CR-2（R3 检查点行）：CR-1 形态（runId + progress）的 scheduled / finished 叙事 = 检查点行——取代
-      // 「自动续跑：… → T12」旧文案；stopped 与旧链续段叙事（无 runId / progress）走下面的既有文案
+      // 「自动续跑：… → T12」旧文案；收尾叙事走收尾行、止损叙事走止损行（CR-3），旧链续段叙事（无 runId / progress）走下面的既有文案
       else if (type === 'turn/continuation' && checkpointRowOf(e)) {
         const checkpoint = checkpointRowOf(e)!
         items.push({
@@ -453,58 +460,25 @@ function buildChatItems(events: SessionEventDTO[], runningTurnId: string | undef
           text: checkpointRowText(checkpoint, checkpoint.outcome === 'scheduled' ? sourceTurnUsage(events, i, checkpoint.sourceTurnId) : null) ?? '',
           checkpoint,
         })
+      } else if (type === 'turn/continuation' && wrapupFactOf(e)) {
+        // CR-3（§6.8）：收尾行——自动止损之后追加的一轮，只交代不续跑
+        const fact = wrapupFactOf(e)!
+        items.push({ seq: e.seq, kind: 'line', tone: 'dim', text: wrapupRowText(fact), wrapup: fact })
+      } else if (type === 'turn/continuation' && stopFactOf(e)) {
+        // CR-3 止损行（R7 / R9）：文案与下面的旧叙事分支同源（continuationLineText）；带链尾判定——
+        // 动作条（继续执行 / 调整预算）只挂链尾，其后有新消息 = 用户已接手
+        const fact = stopFactOf(e)!
+        items.push({
+          seq: e.seq,
+          kind: 'line',
+          tone: 'warn',
+          text: continuationLineText(p),
+          stop: { ...fact, atTail: stopAtTail(events, i) },
+        })
       } else if (type === 'turn/continuation') {
-        // 成因标签里的 max-tokens 仅为旧链兼容（2026-12-19 Q-CR7 起不再因输出截断续段）
-        const pReason = String(p['reason'] ?? '')
-        const reasonLabel = (r: string) =>
-          r === 'max-tokens' ? '输出达到长度上限'
-            : r === 'max-steps' ? '达到单回合步数上限'
-              : r === 'incomplete-todos' ? '待办尚未完成'
-                : r === 'retryable-failure' ? '上一轮请求失败，自动重试'
-                  : r === 'context-limit' ? '上下文疑似超窗，压缩后重试'
-                    : r
-        const reason = reasonLabel(pReason)
-        const outcome = String(p['outcome'] ?? '')
-        const cause = String(p['cause'] ?? '')
-        // 旧叙事（无 runId）的「已自动续跑 N 次」读 maxAttempts；CR-1 起读轮号（续轮次数 = 轮号 − 1）
-        const round = Number(p['round'] ?? p['attempt'] ?? 1)
-        const times = p['runId'] ? String(Math.max(0, round - 1)) : String(p['maxAttempts'] ?? '1')
-        // CR-1 止损行：有原因码（预算 / 无进展 / 拒绝熔断 / 重试用尽 / 用户停止 / 开关关闭）时按原因码说话
-        const code = typeof p['code'] === 'string' ? p['code'] : ''
-        const message = typeof p['message'] === 'string' ? p['message'] : ''
-        const stopLabel = code === 'continuation-off'
-          ? '连续执行已关闭'
-          : code.startsWith('budget-') ? '自动续跑已停止（预算触达）' : '自动续跑已停止'
-        // stopped 行按「收口事实」说人话（旧链的 reason 可能是预约时的旧成因，以 cause 为准）
-        const stoppedText = cause === 'max-tokens'
-          ? '自动续跑已停止：续跑的输出达到长度上限——不再自动续（可手动继续）'
-          : cause === 'completed'
-            ? `自动续跑已停止：续跑后自然收尾，但待办仍有未完成项（已自动续跑 ${times} 次，可手动继续）`
-            : pReason === 'max-steps' || cause === 'max-steps'
-              ? `自动续跑已停止：续跑后又达到单回合步数上限（已自动续跑 ${times} 次，可手动继续）`
-              : `自动续跑已停止：${reason || cause || '未收口'}（请查看当前进度，可手动继续）`
-        if (outcome === 'scheduled') {
-          items.push({
-            seq: e.seq,
-            kind: 'line',
-            tone: 'ok',
-            text: p['runId']
-              ? `自动续跑：${reason} → 第 ${String(p['round'] ?? '?')} 轮 ${String(p['continuationTurnId'] ?? '?')}（已落链排队，继续执行而非等待追问）`
-              : `自动续跑：${reason} → ${String(p['continuationTurnId'] ?? '?')}（已落链排队，继续执行而非等待追问）`,
-          })
-        } else if (outcome === 'withdrawn') {
-          // Q-CR3 人类优先（2026-12-19）：用户新消息先执行；让位的那段输入已撤回（行面置灰）
-          items.push({
-            seq: e.seq,
-            kind: 'line',
-            tone: 'dim',
-            text: `自动续跑已让位：你新发的消息先执行（原任务停在「${reason || '未记录的边界'}」处，需要时手动继续）`,
-          })
-        } else if (code) {
-          items.push({ seq: e.seq, kind: 'line', tone: 'warn', text: `${stopLabel}：${message || reason || cause}（需要时手动继续）` })
-        } else {
-          items.push({ seq: e.seq, kind: 'line', tone: 'warn', text: stoppedText })
-        }
+        // 旧链续段叙事（无 runId / progress）与让位叙事：文案与止损行同源
+        const legacy = String(p['outcome'] ?? '')
+        items.push({ seq: e.seq, kind: 'line', tone: legacy === 'scheduled' ? 'ok' : legacy === 'withdrawn' ? 'dim' : 'warn', text: continuationLineText(p) })
       }
       // T-FV：文件查看器动作留痕（file/preview / file/open——屏面只显文件名，路径值不打印）
       else if (type === 'file/preview') items.push({ seq: e.seq, kind: 'line', tone: 'dim', text: `已打开预览 ${baseNameOf(String(p['path'] ?? '?'))}（file/preview 已落链 · 路径值不打印）` })
@@ -573,11 +547,13 @@ function buildChatItems(events: SessionEventDTO[], runningTurnId: string | undef
         } else if (p['outcome'] === 'checkpoint') {
           // Q-CR9：摘要请求不进主链——它的用量与去向（模型摘要 / 退回原因）在此上屏
           const u = (p['usage'] ?? {}) as Record<string, unknown>
+          // K-5（内核 1.30）：本次摘要合并（取代）了几份前序摘要——无键（首次压缩 / 旧内核）不注明
+          const merged = mergedSuffix(p['merged'])
           items.push({
             seq: e.seq, kind: 'line', tone: 'dim',
             text: p['source'] === 'model'
-              ? `检查点摘要由模型生成（输入 ${String(u['input'] ?? '?')} / 输出 ${String(u['output'] ?? '?')} token）`
-              : `检查点摘要请求未成，已用确定性摘要：${String(p['reason'] ?? '原因未记录')}`,
+              ? `检查点摘要由模型生成（输入 ${String(u['input'] ?? '?')} / 输出 ${String(u['output'] ?? '?')} token）${merged}`
+              : `检查点摘要请求未成，已用确定性摘要：${String(p['reason'] ?? '原因未记录')}${merged}`,
           })
         } else {
           items.push({ seq: e.seq, kind: 'line', tone: 'dim', text: `回合内压缩未执行：${String(p['reason'] ?? '原因未记录')}（回合照常继续）` })
@@ -792,6 +768,12 @@ export function App() {
   const [stream, setStream] = useState<StreamBuf | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [status, setStatus] = useState<string | null>(null)
+  /**
+   * CR-3 修「顶部状态条滞后」：turnEnd error 的失败状态条延迟一拍提交（0.23.1 的原意 = 失败行被整屏工具结果淹没时的
+   * 可见面）——窗内到达 turn/continuation 叙事即取消；已上屏的在叙事到达时清掉（仅当内容仍是那条失败文案）。
+   * text = 失败文案；key = 会话标识（切走后不得补上屏）；timer = 在途延迟（null = 已上屏 / 已取消）。
+   */
+  const failStatusRef = useRef<{ text: string; key: string; timer: ReturnType<typeof setTimeout> | null } | null>(null)
   const [input, setInput] = useState('')
   // 0.26.0 批 C（ZS-9）：IME 合成标记（ref——击键处理读最新值，不吃闭包旧值）/ 输入历史态 / 拖拽悬停
   const composingRef = useRef(false)
@@ -1090,6 +1072,15 @@ export function App() {
           const n = Array.isArray(ep['candidates']) ? (ep['candidates'] as unknown[]).length : 0
           setStatus(`记忆进化 ${String(ep['runId'] ?? '')}：候选 ${n} 条待复核（记忆页）`)
         }
+        if (ep?.['type'] === 'turn/continuation') {
+          // CR-3 修（顶部状态条滞后）：驱动器叙事一到 = 这个 error 收口有承接或已收口（scheduled / wrapup / finished / stopped / withdrawn）——取消未提交的失败状态条、清掉仍在屏的那一条（仅当内容仍是失败文案，不碰别的提示）
+          const pending = failStatusRef.current
+          if (pending) {
+            if (pending.timer !== null) clearTimeout(pending.timer)
+            failStatusRef.current = null
+            setStatus((s) => (s === pending.text ? null : s))
+          }
+        }
       }
       if (p.event.kind === 'turnEnd' && !p.event.turnId.startsWith('authz:')) {
         // 1.19.0：turn 收口（含 aborted/error）清残留增量——中断态不留下半截临时文本
@@ -1103,12 +1094,27 @@ export function App() {
           if (prev.length > 0) setStatus('提问未答已随回合收口（停止/中断——审计页可查问题本体）')
           return []
         })
-        // 0.23.1：回合失败上状态条——失败行排在整屏工具结果之后易被淹没，底部状态条是用户视线所在
+        // 0.23.1：回合失败上状态条——失败行排在整屏工具结果之后易被淹没，底部状态条是用户视线所在。
+        // CR-3 修（顶部状态条滞后）：延迟 FAILURE_STATUS_DELAY_MS 提交——紧随同源续段叙事的 error 收口（检查点边界 /
+        // 收尾 / 止损收口）不挂失败提示（窗口内叙事一到即取消，见上面 system 分支）；没被承接的失败照 0.23.1 上屏
         {
-          const em = (p.event.meta ?? {}) as Record<string, unknown>
-          if (em['reason'] === 'error') {
-            const fv = turnFailureView(em)
-            setStatus(`${fv.label}${fv.cause ? `：${fv.cause}` : ''}${fv.hint ? ` · ${fv.hint}` : ''}`)
+          const text = failureStatusLine((p.event.meta ?? {}) as Record<string, unknown>)
+          if (text !== null) {
+            const pending = failStatusRef.current
+            if (pending && pending.timer !== null) clearTimeout(pending.timer)
+            const key = openRef.current ? openRef.current.wsId + '::' + openRef.current.sessionId : ''
+            const entry: NonNullable<typeof failStatusRef.current> = {
+              text,
+              key,
+              timer: setTimeout(() => {
+                if (failStatusRef.current !== entry) return
+                failStatusRef.current = null
+                const cur2 = openRef.current
+                if (!cur2 || cur2.wsId + '::' + cur2.sessionId !== key) return
+                setStatus(text)
+              }, FAILURE_STATUS_DELAY_MS),
+            }
+            failStatusRef.current = entry
           }
         }
         void window.car.sessionUsage(cur.wsId, cur.sessionId).then(setUsage).catch(fail)
@@ -1203,6 +1209,10 @@ export function App() {
       offUpdate()
       deltaThrottleRef.current = null
       throttle.reset() // 卸载即清在途冲刷（重挂载不得被上一轮定时器写入）
+      if (failStatusRef.current) {
+        if (failStatusRef.current.timer !== null) clearTimeout(failStatusRef.current.timer)
+        failStatusRef.current = null
+      }
     }
   }, [fail, applyRuntime])
 
@@ -2308,6 +2318,10 @@ export function App() {
       setView('audit')
     },
     jumpToAuthz: (requestId) => flashRow(authzCardSelector(requestId)),
+    // CR-3（R9）止损动作条：【继续执行】= 发一条固定短消息开新 Run（预算从这条消息起重新计算；队列若处暂停态一并解除）
+    continueRun: () => void sendText(CONTINUE_RUN_PROMPT, undefined, { resumeQueue: true }),
+    // 【调整预算】= 去设置页的连续执行一节
+    openContinuationSettings: () => setView('settings'),
   }
   // eslint-disable-next-line react-hooks/exhaustive-deps -- 转发面：实现恒经 actionsRef 取最新闭包
   const streamActions = useMemo<ChatStreamActions>(
@@ -2324,6 +2338,8 @@ export function App() {
       openSubagentChain: (subagentId) => actionsRef.current.openSubagentChain(subagentId),
       openAudit: () => actionsRef.current.openAudit(),
       jumpToAuthz: (requestId) => actionsRef.current.jumpToAuthz(requestId),
+      continueRun: () => actionsRef.current.continueRun(),
+      openContinuationSettings: () => actionsRef.current.openContinuationSettings(),
     }),
     [],
   )

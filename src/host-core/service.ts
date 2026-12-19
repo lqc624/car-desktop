@@ -2180,6 +2180,10 @@ export function createHostService(opts: HostServiceOptions): HostService {
         if (patch['mode'] !== undefined && patch['mode'] !== 'auto' && patch['mode'] !== 'off') {
           throw new Error(`CAR-E-DESKTOP: 非法连续执行模式（${String(patch['mode'])}）——仅 auto/off`)
         }
+        // CR-3：收尾轮开关必须是布尔（字符串 "false" 落到 sanitize 会被当成非法回缺省 true——不 fail-open）
+        if (patch['wrapup'] !== undefined && typeof patch['wrapup'] !== 'boolean') {
+          throw new Error(`CAR-E-DESKTOP: 收尾轮开关必须是布尔（收到 ${typeof patch['wrapup']}）`)
+        }
         const budget = (patch['budget'] ?? {}) as Record<string, unknown>
         const nums: Record<string, unknown> = { ...budget, stallCheckpoints: patch['stallCheckpoints'], denyBudget: patch['denyBudget'], maxRetries: patch['maxRetries'] }
         for (const [k, v] of Object.entries(nums)) {

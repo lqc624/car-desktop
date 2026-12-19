@@ -65,6 +65,8 @@ export interface CompactFact {
   summary: string
   /** CR-5b（内核 1.29 K-2）：回合内压缩（mode='in-turn'）——按步保护；缺省压缩 / 老链无此键 */
   inTurn?: { turnId: string; compactedSteps: number | null }
+  /** K-5（内核 1.30）：本次压缩合并（取代）了几份前序摘要（payload.supersedes 长度）；无键 / 空 = 不注明 */
+  merged?: number
 }
 
 /** 0.24.0（ZS-3）：失败块动作钮数据源（仅 error 收口行——继续 / 重发为新回合 / 复制成因） */
@@ -109,9 +111,18 @@ export type ChatItem =
       compact?: CompactFact
       /** CR-2（R3）：检查点行 / Run 收口行的事实（CR-1 形态叙事；旧叙事无此键走旧文案） */
       checkpoint?: CheckpointFact
+      /** CR-3（§6.8）：收尾行的事实（收尾叙事） */
+      wrapup?: CheckpointFact
+      /** CR-3（R9）：止损行的事实——旧链止损叙事（无 runId / progress）无此键，走旧文案、无动作条 */
+      stop?: StopFact
     }
   /** 思考块（开关 ON 态——按响应轮分段；durationMs = 本轮耗时，null = 不可得） */
   | { kind: 'think'; seq: number; turnId: string; text: string; chars: number; blocks: number; durationMs: number | null }
+
+/** CR-3（R9）止损事实：止损叙事 + 链尾判定（动作条只挂链尾——其后有新消息 = 用户已接手） */
+export interface StopFact extends CheckpointFact {
+  atTail: boolean
+}
 
 export type MsgItem = Extract<ChatItem, { kind: 'msg' }>
 export type UserMsgItem = Extract<ChatItem, { kind: 'msg' }> & { role: 'user'; turnId: string }

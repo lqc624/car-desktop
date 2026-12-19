@@ -107,8 +107,8 @@
   {
     "id": "M08 非写类成功调用也算写进展",
     "file": "src/host-core/continuation-run.ts",
-    "find": "if (WRITE_TOOLS.has(tool) && !written.has(key)) { written.add(key); out.writes++; progress = true }",
-    "replace": "if (!written.has(key)) { written.add(key); out.writes++; progress = true }",
+    "find": "    if (WRITE_TOOLS.has(tool)) {\n      if (typeof path === 'string') out.paths.add(path)\n      if (!written.has(key)) { written.add(key); out.writes++; progress = true }",
+    "replace": "    if (true) {\n      if (typeof path === 'string') out.paths.add(path)\n      if (!written.has(key)) { written.add(key); out.writes++; progress = true }",
     "count": 1,
     "specs": [
       "zb34-continuation-run.spec.ts"
@@ -506,8 +506,8 @@
   {
     "id": "M34 止损裁决不落叙事",
     "file": "src/host-core/session-handle.ts",
-    "find": "        } else if (verdict?.kind === 'stop') {\r\n          this.stopRun(verdict)",
-    "replace": "        } else if (verdict?.kind === 'stop' && false) {\r\n          this.stopRun(verdict)",
+    "find": "        } else if (verdict?.kind === 'stop') {\r\n          if (verdict.wrapup && pendingBefore === 0 && !this.queuePaused) {",
+    "replace": "        } else if (verdict?.kind === 'stop' && false) {\r\n          if (verdict.wrapup && pendingBefore === 0 && !this.queuePaused) {",
     "count": 1,
     "specs": [
       "zb34-continuation-run.spec.ts"
@@ -523,8 +523,8 @@
   {
     "id": "M35 裁决续轮后仍因 error 暂停队列（回退修复）",
     "file": "src/host-core/session-handle.ts",
-    "find": "close?.detail !== 'max-steps' && verdict?.kind !== 'continue' && pendingSteerTurns(this.log).length > 0",
-    "replace": "close?.detail !== 'max-steps' && pendingSteerTurns(this.log).length > 0",
+    "find": "close?.detail !== 'max-steps' && verdict?.kind !== 'continue' && pendingBefore > 0",
+    "replace": "close?.detail !== 'max-steps' && pendingBefore > 0",
     "count": 1,
     "specs": [
       "zb34-continuation-run.spec.ts",
@@ -847,8 +847,8 @@
   {
     "id": "M56 回合内压缩分隔条文案错",
     "file": "src/renderer/compact-view.ts",
-    "find": "      ? `回合内压缩：折叠前 ${fact.inTurn.compactedSteps} 步（本回合的用户原话与最近几步保留原文）`",
-    "replace": "      ? `历史已压缩：折叠前 ${fact.inTurn.compactedSteps} 步`",
+    "find": "      ? `回合内压缩：折叠前 ${fact.inTurn.compactedSteps} 步（本回合的用户原话与最近几步保留原文）${note}`",
+    "replace": "      ? `历史已压缩：折叠前 ${fact.inTurn.compactedSteps} 步${note}`",
     "count": 1,
     "specs": [
       "zb35-in-turn-compaction.spec.ts"
@@ -921,8 +921,8 @@
   },
   {
     "id": "M61 关闭档止损行文案改掉",
-    "file": "src/renderer/App.tsx",
-    "find": "          ? '连续执行已关闭'\n",
+    "file": "src/renderer/run-progress.ts",
+    "find": "    ? '连续执行已关闭'\n",
     "replace": "          ? '连续执行已停'\n",
     "count": 1,
     "specs": [
@@ -936,8 +936,8 @@
   },
   {
     "id": "M62 预算止损行不提预算",
-    "file": "src/renderer/App.tsx",
-    "find": "          : code.startsWith('budget-') ? '自动续跑已停止（预算触达）' : '自动续跑已停止'",
+    "file": "src/renderer/run-progress.ts",
+    "find": "    : code.startsWith('budget-') ? '自动续跑已停止（预算触达）' : '自动续跑已停止'",
     "replace": "          : '自动续跑已停止'",
     "count": 1,
     "specs": [

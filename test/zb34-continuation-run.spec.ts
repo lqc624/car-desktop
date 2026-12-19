@@ -93,9 +93,10 @@ test('zb34-1 设置：缺省档 = 自动 / 16 轮 / 512 步 / 30 分钟 / 256 �
     mode: 'auto',
     budget: { maxRounds: 16, maxSteps: 512, maxWallClockMs: 30 * 60_000, maxRequests: 256, checkpointEverySteps: 32 },
     stallCheckpoints: 3, denyBudget: 5, maxRetries: 2,
+    wrapup: true, // CR-3（Q-CR5）：收尾轮缺省开
   })
   const s = run.sanitizeContinuationSettings({ mode: 'off', budget: { maxRounds: 0, maxSteps: -5, checkpointEverySteps: 24 }, stallCheckpoints: 0, denyBudget: 'x', maxRetries: 99, bogus: 1 })
-  assert.deepEqual(s, { mode: 'off', budget: { maxRounds: 16, maxSteps: 512, maxWallClockMs: 30 * 60_000, maxRequests: 256, checkpointEverySteps: 24 }, stallCheckpoints: 3, denyBudget: 5, maxRetries: 2 })
+  assert.deepEqual(s, { mode: 'off', budget: { maxRounds: 16, maxSteps: 512, maxWallClockMs: 30 * 60_000, maxRequests: 256, checkpointEverySteps: 24 }, stallCheckpoints: 3, denyBudget: 5, maxRetries: 2, wrapup: true })
   assert.equal(run.sanitizeContinuationSettings(null).mode, 'auto')
 })
 
@@ -324,7 +325,8 @@ async function settle(env: Env, lastTurnId: string, what: string): Promise<void>
 
 test('zb34-12 检查点叙事（T1/T13）：scheduled 带 runId / round / progress / budget；续轮 user 事件带来源标记；检查点间隔即内核步数上限', async () => {
   stepCount.clear()
-  const env = makeEnv((e) => async () => loopTodo(e), S({}, { checkpointEverySteps: 3, maxRounds: 2 }))
+  // wrapup 关掉：本用例看的是检查点叙事与预算止损本身（收尾轮另有 zb39-6）
+  const env = makeEnv((e) => async () => loopTodo(e), S({ wrapup: false }, { checkpointEverySteps: 3, maxRounds: 2 }))
   try {
     env.h.sendTurn('完成任务')
     await settle(env, 'T2', '预算止损')
@@ -423,13 +425,16 @@ test('zb34-16 设置存储：userData/continuation.json；缺省出厂值；写�
 })
 
 test('zb34-17 接线静态门：设置面有开关；止损行按原因码说话；IPC 通道三处登记', () => {
-  const read = (rel: string) => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8')
+  const read = (rel: string) => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8').replace(/\r\n/g, '\n')
   const settings = read('../src/renderer/views/SettingsView.tsx')
   assert.match(settings, /连续执行/, '设置页有「连续执行」开关')
   assert.match(settings, /continuationSettingsSet/, '经 IPC 写入')
   const app = read('../src/renderer/App.tsx')
-  assert.match(app, /continuation-off/, '止损行区分「连续执行已关闭」')
-  assert.match(app, /\? '连续执行已关闭'\s*\n\s*: code\.startsWith\('budget-'\) \? '自动续跑已停止（预算触达）'/, '止损行按原因码说话：关闭档 / 预算触达两句文案')
+  // CR-3 起止损文案的单点在 run-progress.ts（continuationLineText——App 的止损行与旧叙事分支共用一个源）
+  const rp = read('../src/renderer/run-progress.ts')
+  assert.match(rp, /continuation-off/, '止损行区分「连续执行已关闭」')
+  assert.match(rp, /\? '连续执行已关闭'\s*\n\s*: code\.startsWith\('budget-'\) \? '自动续跑已停止（预算触达）'/, '止损行按原因码说话：关闭档 / 预算触达两句文案')
+  assert.match(app, /text: continuationLineText\(p\)/, 'App 的续段叙事行消费同一文案源')
   assert.match(read('../src/shared/ipc-contract.ts'), /ContinuationSettingsGet/, 'IPC 契约')
   assert.match(read('../src/main/preload.ts'), /continuationSettingsGet/, 'preload 桥')
   assert.match(read('../src/main/main.ts'), /IpcChannel\.ContinuationSettingsGet/, '主进程 handler')

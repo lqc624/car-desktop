@@ -4,7 +4,8 @@
  *
  * 口径：
  *  - 通道 = 旁路直调（一次性内存 log）：摘要请求不进会话主链——不留进入投影的消息，用量不计入压力事实；
- *  - 摘要输入 = 折叠区间去掉保留为原文的事件（内核 planCompaction 的 inTurn.keptSeqs）；前序摘要不合并；
+ *  - 摘要输入 = 折叠区间去掉保留为原文的事件（内核 planCompaction 的 inTurn.keptSeqs）；前序摘要：钉住态
+ *    （内核 1.29）各自顺延不合并；内核 ≥ 1.30（K-5）合并为一份（两态按探测分支，合并本身见 zb38）；
  *  - 失败退回：请求失败 / 空 / 超时 → 内核确定性摘要，回合不中断；
  *  - 钩子不让出：不动作与同步确定性摘要两条路同步返回（宿主「发送的同一拍请求已在途」时序不变），
  *    只有真的去等模型摘要时才返回 Promise。
@@ -18,7 +19,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { SessionHandle, type SessionHandleDeps } from '../src/host-core/session-handle.ts'
-import { kernelPlanCompaction, kernelPruneToolResults } from '../src/host-core/turnCompact.ts'
+import { kernelLiveSummaries, kernelPlanCompaction, kernelPruneToolResults } from '../src/host-core/turnCompact.ts'
 import { factoryContinuationSettings } from '../src/host-core/continuation-run.ts'
 import {
   buildCheckpointPrompt,
@@ -36,6 +37,7 @@ import {
 import type { HostModelStep } from '../src/host-core/types.ts'
 
 const HAS_KERNEL = kernelPlanCompaction() !== null && kernelPruneToolResults() !== null
+const HAS_MERGE = kernelLiveSummaries() !== null
 const needKernel = (): false | string => (HAS_KERNEL ? false : '需内核 ≥ 1.29（覆盖联调态执行；钉住态为降级形态——见 zb35-12 与 doctor 红行）')
 
 const ev = (seq: number, kind: string, turnId: string, payload?: unknown, meta?: unknown): CheckpointEvent => ({ seq, kind, turnId, payload, meta })
@@ -369,7 +371,8 @@ test('zb36-11 长回合折叠自己的早期步：本回合用户原话落在折
     assert.equal(env.requests[0]!.prompt.includes('【用户·T0】旧任务：整理发票'), true, '更早回合的用户消息照常进记录')
     assert.deepEqual(notesOf(env, 'checkpoint').map((e) => payloadOf(e)['source']), ['model', 'model', 'model'])
     const last = env.h.log.deriveMessages(env.calls[10]!)
-    assert.equal(last.filter((m) => m.role === 'system' && String(m.content).endsWith(MODEL_TEXT)).length, 3, '三次检查点摘要各自顺延保留（不合并）')
+    // 三次检查点摘要：内核 < 1.30 各自顺延保留（不合并）；内核 ≥ 1.30（K-5，zb38-6）合并为一份
+    assert.equal(last.filter((m) => m.role === 'system' && String(m.content).endsWith(MODEL_TEXT)).length, HAS_MERGE ? 1 : 3, HAS_MERGE ? '内核 ≥ 1.30：恰一份（合并取代）' : '三次检查点摘要各自顺延保留（不合并）')
     assert.equal(last.some((m) => m.role === 'user' && m.content === '当前任务'), true, '用户原话仍是活消息')
     assert.deepEqual(env.h.log.assertModelVisibleLogged(), { ok: true })
   } finally { env.h.close() }

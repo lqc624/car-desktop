@@ -553,10 +553,12 @@ test('K2/K3: seam 门禁——1.16.0 运行时符号面无 subagent 加法（版
   // （7067aaf / 5678f39）并一版发（2026-12-12 裁决）。0.25.0：1.28.0（请求时限面）零符号加法
   // （requestTimeout 内核内部件不出面、idleMs 为适配器选项类型面）、计数 51 不变。0.26.0：1.29.0
   // （回合内压缩）加法 +pruneToolResults（K-3 工具结果修剪写入点）+planCompaction（K-2 折叠区间
-  // 规划）→ 53（runTurn.beforeStep / recover 为选项类型面、4 个类型不出运行时符号）。版本号在
-  // 发版提交 bump 前仍读旧版（本地待发版构建 / 覆盖态）——七态皆合法，bump 后随 dep 升钉收敛。
-  assert.match(probe.seamVersion, /^1\.(27\.[34567]|28\.0|29\.0)$/, `seam 版本应为 1.27.3/1.27.4/1.27.5/1.27.6/1.27.7/1.28.0/1.29.0（七态），实际 ${probe.seamVersion}`)
-  assert.equal(probe.symbolCount, 53, '运行时符号计数与基线一致（1.27.4 +pairToolCalls、1.27.6 +retractQueuedTurn、1.29.0 +pruneToolResults/+planCompaction——seam 只增不删；发布内核 1.28.0 上为 51：dep 钉 1.29.0 后转绿）')
+  // 规划）→ 53（runTurn.beforeStep / recover 为选项类型面、4 个类型不出运行时符号）。0.27.0：1.30.0
+  // （K-5 前序摘要合并）加法 +liveSummaries（活着的摘要出面）→ 54（mergePriorSummaries 为
+  // applyCompaction 选项类型面、LiveSummary 为类型不出运行时符号）。版本号在发版提交 bump 前仍读
+  // 旧版（本地待发版构建 / 覆盖态）——八态皆合法，bump 后随 dep 升钉收敛。
+  assert.match(probe.seamVersion, /^1\.(27\.[34567]|28\.0|29\.0|30\.0)$/, `seam 版本应为 1.27.3/1.27.4/1.27.5/1.27.6/1.27.7/1.28.0/1.29.0/1.30.0（八态），实际 ${probe.seamVersion}`)
+  assert.equal(probe.symbolCount, 54, '运行时符号计数与基线一致（1.27.4 +pairToolCalls、1.27.6 +retractQueuedTurn、1.29.0 +pruneToolResults/+planCompaction、1.30.0 +liveSummaries——seam 只增不删；发布内核 1.29.0 上为 53：dep 钉 1.30.0 后转绿）')
   assert.ok(
     !probe.symbols.some((s) => /subagent/i.test(s)),
     'seam 无 subagent* 运行时符号（编排 = 宿主侧组合；若此处红 = 内核加了法但未走发布纪律）',

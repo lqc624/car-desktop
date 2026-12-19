@@ -215,7 +215,7 @@ test('Q-CR7：自动续段自己以输出截断收口 → 落 stopped 交回人�
   } finally { env.h.close() }
 })
 
-test('自主执行止损（CR-1 Run 语义）：续轮只有计划、待办没推进 → 连续 3 个检查点无进展 → stopped(no-progress)', async () => {
+test('自主执行止损（CR-1 Run 语义）：续轮只有计划、待办没推进 → 连续 3 个检查点无进展 → stopped(no-progress)；CR-3：止损后追加一轮收尾（只交代不续跑）', async () => {
   const env = makeEnv((e) => async () => {
     const t = e.h.currentTurnId()
     e.calls.push(t)
@@ -224,11 +224,11 @@ test('自主执行止损（CR-1 Run 语义）：续轮只有计划、待办没�
   })
   try {
     env.h.sendTurn('完成任务')
-    await settle(env, 'T4', '无进展止损')
-    assert.deepEqual(env.calls, ['T1', 'T2', 'T3', 'T4'], '首轮列出待办算一次进展；其后 3 轮只是重写同一份没推进的待办 → 第 3 个无进展检查点止损')
+    await settle(env, 'T5', '无进展止损与收尾轮收口')
+    assert.deepEqual(env.calls, ['T1', 'T2', 'T3', 'T4', 'T5'], '首轮列出待办算一次进展；其后 3 轮只是重写同一份没推进的待办 → 第 3 个无进展检查点止损；CR-3：止损后追加一轮收尾 T5')
     const c = contsOf(env)
-    assert.deepEqual(c.map((x) => x.outcome), ['scheduled', 'scheduled', 'scheduled', 'stopped'], '每个检查点留痕，不静默停止')
-    const stopped = c[3]!
+    assert.deepEqual(c.map((x) => x.outcome), ['scheduled', 'scheduled', 'scheduled', 'wrapup', 'stopped'], '每个检查点留痕，不静默停止；CR-3：止损 → 收尾轮 → stopped')
+    const stopped = c[4]!
     assert.deepEqual([stopped.code, stopped.reason, stopped.cause], ['no-progress', 'incomplete-todos', 'completed'], '叙事带原因码、本次检查点的可续成因与收口事实')
     assert.match(String(stopped.message), /没有进展/)
   } finally { env.h.close() }
@@ -399,7 +399,11 @@ test('过程展示：当前回合工具组默认展开；历史组默认收起',
 })
 
 test('渲染接线（静态门）：让位叙事有对应行；截断收口的 stopped 行写明「不再自动续」', () => {
-  const src = readFileSync(fileURLToPath(new URL('../src/renderer/App.tsx', import.meta.url)), 'utf8')
-  assert.match(src, /outcome === 'withdrawn'/, 'withdrawn 叙事上屏（让位说明）')
-  assert.match(src, /不再自动续/, 'Q-CR7：续段以截断收口时明示不再自动续')
+  const norm = (rel: string) => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8').replace(/\r\n/g, '\n')
+  const src = norm('../src/renderer/App.tsx')
+  const rp = norm('../src/renderer/run-progress.ts')
+  // CR-3 起续段叙事的文案单点在 run-progress.ts（continuationLineText——App 的止损行与旧叙事分支共用）
+  assert.match(rp, /outcome === 'withdrawn'/, 'withdrawn 叙事上屏（让位说明）')
+  assert.match(rp, /不再自动续/, 'Q-CR7：续段以截断收口时明示不再自动续')
+  assert.match(src, /continuationLineText\(p\)/, 'App 的续段叙事行消费同一文案源')
 })

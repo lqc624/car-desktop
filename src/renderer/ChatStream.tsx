@@ -15,9 +15,9 @@
  */
 import { createContext, Fragment, memo, useContext, useEffect, useMemo, useState, type MouseEvent, type ReactElement } from 'react'
 import { thinkHeadText, type StreamBuf } from './stream-thinking'
-import type { ChatItem, FailActions, LineItem, MsgItem, ThinkItem, ToolCard, UserMsgItem } from './chat-items'
+import type { ChatItem, FailActions, LineItem, MsgItem, StopFact, ThinkItem, ToolCard, UserMsgItem } from './chat-items'
 import type { RunProgressState } from '../shared/ipc-contract'
-import { runDividerText, runHeadText, runHeadView, type ContFact, type RunHead } from './run-progress.ts'
+import { closingSummaryLines, completionLabel, runDividerText, runHeadText, runHeadView, stopBarVisible, type CheckpointFact, type ContFact, type RunHead } from './run-progress.ts'
 import { renderAgentMdDom } from './agent-md'
 import { MdBody } from './MdBody'
 import { toolArgSummary, toolLifecycle, toolNeedsAttention } from './tool-rows'
@@ -41,6 +41,10 @@ export interface ChatStreamActions {
   openAudit: () => void
   /** 定位到授权卡（滚动 + 闪一下） */
   jumpToAuthz: (requestId: string) => void
+  /** CR-3（R9）止损动作条：【继续执行】= 发一条固定短消息开新 Run（预算重新计算） */
+  continueRun: () => void
+  /** CR-3（R9）止损动作条：【调整预算】= 去设置页的连续执行一节 */
+  openContinuationSettings: () => void
 }
 
 const ActionsContext = createContext<ChatStreamActions | null>(null)
@@ -336,7 +340,7 @@ function RunHeadRow({ head }: { head: RunHead }): ReactElement {
   )
 }
 
-/** CR-2（R2）：续轮细分隔线——驱动器自动排入的提示词不是人问的，不出气泡、不进问题地图；悬停见续轮提示词原文 */
+/** CR-2（R2）：续轮细分隔线——驱动器自动排入的提示词不是人问的，不出气泡、不进问题地图；悬停见续轮提示词原文（CR-3 收尾提示词同形态） */
 function RunDivider({ item, cont }: { item: UserMsgItem; cont: ContFact }): ReactElement {
   const retracted = item.retracted === true
   const text = runDividerText(cont, { pending: item.pending === true, retracted })
@@ -346,7 +350,8 @@ function RunDivider({ item, cont }: { item: UserMsgItem; cont: ContFact }): Reac
       data-seq={item.seq}
       data-testid="run-divider"
       data-turn={item.turnId}
-      title={`续轮提示词（链上 user 事件 · 来源 = 连续执行驱动器，审计页可查）：${cont.prompt}`}
+      data-source={cont.source}
+      title={`${cont.source === 'wrapup' ? '收尾提示词' : '续轮提示词'}（链上 user 事件 · 来源 = 连续执行驱动器，审计页可查）：${cont.prompt}`}
     >
       <span className="rd-line" />
       <span className="rd-text">{text}</span>
@@ -355,11 +360,105 @@ function RunDivider({ item, cont }: { item: UserMsgItem; cont: ContFact }): Reac
   )
 }
 
-/** CR-2（R3）：检查点行 / Run 收口行——事实在链（turn/continuation.progress），文案由纯函数排好 */
-function CheckpointRow({ item }: { item: LineItem }): ReactElement {
+/**
+ * CR-3（R7）收口汇总的展开面——事实在叙事的 summary 键（检查点的事实快照：工具调用 / 写入 / 用量 /
+ * 失败 / 验证证据）；没有这个键（0.26.0 的叙事）= 不出。展开态是渲染层 UI 态（不落链不持久）。
+ */
+function RunSummary({ fact }: { fact: CheckpointFact }): ReactElement | null {
+  const [open, setOpen] = useState(false)
+  const lines = useMemo(() => closingSummaryLines(fact), [fact])
+  if (lines.length === 0) return null
   return (
-    <div className="line ok run-checkpoint" data-seq={item.seq} data-testid="run-checkpoint" data-outcome={item.checkpoint!.outcome}>
+    <>
+      <button
+        className="link-btn run-summary-toggle"
+        data-testid="run-summary-toggle"
+        aria-expanded={open}
+        title="收口汇总（止损 / 收口时的事实快照——数据在链上叙事的 summary 键）"
+        onClick={() => setOpen(!open)}
+      >
+        {open ? '收起汇总 ▴' : '查看汇总 ▾'}
+      </button>
+      {open && (
+        <div className="run-summary" data-testid="run-summary">
+          {lines.map((line) => (
+            <div key={line}>{line}</div>
+          ))}
+        </div>
+      )}
+    </>
+  )
+}
+
+/** CR-2（R3）：检查点行 / Run 收口行——事实在链（turn/continuation.progress），文案由纯函数排好；CR-3：收口行带完成标注与收口汇总 */
+function CheckpointRow({ item }: { item: LineItem }): ReactElement {
+  const fact = item.checkpoint!
+  // R7：「完成」默认是模型自报——只有链上有验证证据才标已验证；没有汇总事实（0.26.0 的叙事）不下结论
+  const label = fact.outcome === 'finished' ? completionLabel(fact) : null
+  return (
+    <div className="line ok run-checkpoint" data-seq={item.seq} data-testid="run-checkpoint" data-outcome={fact.outcome}>
       {item.text}
+      {label && label.kind !== 'none' && (
+        <span
+          className={`run-close-label ${label.kind}`}
+          data-testid="run-close-label"
+          title={label.kind === 'verified' ? '链上有验证证据：最后一次写入之后有测试命令成功退出' : '链上没有独立验证证据——「完成」只是模型的自我报告，请自行核对'}
+        >
+          {label.text}
+        </span>
+      )}
+      {fact.outcome === 'finished' && <RunSummary fact={fact} />}
+    </div>
+  )
+}
+
+/** CR-3（§6.8）：收尾行——自动止损之后追加的一轮收尾说明（只交代不续跑）；带止损时的收口汇总 */
+function WrapupRow({ item }: { item: LineItem }): ReactElement {
+  return (
+    <div className="line dim run-wrapup" data-seq={item.seq} data-testid="run-wrapup" data-run={item.wrapup!.runId}>
+      {item.text}
+      <RunSummary fact={item.wrapup!} />
+    </div>
+  )
+}
+
+/**
+ * CR-3（R9）止损动作条：只挂在链尾的止损行上、且本 Run 没在执行（收尾轮 / 后续轮还在跑时不出）。
+ * 【继续执行】= 发一条固定短消息开新 Run；【调整预算】去设置页；【停止】= 收起动作条（端侧 UI 态，不落链）。
+ */
+function StopActions({ stop }: { stop: StopFact }): ReactElement | null {
+  const actions = useActions()
+  const live = useContext(RunProgressContext)
+  const [dismissed, setDismissed] = useState(false)
+  if (dismissed || !stopBarVisible(stop, live.progress)) return null
+  return (
+    <div className="run-stop-actions" data-testid="run-stop-actions">
+      <button
+        className="mini"
+        data-testid="run-stop-continue"
+        title="发一条固定短消息开启新的连续执行（预算重新计算；先核对已完成的工作再接着做）"
+        onClick={() => actions.continueRun()}
+      >
+        继续执行
+      </button>
+      <button className="mini" data-testid="run-stop-budget" title="去设置页调整连续执行的预算与止损线" onClick={() => actions.openContinuationSettings()}>
+        调整预算
+      </button>
+      <button className="mini" data-testid="run-stop-dismiss" title="收起这条动作条（只是界面上的收起，不改链、不影响运行状态）" onClick={() => setDismissed(true)}>
+        停止
+      </button>
+    </div>
+  )
+}
+
+/** CR-3（R7 / R9）：止损行——文案与旧叙事同源；带收口汇总与动作条 */
+function StopRow({ item }: { item: LineItem }): ReactElement {
+  const fact = item.stop!
+  return (
+    <div className={`line ${item.tone} run-stop`} data-seq={item.seq} data-testid="run-stop" data-code={fact.code ?? ''} data-at-tail={fact.atTail ? 'true' : 'false'}>
+      {item.text}
+      <RunSummary fact={fact} />
+      <StopActions stop={fact} />
     </div>
   )
 }
@@ -488,6 +587,8 @@ function LineBody({ item }: { item: LineItem }): ReactElement {
   const actions = useActions()
   if (item.compact) return <CompactDivider item={item} />
   if (item.checkpoint) return <CheckpointRow item={item} />
+  if (item.wrapup) return <WrapupRow item={item} />
+  if (item.stop) return <StopRow item={item} />
   return (
     <div className={`line ${item.tone}${item.turnFailed ? ' turn-failed' : ''}`} data-seq={item.seq}>
       {item.text}

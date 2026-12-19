@@ -1089,7 +1089,10 @@ export interface SecuritySettingsPatch {
   }
 }
 
-/** CR-1（0.26.0）：连续执行设置——Run 预算四维 / 检查点间隔 / 无进展止损 / 拒绝熔断 / 自动重试（端侧元数据，不落链） */
+/**
+ * CR-1（0.26.0）：连续执行设置——Run 预算四维 / 检查点间隔 / 无进展止损 / 拒绝熔断 / 自动重试（端侧元数据，不落链）。
+ * CR-3：wrapup = 收尾轮开关（有原因码的自动止损之后追加一轮收尾说明；缺省开）。
+ */
 export interface ContinuationSettingsDTO {
   mode: 'auto' | 'off'
   budget: {
@@ -1102,6 +1105,7 @@ export interface ContinuationSettingsDTO {
   stallCheckpoints: number
   denyBudget: number
   maxRetries: number
+  wrapup: boolean
 }
 
 export interface ContinuationSettingsPatch {
@@ -1110,6 +1114,7 @@ export interface ContinuationSettingsPatch {
   stallCheckpoints?: number
   denyBudget?: number
   maxRetries?: number
+  wrapup?: boolean
 }
 
 export interface SessionSetPolicyRequest {
