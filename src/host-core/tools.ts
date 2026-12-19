@@ -244,6 +244,8 @@ export function todoWriteTool(): HostToolDef {
     description:
       '维护当前任务的待办清单（每次调用全量覆写整个清单）。复杂多步任务先列计划再逐项推进：' +
       '恰一项 in_progress，开工改 in_progress，完成即改 done，过程中发现的新步骤随时补条。' +
+      '把待办写完后必须继续执行当前项，不得以计划或进度说明代替实际交付；' +
+      '每完成一项立即更新状态，再主动开始下一项。只有全部完成、真正需要用户裁决或遇到不可绕过的外部阻塞时才结束。' +
       '简单一次性任务不必使用。参数：todos（数组，每项 {content, status}）。',
     parameters: {
       type: 'object',

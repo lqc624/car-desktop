@@ -145,8 +145,8 @@ export async function loadHostRuntime(
     poolMembers,
     // S5（D-S5-2）：压缩策略随装配单次读出（sendTurn 自动挂载点判定入参）。
     // K5-D（V1）：桌面缺省开——car.config 无 llm.compaction 键 = { enabled: true }
-    // （token 维度阈值由句柄 armedCompactionCfg 按窗口真值 ×0.78 装甲；无窗口 = 仅事件维度，
-    // 实际短会话不触发）。**键在场 = 内核语义原样**（含 enabled 缺席 = 关——显式配置优先，
+    // （token 维度阈值由句柄 armedCompactionCfg 按窗口真值 ×80% 装甲——比例见 shared/compaction-policy；
+    // 无窗口 = 仅事件维度，实际短会话不触发）。**键在场 = 内核语义原样**（含 enabled 缺席 = 关——显式配置优先，
     // 退关通道 = compaction: { enabled: false }）；内核 1.13 兼容线（enabled 缺省关）不动。
     compaction: loaded.config.llm?.compaction ?? { enabled: true },
   }

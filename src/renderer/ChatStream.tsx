@@ -13,9 +13,11 @@
  *  - 折叠不得掩盖失败：需关注的工具卡（失败 / 被拒 / 未派发 / 结果不明 / 结果未落链）在收起的分组里
  *    照常全量呈现（fail-visible）。
  */
-import { createContext, Fragment, memo, useContext, useMemo, useState, type MouseEvent, type ReactElement } from 'react'
+import { createContext, Fragment, memo, useContext, useEffect, useMemo, useState, type MouseEvent, type ReactElement } from 'react'
 import { thinkHeadText, type StreamBuf } from './stream-thinking'
 import type { ChatItem, FailActions, LineItem, MsgItem, ThinkItem, ToolCard, UserMsgItem } from './chat-items'
+import type { RunProgressState } from '../shared/ipc-contract'
+import { runDividerText, runHeadText, runHeadView, type ContFact, type RunHead } from './run-progress.ts'
 import { renderAgentMdDom } from './agent-md'
 import { MdBody } from './MdBody'
 import { toolArgSummary, toolLifecycle, toolNeedsAttention } from './tool-rows'
@@ -25,6 +27,8 @@ import { formatDuration } from './task-rows'
 /** App 提供的动作面（latest-ref 恒稳对象——回合段 memo 的前提） */
 export interface ChatStreamActions {
   forkSession: (seq: number) => void
+  /** 0.26.0 批 C（C4）：改问法 = 从该条分叉 + 原文带入子会话输入框（原链零改写） */
+  rephrase: (seq: number, text: string) => void
   retractQueued: (turnId: string) => void
   editQueued: (turnId: string, text: string) => void
   sendText: (text: string) => void
@@ -44,6 +48,26 @@ const ActionsContext = createContext<ChatStreamActions | null>(null)
 const PendingAuthzContext = createContext<ReadonlyMap<string, string>>(new Map())
 /** 计时 tick（App 的 500ms 秒表 / 倒计时计时器）——仅秒表组件消费 */
 export const ChatTickContext = createContext(0)
+/**
+ * CR-2（R1 段头的实时值）：App 的运行时快照 progress 与快照时刻——段头按它取实时轮次 / 步数 / 时长
+ * （时长随秒表 tick 续走）；空闲 = progress null，段头退回链上末检查点。仅段头组件消费。
+ */
+export interface RunProgressLive {
+  progress: RunProgressState | null
+  ts: number | null
+}
+export const RunProgressContext = createContext<RunProgressLive>({ progress: null, ts: null })
+
+/**
+ * 0.26.0 批 C（C3）：会话内查找 / 问题地图的定位目标——命中的工具卡可能折在收起的分组里，
+ * 目标所在分组自动展开并翻到该卡（否则 data-seq 锚点不在 DOM，定位必落空）。
+ * nonce = 每次跳转唯一（同一 seq 连点两次仍重触发）。
+ */
+export interface FocusSeq {
+  seq: number
+  nonce: number
+}
+const FocusSeqContext = createContext<FocusSeq | null>(null)
 
 const useActions = (): ChatStreamActions => useContext(ActionsContext) as ChatStreamActions
 
@@ -232,11 +256,20 @@ const GROUP_PAGE = 12
 
 function ToolGroupBody({ row }: { row: GroupRow }): ReactElement {
   const pendingAuthz = useContext(PendingAuthzContext)
+  const focus = useContext(FocusSeqContext)
   // 自动态走 groupAutoOpen（运行中展开；含用户亲手批准过的卡 → 回合收口前保持展开——2026-12-13 裁决：
   // bash_run 启动即返回，否则刚批准的命令和退出码 6~20ms 内被折进组头）；用户点过 = 以用户为准
   const [userOpen, setUserOpen] = useState<boolean | null>(null)
   const [limit, setLimit] = useState(GROUP_PAGE)
   const open = userOpen ?? groupAutoOpen(row)
+  // 查找 / 问题地图定位到本组内某张卡：展开并翻页到该卡（定位锚点必须真在 DOM 里）
+  useEffect(() => {
+    if (!focus) return
+    const idx = row.items.findIndex((it) => it.seq === focus.seq)
+    if (idx < 0) return
+    setUserOpen(true)
+    setLimit((n) => Math.max(n, idx + 1))
+  }, [focus, row.items])
   // 需关注只看工具卡（段内的策略自动放行叙事行永不需关注）
   const attention = useMemo(() => row.items.map((it) => it.kind === 'tool' && toolNeedsAttention(it.card)), [row.items])
   const attentionCount = attention.reduce((n, a) => (a ? n + 1 : n), 0)
@@ -248,14 +281,16 @@ function ToolGroupBody({ row }: { row: GroupRow }): ReactElement {
   const rest = row.cardCount - shownCards
   const waiting = row.items.some((it) => it.kind === 'tool' && it.card.running && pendingAuthz.has(it.card.callId))
   return (
-    <div className={`tool-group${open ? ' open' : ''}`} data-testid="tool-group" data-seq={row.seq}>
+    <div className={`tool-group${open ? ' open' : ''}${row.run ? ' in-run' : ''}`} data-testid="tool-group" data-seq={row.seq}>
       <button
         className="tg-head"
         data-testid="tool-group-toggle"
         onClick={() => setUserOpen(!open)}
         title={open ? '收起本段工具卡（需关注的卡保持可见）' : '展开本段全部工具卡'}
       >
-        <span className="tg-caret">{open ? '▾' : '▸'}</span>
+        <span className="tg-caret">{open ? '▾' : '▸'}{' '}</span>
+        {/* CR-2（R8）：分组带 Run 维度——同一 Run 的各轮段标「第 N 轮」；组仍按轮分段（活动尾段不被前轮翻页挡住） */}
+        {row.run && <span className="tg-round">第 {row.run.round} 轮</span>}
         <span className="tg-summary">{groupSummaryText(row.counts)}</span>
         {row.running && (
           <span className="tc-badge tc-run">
@@ -265,7 +300,7 @@ function ToolGroupBody({ row }: { row: GroupRow }): ReactElement {
         )}
         {waiting && <span className="tc-badge tc-warn">等待授权</span>}
         {attentionCount > 0 && <span className="tc-badge tc-warn">{attentionCount} 项需关注</span>}
-        <span className="tg-count">{row.cardCount} 张</span>
+        <span className="tg-count">{' · '}{row.cardCount} 张</span>
       </button>
       {visible.map((it) => (
         <ItemViewMemo key={rowKey({ kind: 'item', seq: it.seq, item: it })} item={it} />
@@ -282,41 +317,107 @@ export const ToolGroupView = memo(ToolGroupBody)
 
 // ────────────── 消息 / 叙事行 / 思考块 ──────────────
 
+/** CR-2（R1）：多轮 Run 的段头——运行中取快照实时值（时长随秒表续走）；收口 / 重开后停在链上末检查点 */
+function RunHeadRow({ head }: { head: RunHead }): ReactElement {
+  const live = useContext(RunProgressContext)
+  const now = useContext(ChatTickContext)
+  const isLive = live.progress !== null && live.progress.runId === head.runId
+  const view = runHeadView(head, isLive ? live.progress : null, now, live.ts)
+  return (
+    <div
+      className={`run-head${isLive ? ' live' : ''}${view.amber ? ' amber' : ''}`}
+      data-testid="run-head"
+      data-run={head.runId}
+      data-state={view.state}
+      title="连续执行段头：轮次 / 累计步数（一次模型请求 = 一步）/ 工具调用 / 自本轮任务起的用时 / 预算（轮次·步数·时长·请求数四维里最紧的一维）"
+    >
+      {runHeadText(view)}
+    </div>
+  )
+}
+
+/** CR-2（R2）：续轮细分隔线——驱动器自动排入的提示词不是人问的，不出气泡、不进问题地图；悬停见续轮提示词原文 */
+function RunDivider({ item, cont }: { item: UserMsgItem; cont: ContFact }): ReactElement {
+  const retracted = item.retracted === true
+  const text = runDividerText(cont, { pending: item.pending === true, retracted })
+  return (
+    <div
+      className={`run-divider${retracted ? ' retracted' : ''}`}
+      data-seq={item.seq}
+      data-testid="run-divider"
+      data-turn={item.turnId}
+      title={`续轮提示词（链上 user 事件 · 来源 = 连续执行驱动器，审计页可查）：${cont.prompt}`}
+    >
+      <span className="rd-line" />
+      <span className="rd-text">{text}</span>
+      <span className="rd-line" />
+    </div>
+  )
+}
+
+/** CR-2（R3）：检查点行 / Run 收口行——事实在链（turn/continuation.progress），文案由纯函数排好 */
+function CheckpointRow({ item }: { item: LineItem }): ReactElement {
+  return (
+    <div className="line ok run-checkpoint" data-seq={item.seq} data-testid="run-checkpoint" data-outcome={item.checkpoint!.outcome}>
+      {item.text}
+    </div>
+  )
+}
+
 function UserMsgBody({ item }: { item: UserMsgItem }): ReactElement {
   const actions = useActions()
+  // CR-2（R2）：续轮 user 事件 = 段内细分隔线（气泡动作条 / 排队撤回编辑入口一并不出；要打断用【停止】或直接发消息）
+  if (item.cont) return <RunDivider item={item} cont={item.cont} />
   return (
-    <div className={`msg user${item.retracted ? ' retracted' : ''}`} data-seq={item.seq}>
-      <div className="who">
-        我
-        {item.pending && <span className="pending-badge">待执行</span>}
-        {/* 0.24.0（ZS-2）：已撤回的排队消息——置灰留痕（原文留链审计可查；永不执行、不进模型上下文） */}
-        {item.retracted && (
-          <span className="pending-badge retracted-badge" title="该排队消息已撤回：不再执行，也不进后续模型上下文（turn/retract 叙事落链；原文审计页可查）">
-            已撤回
-          </span>
-        )}
-        <button className="mini fork-btn" data-testid={`fork-at-${item.seq}`} title="从此分叉（子会话回到这条消息之前——重新问/改问法，原链不动；⎇ 谱系后缀自动）" onClick={() => actions.forkSession(item.seq)}>
-          ⎇ 分叉
-        </button>
-        {/* 0.24.0（ZS-2）：排队中消息的动作——撤回（不执行且不进模型上下文）/ 编辑（撤回原条 + 原文回输入框） */}
-        {item.pending && item.turnId && (
-          <span className="queue-ops" data-testid={`queue-ops-${item.turnId}`}>
+    <>
+      {/* CR-2（R1）：多轮 Run 的段头——挂在本 Run 首轮首条 user 行之前 */}
+      {item.runHead && <RunHeadRow head={item.runHead} />}
+      <div className={`msg user${item.retracted ? ' retracted' : ''}`} data-seq={item.seq}>
+        <div className="who">我</div>
+        <div className="msg-actions">
+          {item.pending && <span className="pending-badge">待执行</span>}
+          {/* 0.24.0（ZS-2）：已撤回的排队消息——置灰留痕（原文留链审计可查；永不执行、不进模型上下文） */}
+          {item.retracted && (
+            <span className="pending-badge retracted-badge" title="该排队消息已撤回：不再执行，也不进后续模型上下文（turn/retract 叙事落链；原文审计页可查）">
+              已撤回
+            </span>
+          )}
+          <button className="mini fork-btn" data-testid={`fork-at-${item.seq}`} title="从此分叉（子会话回到这条消息之前——重新问/改问法，原链不动；⎇ 谱系后缀自动）" onClick={() => actions.forkSession(item.seq)}>
+            ⎇ 分叉
+          </button>
+          {/* 0.26.0 批 C（C4）：改问法 = 从该条分叉 + 原文带入子会话输入框（原链零改写、原文不落链） */}
+          {!item.pending && (
             <button
               className="mini"
-              data-testid={`retract-${item.turnId}`}
-              title="撤回：这条排队消息不再执行、也不进模型上下文（turn/retract 叙事落链——原文审计页可查；已开始执行的回合不可撤回）"
-              onClick={() => actions.retractQueued(item.turnId)}
+              data-testid={`rephrase-at-${item.seq}`}
+              title="改问法：从这条分叉出子会话，原文带入输入框直接改——原链一字不动（append-only）"
+              onClick={() => actions.rephrase(item.seq, item.text)}
             >
-              撤回
+              ✎ 改问法
             </button>
-            <button className="mini" data-testid={`edit-queued-${item.turnId}`} title="编辑：撤回原条并把原文带回输入框——改完重新发送（已落链的消息不改写）" onClick={() => actions.editQueued(item.turnId, item.text)}>
-              编辑
-            </button>
-          </span>
-        )}
+          )}
+          {/* 0.26.0 批 C（C4）：气泡复制——仅正文文本（Markdown 源；思考块 / 工具参数与结果不复制） */}
+          <CopyButton text={item.text} testid={`msg-copy-user-${item.seq}`} />
+          {/* 0.24.0（ZS-2）：排队中消息的动作——撤回（不执行且不进模型上下文）/ 编辑（撤回原条 + 原文回输入框） */}
+          {item.pending && item.turnId && (
+            <span className="queue-ops" data-testid={`queue-ops-${item.turnId}`}>
+              <button
+                className="mini"
+                data-testid={`retract-${item.turnId}`}
+                title="撤回：这条排队消息不再执行、也不进模型上下文（turn/retract 叙事落链——原文审计页可查；已开始执行的回合不可撤回）"
+                onClick={() => actions.retractQueued(item.turnId)}
+              >
+                撤回
+              </button>
+              <button className="mini" data-testid={`edit-queued-${item.turnId}`} title="编辑：撤回原条并把原文带回输入框——改完重新发送（已落链的消息不改写）" onClick={() => actions.editQueued(item.turnId, item.text)}>
+                编辑
+              </button>
+            </span>
+          )}
+        </div>
+        <div className="bubble">{item.text}</div>
       </div>
-      <div className="bubble">{item.text}</div>
-    </div>
+    </>
   )
 }
 const UserMsgView = memo(UserMsgBody)
@@ -328,13 +429,65 @@ function AgentMsgBody({ item }: { item: MsgItem }): ReactElement {
       <div className="bubble">
         <AgentBubble text={item.text} />
       </div>
+      <div className="msg-actions">
+        {/* 0.26.0 批 C（C4）：气泡复制——仅 assistant 正文文本（Markdown 源） */}
+        <CopyButton text={item.text} testid={`msg-copy-agent-${item.seq}`} />
+      </div>
     </div>
   )
 }
 const AgentMsgView = memo(AgentMsgBody)
 
+/** 0.26.0 批 D（P1）：历史压缩分隔条——点击展开摘要（pre-wrap 预览前 6 行 / ≤600 字符，可再切全文）；
+    展开态是纯渲染层 UI 态（不落链不持久）；若链上 payload 缺计数/摘要则走老文案普通行（不进本组件）。 */
+function CompactDivider({ item }: { item: LineItem }): ReactElement {
+  const fact = item.compact!
+  const [open, setOpen] = useState(false)
+  const [full, setFull] = useState(false)
+  const preview = useMemo(() => {
+    const summary = fact.summary
+    const lines = summary.split('\n')
+    let head = lines.slice(0, 6).join('\n')
+    if (head.length > 600) head = head.slice(0, 600)
+    return { head, truncated: head.length < summary.length }
+  }, [fact.summary])
+  const title = `context/compact 已落链 · seq=${item.seq}${fact.upTo !== null ? ` · 折叠至 seq ${fact.upTo}` : ''}`
+  return (
+    <div className={`line dim compact-divider${open ? ' open' : ''}`} data-seq={item.seq} data-testid="compact-divider" title={title}>
+      <div className="compact-row">
+        <span className="compact-label">{item.text}</span>
+        {fact.summary !== '' && (
+          <button
+            className="link-btn compact-toggle"
+            data-testid="compact-toggle"
+            aria-expanded={open}
+            title={open ? '收起压缩摘要（仅展示面，不回改链）' : '查看链上压缩摘要（context/compact payload.summary）'}
+            onClick={() => setOpen(!open)}
+          >
+            {open ? '收起摘要 ▴' : '查看摘要 ▾'}
+          </button>
+        )}
+      </div>
+      {open && fact.summary !== '' && (
+        <>
+          <pre className="compact-summary" data-testid="compact-summary">
+            {full || !preview.truncated ? fact.summary : `${preview.head}\n…`}
+          </pre>
+          {preview.truncated && (
+            <button className="link-btn compact-more" data-testid="compact-summary-more" onClick={() => setFull(!full)}>
+              {full ? '收起全文' : `展开全文（共 ${fact.summary.length} 字符）`}
+            </button>
+          )}
+        </>
+      )}
+    </div>
+  )
+}
+
 function LineBody({ item }: { item: LineItem }): ReactElement {
   const actions = useActions()
+  if (item.compact) return <CompactDivider item={item} />
+  if (item.checkpoint) return <CheckpointRow item={item} />
   return (
     <div className={`line ${item.tone}${item.turnFailed ? ' turn-failed' : ''}`} data-seq={item.seq}>
       {item.text}
@@ -374,7 +527,7 @@ export const LineRow = memo(LineBody)
 
 /** v0.20.0：回合后思考块（开关 ON 态主面）——0.25.0 起按响应轮分段；折叠头 = 计数 + 本轮耗时（thinkHeadText），展开 = 链上原文 */
 function ThinkBlockBody({ item }: { item: ThinkItem }): ReactElement {
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useState(true)
   return (
     <div className="msg agent think-block" data-testid={`think-block-${item.seq}`} data-seq={item.seq}>
       <div className="who">CR</div>
@@ -497,22 +650,26 @@ export interface ChatStreamProps {
   showThinking: boolean
   actions: ChatStreamActions
   pendingAuthz: ReadonlyMap<string, string>
+  /** 0.26.0 批 C：查找 / 问题地图的定位目标（null = 无） */
+  focus?: FocusSeq | null
 }
 
-function ChatStreamBody({ rows, dividerIndex, stream, showThinking, actions, pendingAuthz }: ChatStreamProps): ReactElement {
+function ChatStreamBody({ rows, dividerIndex, stream, showThinking, actions, pendingAuthz, focus = null }: ChatStreamProps): ReactElement {
   const blocks = useMemo(() => splitTurnBlocks(rows), [rows])
   const dividerKey = dividerIndex >= 0 && dividerIndex < rows.length ? rowKey(rows[dividerIndex]!) : null
   return (
     <ActionsContext.Provider value={actions}>
       <PendingAuthzContext.Provider value={pendingAuthz}>
-        {blocks.map((b) => (
-          <TurnBlock
-            key={b.key}
-            rows={b.rows}
-            dividerKey={dividerKey !== null && b.rows.some((r) => rowKey(r) === dividerKey) ? dividerKey : null}
-          />
-        ))}
-        <StreamTail stream={stream} showThinking={showThinking} />
+        <FocusSeqContext.Provider value={focus}>
+          {blocks.map((b) => (
+            <TurnBlock
+              key={b.key}
+              rows={b.rows}
+              dividerKey={dividerKey !== null && b.rows.some((r) => rowKey(r) === dividerKey) ? dividerKey : null}
+            />
+          ))}
+          <StreamTail stream={stream} showThinking={showThinking} />
+        </FocusSeqContext.Provider>
       </PendingAuthzContext.Provider>
     </ActionsContext.Provider>
   )

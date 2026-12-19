@@ -34,7 +34,7 @@ import {
   type CompactionConfig,
   type MemoryStore,
 } from '@lqc123qwe/car-runtime'
-import type { AskQuestion, AuthzPendingPush, AuthzResolvedPush, QuestionPendingPush, QuestionResolvedPush, QuestionAnswerInput, SessionEventDTO, SessionRuntimeState, SessionUsageResult } from '../shared/ipc-contract.ts'
+import type { AskQuestion, AuthzPendingPush, AuthzResolvedPush, QuestionPendingPush, QuestionResolvedPush, QuestionAnswerInput, RunProgressState, SessionEventDTO, SessionRuntimeState, SessionUsageResult } from '../shared/ipc-contract.ts'
 import { parseEventLine } from './model.ts'
 import { askUserTool, builtinTools, fileActionOf } from './tools.ts'
 import { mergeToolSources } from './toolSources.ts'
@@ -53,6 +53,28 @@ import { buildPersonaText, type PersonalizationState } from '../shared/personali
 import { buildUserProfileText, type UserProfileState } from '../shared/userProfile.ts'
 import { assembleWikiPageRefText, type RepoWikiBackflowState, type WikiPageContent } from '../shared/repoWikiBackflow.ts'
 import { kernelRetractQueuedTurn, RETRACT_NEEDS_KERNEL } from './turnRetract.ts'
+import { defaultCompactionThreshold } from '../shared/compaction-policy.ts'
+import { closeFactOf, type ContinuationReason, type TurnCloseFact } from './continuation.ts'
+import {
+  checkpointDecide,
+  factoryContinuationSettings,
+  runClosing,
+  type ContinueVerdict,
+  type ContinuationSettings,
+  type StopVerdict,
+} from './continuation-run.ts'
+import { runProgressOf } from './runProgress.ts'
+import { applyInTurnCompaction, inTurnPressureSeq, IN_TURN_PROTECT_STEPS, kernelPlanCompaction, kernelPruneToolResults, type InTurnPlan } from './turnCompact.ts'
+import {
+  buildCheckpointPrompt,
+  CHECKPOINT_TIMEOUT_MS,
+  checkpointTextOf,
+  describeCheckpointFailure,
+  renderCheckpointTranscript,
+  type CheckpointOutcome,
+  type CheckpointRequest,
+  type CheckpointUsage,
+} from './turnCheckpoint.ts'
 
 /**
  * 等待卡终结取值（宿主内部等待器解析面——渲染层作答仅 once/session/deny）。
@@ -131,6 +153,13 @@ export interface SessionHandleDeps {
    * 挂点 = 回合开始/收口、引导入队、提问/授权等待卡登记与收口、回合故障；缺省 = 无推送（最小测试形态）。
    */
   onRuntimeChange?: () => void
+  /**
+   * CR-2（设计 §6.10）：**进度变更**通知——回合执行期间每有链事件落链 / 模型请求起止就推一次（同一同步段
+   * 内按微任务合并）。与 onRuntimeChange 分列：既有变更点序列（回合开始 / 入队 / 收口 / 等待卡）是
+   * 0.23 / 0.24 用例钉住的面，不因逐事件推送而变；service 实现同为「修订号递增 + push:session-runtime」。
+   * 缺省 = 不推（最小测试形态）。
+   */
+  onProgressChange?: () => void
   /** 批 B（S-03）：本会话在途授权卡（service 注册表权威——子链卡携父会话 id 归入父快照） */
   pendingAuthzFor?: (sessionId: string) => AuthzPendingPush[]
   /** 批 B（S-04）：宿主代次（main 拉起时经 env 注入；缺省 0 = 未注入） */
@@ -155,6 +184,23 @@ export interface SessionHandleDeps {
   contextWindow: number | null
   /** S5（D-S5-2）：压缩策略（car.config llm.compaction——会话创建时读取注入；缺省 undefined = 关） */
   compactionCfg?: CompactionConfig
+  /**
+   * CR-1（0.26.0）：连续执行设置读取面（service 注入 store.get 闭包——每次检查点现读，设置变更对下一个
+   * 检查点即生效；缺省 = 出厂档：自动续轮 / 16 轮 / 512 步 / 30 分钟 / 256 请求）
+   */
+  continuationSettings?: () => ContinuationSettings
+  /**
+   * CR-1（0.26.0）：可续失败白名单（§6.2.1）。缺省 = 驱动器的 RETRYABLE_ERROR_CODES（错误码映射确认前
+   * 为空——任何 error 都不自动续）；映射登记后由 service 注入。宿主测试借此走到退避 / 让位 / 停止路径。
+   */
+  retryableErrorCodes?: readonly string[]
+  /**
+   * CR-5c / Q-CR9：回合内压缩的检查点摘要请求通道（service 注入——旁路直调会话模型，不进会话链）。
+   * 缺席 = 回合内压缩只用内核的确定性摘要（宿主测试 / 模型未装配）。
+   */
+  checkpointRequest?: CheckpointRequest
+  /** 检查点摘要请求时限（毫秒；缺省 60 秒）——到点退回确定性摘要 */
+  checkpointTimeoutMs?: number
   /** S6（D-S6-2）：工作区记忆存储（service 按工作区懒创建注入；缺省 = 记忆面不可用） */
   memoryStore?: MemoryStore
   /** S6（D-S6-2）：记忆注入字符预算（缺省 8000——字符近似门控，超限 fail-visible） */
@@ -187,6 +233,9 @@ interface HandleInit {
 
 /** v0.20.0 提问等待器决议（answered = 用户整卡提交；unanswered = 停止回合/会话关闭——fail-visible） */
 type QuestionResolution = { kind: 'answered'; answers: QuestionAnswerInput[] } | { kind: 'unanswered'; aborted: boolean }
+
+/** CR-2：回合内压缩的旁路摘要请求期间，进度面的当前活动标签 */
+const SIDE_WORK_COMPACTION = '压缩上下文'
 
 export class SessionHandle {
   readonly sessionId: string
@@ -275,6 +324,33 @@ export class SessionHandle {
    * 句柄生命周期内存态：重启后未闭合排队由恢复层补记 interrupted 走重发面（R-8 既有语义），无需持久。
    */
   private queuePaused = false
+  /**
+   * 自动续轮标记（续轮 turnId → 所属 Run / 轮号 / 预约它的源回合）：跟随意图生命周期，不因后续用户消息
+   * 清除——人类优先围栏（Q-CR3）据此识别队列里的自动续轮。CR-1 起续轮次数由 Run 预算约束（驱动器纯函数
+   * 裁决），不再有「至多 1 段」的宿主侧硬上限。
+   */
+  private readonly autoContinuations = new Map<string, { reason: ContinuationReason; sourceTurnId: string; runId: string; round: number }>()
+  /**
+   * CR-1：退避等待中的重试轮（可续失败白名单内的瞬时故障——到点才入队）。等待期间用户停止 → stopped
+   * （user-stopped）；用户新消息入队 → withdrawn（human-first，续轮尚未落链，无需撤回）。
+   */
+  private pendingRetry: { timer: ReturnType<typeof setTimeout>; verdict: ContinueVerdict } | null = null
+  /**
+   * CR-5b（K-1 步前检查）：本回合已处理过的用量事实 seq（turnId → seq）——同一条用量只处理一次
+   * （修剪后不在同一步生成摘要，等下一步请求的用量报告再定）；回合收口即清。
+   */
+  private readonly inTurnAttempt = new Map<string, number>()
+  /** 本回合已记过的跳过原因（turnId → 上一条原因）：同一原因在回合内只落一条叙事，不逐步刷屏 */
+  private readonly inTurnSkipped = new Map<string, string>()
+
+  /** CR-2（设计 §6.10）：在途模型请求的起点（null = 无请求在途）——进度快照的 activity 与「本轮第几步」的数据源 */
+  private requestSince: number | null = null
+  /** 请求代次（迟到的起止观察不得清掉后一个请求的在途标记） */
+  private requestToken = 0
+  /** CR-2：回合内的旁路工作（检查点摘要请求）——没有主请求与工具在跑时的当前活动 */
+  private sideWork: { label: string; since: number } | null = null
+  /** CR-2：同一同步段内的多次进度变更合并成一次推送 */
+  private progressPushQueued = false
 
   private constructor(init: HandleInit, opts: { log?: SessionLog; turnSeq?: number } = {}) {
     this.sessionId = init.sessionId
@@ -313,7 +389,9 @@ export class SessionHandle {
     // 序 = 先落盘（fsync，fail-fast 保留）后推送（emit 永不 throw——推送失败不破坏落链）
     this.log.attachSink((line) => {
       this.store.append(line)
-      this.deps.emitEvent(this.sessionId, parseEventLine(line))
+      const event = parseEventLine(line)
+      this.deps.emitEvent(this.sessionId, event)
+      this.onChainEvent(event)
     })
   }
 
@@ -357,7 +435,77 @@ export class SessionHandle {
 
   /** 生产装配（service 调用）：chatStep 模型回调或测试覆盖 */
   attachModelFn(fn: HostModelFn): void {
-    this.modelFn = fn
+    // CR-2（设计 §6.10）：请求起止登记——进度快照的在途标记（activity / phase 与「本轮第几步」据此 +1）。
+    // 只观察、不改返回的 promise：返回值仍是模型回调自己的 promise（首个请求与发送同拍的宿主时序不变）；
+    // 响应侧事件落链时在途标记即清（见 onChainEvent），这里的清除只兜「没有任何响应事件」的失败请求。
+    this.modelFn = () => {
+      const token = ++this.requestToken
+      this.requestSince = Date.now()
+      this.requestProgressChange()
+      let pending: ReturnType<HostModelFn>
+      try {
+        pending = fn()
+      } catch (err) {
+        this.clearRequest(token)
+        throw err
+      }
+      const clear = (): void => this.clearRequest(token)
+      pending.then(clear, clear)
+      return pending
+    }
+  }
+
+  private clearRequest(token: number): void {
+    if (this.requestToken !== token || this.requestSince === null) return
+    this.requestSince = null
+    this.requestProgressChange()
+  }
+
+  /** CR-2：链事件落链 = 进度变更点（只读投影；推送按微任务合并）。响应侧事件落地 = 这一请求已出结果 */
+  private onChainEvent(e: SessionEventDTO): void {
+    if (this.requestSince !== null && e.turnId === this.currentTurnIdValue && (e.kind === 'usage' || e.kind === 'thinking' || e.kind === 'assistant' || e.kind === 'toolCall')) {
+      this.requestSince = null
+    }
+    if (this.busy) this.requestProgressChange()
+  }
+
+  private requestProgressChange(): void {
+    if (!this.deps.onProgressChange || this.progressPushQueued) return
+    this.progressPushQueued = true
+    queueMicrotask(() => {
+      this.progressPushQueued = false
+      if (!this.closed) this.deps.onProgressChange?.()
+    })
+  }
+
+  /**
+   * CR-2：两轮之间的续轮——退避等待中的重试轮，或已落链排队、尚未开跑的自动续段（让位撤回的已不在册）。
+   * busy 时恒 null（执行中的回合自己就是当前活动）；null = 没有 Run 在等下一轮。
+   */
+  private queuedContinuation(): { sourceTurnId: string; upcomingRound: number } | null {
+    const pending = this.pendingRetry
+    if (pending) return { sourceTurnId: pending.verdict.sourceTurnId, upcomingRound: pending.verdict.round }
+    for (const t of this.queuedTurns()) {
+      const auto = this.autoContinuations.get(t.turnId)
+      if (auto) return { sourceTurnId: auto.sourceTurnId, upcomingRound: auto.round }
+    }
+    return null
+  }
+
+  /** CR-2：Run 进度投影——执行中的回合，或两轮之间已排入 / 退避等待的续轮；其余 = undefined（快照不带 progress） */
+  private runProgress(pendingAuthz: number, pendingQuestions: number): RunProgressState | undefined {
+    if (!this.busy && this.queuedContinuation() === null) return undefined
+    return runProgressOf({
+      events: this.log.events as unknown as readonly SessionEventDTO[],
+      budget: this.continuationSettings().budget,
+      now: Date.now(),
+      activeTurnId: this.busy ? this.currentTurnIdValue : null,
+      requestSince: this.requestSince,
+      pendingAuthz,
+      pendingQuestions,
+      queued: this.busy ? null : this.queuedContinuation(),
+      sideWork: this.sideWork,
+    })
   }
 
   /**
@@ -573,8 +721,9 @@ export class SessionHandle {
   /**
    * K5-C（V4）：token 维度阈值缺省装配（内核 1.18.0 D-51 消费面）。
    * enabled 仍由 car.config llm.compaction 显式开启（内核 1.13 兼容线——桌面不改缺省开关）；
-   * 开启且用户未显式给 thresholdTokens 时，缺省 = 窗口 × 0.78（对齐 ctx-pop 黄线口径：
-   * >78% warn / >92% danger——压缩取黄线先动）。窗口真值 = model/set 会话窗口 ?? 端点声明窗口
+   * 开启且用户未显式给 thresholdTokens 时，缺省 = 窗口 × 80%（2026-12-19 用户裁决「上下文超过 80%」
+   * 触发；比例与算式在 shared/compaction-policy 单一事实源。ctx-pop 黄线仍是 >78% warn / >92% danger
+   * ——黄线先于压缩线亮起）。窗口真值 = model/set 会话窗口 ?? 端点声明窗口
    * （service 同口径）；两者皆无 = 不装 token 维度（禁估算，modelMeta 缺口面同 D-C5）。
    * 用户显式 thresholdTokens 压过缺省（car.config 单一事实源）。
    */
@@ -582,9 +731,11 @@ export class SessionHandle {
     const cfg = this.compactionCfg
     if (!cfg || cfg.enabled !== true) return undefined
     if (cfg.thresholdTokens !== undefined) return cfg
-    const window = this.sessionWindow ?? this.contextWindow
-    if (!window) return cfg
-    return { ...cfg, thresholdTokens: Math.floor(window * 0.78) }
+    // 比例线 = 窗口 × 生效比例（缺省 80%；car.config llm.compaction.thresholdRatio 压过缺省——内核 1.29 登记该键，
+    // 旧内核的 strict schema 会拒绝配置里出现它）。类型面经 unknown 读取：钉旧内核的类型声明里没有这个键。
+    const ratio = (cfg as { thresholdRatio?: unknown }).thresholdRatio
+    const thresholdTokens = defaultCompactionThreshold(this.sessionWindow ?? this.contextWindow, ratio)
+    return thresholdTokens === null ? cfg : { ...cfg, thresholdTokens }
   }
 
   /** 已知事件全集（本会话生于本进程，内存即全量；usage/回放共用） */
@@ -615,9 +766,11 @@ export class SessionHandle {
     text: string,
     opts: { memoryInject?: boolean; retryOf?: { turnId: string; seq: number }; resumeQueue?: boolean } = {},
   ): { turnId: string; steer?: boolean } {
+    this.withdrawPendingRetry() // CR-1：退避等待中的重试轮给用户新消息让位（尚未落链，无需撤回）
     const queuedBefore = this.queuedTurns().length // 不含正在运行的回合（其 user 事件同样未闭合）
     if (this.busy || queuedBefore > 0) {
       const steerId = this.enqueueIntent(text, opts.memoryInject === true, opts.retryOf)
+      this.yieldQueuedContinuations(steerId) // 人类优先（Q-CR3）：排在它前面、尚未开跑的自动续段让位
       if (opts.resumeQueue === true) {
         this.resumeQueue() // 「入队并继续」：解除暂停；空闲 = 起泵，执行中 = 收口后由泵接续
       } else if (queuedBefore === 0 && this.queuePaused) {
@@ -789,6 +942,7 @@ export class SessionHandle {
         : pendingAuthz.length > 0
           ? 'waiting-authz'
           : 'running'
+    const progress = this.runProgress(pendingAuthz.length, pendingQuestions.length)
     return {
       workspaceId: this.workspaceId,
       sessionId: this.sessionId,
@@ -803,6 +957,8 @@ export class SessionHandle {
       pendingAuthz,
       pendingQuestions,
       ...(this.lastFault ? { lastFault: this.lastFault } : {}),
+      // CR-2（设计 §6.10）：连续执行的进度投影——有 Run 在跑（含两轮之间）才带
+      ...(progress ? { progress } : {}),
       ts: Date.now(),
     }
   }
@@ -1124,7 +1280,11 @@ export class SessionHandle {
     // 快照之前）。内核恢复层据此区分「已派发中断」与「从未派发」（旧链无任何叙事 = unknown，不猜）。
     this.log.append('runtime', 'system', turnId, { type: 'turn/dispatch', turnId })
     const tools = new Map<string, HostToolDef>(this.allTools.map((t) => [t.name, t]))
-    const turnPreset = { mode: 'confirm', authorizeAll: true, authorize: this.authorize } as const
+    // CR-1：检查点间隔 = 内核单回合步数上限（缺省 32 = 内核缺省，行为不变）
+    const settings = this.continuationSettings()
+    const turnPreset = { mode: 'confirm', authorizeAll: true, authorize: this.authorize, maxSteps: settings.budget.checkpointEverySteps } as const
+    // CR-5b/c（内核 1.29 K-1 / K-4）：步前检查钩子与超窗恢复回调——两个可选项随 runTurn 传入；钉旧内核时
+    // 被忽略（步前检查不生效、超窗仍以 error 收口——降级形态，doctor「回合内压缩」红行如实陈述）。
     return runTurn({
       log: this.log,
       turnId,
@@ -1133,17 +1293,40 @@ export class SessionHandle {
       preset: turnPreset,
       signal: this.abort,
       prepare,
-    }).then(
+      beforeStep: () => this.beforeStepCheck(turnId),
+      recover: (err: unknown) => this.recoverFromContextLimit(turnId, err),
+    } as Parameters<typeof runTurn>[0]).then(
       (result) => {
         this.busy = false
-        // 0.24.0（ZS-1）：内核 error 收口（provider 故障 / max-steps / 装配失败）= 队列暂停——队列里
-        // 还排着后续消息时不逐条烧完（同一故障多半复现；用户显式继续或逐条撤回后再动）
-        if (result.reason === 'error' && pendingSteerTurns(this.log).length > 0) this.queuePaused = true
+        this.requestSince = null
+        this.sideWork = null
+        this.inTurnAttempt.delete(turnId)
+        this.inTurnSkipped.delete(turnId)
+        // CR-1 续轮驱动器：检查点裁决（纯函数——只读链上事实与设置）→ 续轮 / 止损 / 收尾。
+        // 2026-12-19 用户裁决 Q-CR7：输出截断（max-tokens）不再自动续。
+        const close = closeFactOf(this.log.events[this.log.events.length - 1] as unknown as SessionEventDTO)
+        const verdict = close
+          ? checkpointDecide(this.log.events as unknown as readonly SessionEventDTO[], close, settings, Date.now(), this.deps.retryableErrorCodes)
+          : null
+        if (verdict?.kind === 'continue') {
+          this.scheduleRound(verdict)
+        } else if (verdict?.kind === 'stop') {
+          this.stopRun(verdict)
+        } else if (verdict?.kind === 'finish' && close) {
+          this.finishRun(close.turnId, settings)
+        }
+        // 0.24.0（ZS-1）：真正的 provider / 装配错误 = 队列暂停；步数边界与驱动器已裁决续轮 / 重试的失败
+        // 排除在外——续轮就排在队首，暂停位会把它扣住（自动重试须自动执行）；止损与静默收尾仍暂停
+        if (result.reason === 'error' && close?.detail !== 'max-steps' && verdict?.kind !== 'continue' && pendingSteerTurns(this.log).length > 0) {
+          this.queuePaused = true
+        }
         this.afterTurnClosed()
         return true
       },
       (err) => {
         this.busy = false
+        this.requestSince = null
+        this.sideWork = null
         console.error(`[host] turn ${turnId} 异常（内核已收口）：`, err instanceof Error ? err.message : err)
         // 批 B（S-03）：内核 runTurn 之外的异常路径（turnEnd 未能落链的故障）——不伪造链上事件，
         // 只进运行时快照 lastFault（渲染层故障条 + 审计页可查宿主日志）
@@ -1166,6 +1349,375 @@ export class SessionHandle {
     } catch (err) {
       console.error('[host] onTurnClosed 回调异常：', err instanceof Error ? err.message : err)
     }
+  }
+
+  private continuationSettings(): ContinuationSettings {
+    return this.deps.continuationSettings?.() ?? factoryContinuationSettings()
+  }
+
+  /**
+   * CR-5b（内核 K-1 步前检查，设计 §13.4~§13.7）：每一步请求之前（快照之前）读一次压力事实——
+   * 用量过线就先修剪超长工具结果，修剪无候选再做回合内压缩（按步保护，本回合用户原话保留）。
+   *  - 压力事实必须晚于上一次瘦身，且同一条用量只处理一次（见 inTurnPressureSeq）；
+   *  - 失败只告警：任何抛错落 context/compact { outcome:'skipped' } 叙事，由内核 K-1 兜住——回合继续执行；
+   *  - 钉旧内核 / 未开启自动压缩 / 窗口未知 = 不动作；
+   *  - **不让出**：不动作与同步落确定性摘要两条路都同步返回（内核 K-1 对同步钩子不多让一个微任务——
+   *    首个请求与发送同拍的宿主时序不变）；只有真的去等模型摘要（Q-CR9）时才返回 Promise。
+   */
+  private beforeStepCheck(turnId: string): void | Promise<void> {
+    try {
+      if (!kernelPruneToolResults()) return
+      const cfg = this.armedCompactionCfg()
+      const usageSeq = inTurnPressureSeq(this.log.events as unknown as Parameters<typeof inTurnPressureSeq>[0], cfg?.thresholdTokens, this.inTurnAttempt.get(turnId))
+      if (usageSeq === null) return
+      this.inTurnAttempt.set(turnId, usageSeq)
+      if (this.pruneOversized(turnId)) return // 先修剪：下一步的用量报告才是修剪后的真实结果
+      const compacted = this.compactInTurn(turnId, IN_TURN_PROTECT_STEPS, false)
+      return typeof compacted === 'boolean' ? undefined : compacted.then(() => undefined)
+    } catch (err) {
+      this.appendContextNote(turnId, 'skipped', err instanceof Error ? err.message : String(err))
+    }
+  }
+
+  /** CR-5c（内核 K-3）：修剪超长工具结果（原始结果不改写，投影原位替换）；有修剪才落叙事 */
+  private pruneOversized(turnId: string): boolean {
+    const prune = kernelPruneToolResults()
+    if (!prune) return false
+    const targets = prune(this.log, { turnId })
+    if (targets.length === 0) return false
+    this.log.append('runtime', 'system', turnId, { type: 'context/compact', outcome: 'pruned', count: targets.length })
+    return true
+  }
+
+  /**
+   * CR-5c（内核 K-4 超窗恢复）：模型请求以疑似超窗失败时，内核先调用本回调——不看触发线做一次强制瘦身：
+   * 先修剪，再按步保护缩到最小（只保留最近 1 步）。确实缩小了 → true（内核重试同一步，每回合至多 1 次）；
+   * 无可修剪、无可折叠区间 → false（按现状以 error 收口，kind 不变）。有检查点摘要通道时为异步（内核等待）。
+   */
+  private recoverFromContextLimit(turnId: string, _err: unknown): boolean | Promise<boolean> {
+    let shrank = false
+    try {
+      shrank = this.pruneOversized(turnId)
+      const compacted = this.compactInTurn(turnId, 1, true)
+      return typeof compacted === 'boolean' ? shrank || compacted : compacted.then((ok) => shrank || ok)
+    } catch (err) {
+      if (!shrank) {
+        this.appendContextNote(turnId, 'skipped', `强制压缩未执行：${err instanceof Error ? err.message : String(err)}`)
+        return false // 恢复回调自身异常 = 不重试（原错误收口，不被回调错误顶替）
+      }
+      return true
+    }
+  }
+
+  /**
+   * 回合内压缩（按步保护）。有检查点摘要通道（Q-CR9）且内核出面 planCompaction 时：先取折叠区间与保留集合 →
+   * 请求模型生成的检查点摘要 → 落链；否则同步落内核的确定性摘要。返回是否确实压缩。
+   * forced = 超窗恢复路径（跳过说明带「强制压缩未执行」前缀）。
+   */
+  private compactInTurn(turnId: string, protectLastSteps: number, forced: boolean): boolean | Promise<boolean> {
+    const inTurn = { turnId, protectLastSteps }
+    const planFn = kernelPlanCompaction()
+    if (!this.deps.checkpointRequest || !planFn) {
+      applyInTurnCompaction(this.log, { turnId: 'compaction', inTurn }) // NORANGE 上抛——调用方落跳过说明
+      return true
+    }
+    let plan: InTurnPlan
+    try {
+      plan = planFn(this.log, { inTurn })
+    } catch {
+      // 规划即无可折叠区间：交 applyCompaction 落同一判定（必然抛出同一 NORANGE——走调用方的跳过说明）
+      applyInTurnCompaction(this.log, { turnId: 'compaction', inTurn })
+      return true
+    }
+    return this.checkpointThenCompact(turnId, inTurn, plan, forced)
+  }
+
+  /**
+   * 检查点摘要路径（Q-CR9，设计 §13.9）：旁路请求模型摘要 → 以内核摘要缝注入落链；请求未成（失败 / 空 / 超时）
+   * 退回确定性摘要。本方法不抛错；用户停止 / 句柄已关 = 不再压缩。
+   */
+  private async checkpointThenCompact(turnId: string, inTurn: { turnId: string; protectLastSteps: number }, plan: InTurnPlan, forced: boolean): Promise<boolean> {
+    const kept = new Set(plan.inTurn?.keptSeqs ?? [])
+    const folded = plan.events.filter((e) => !kept.has(e.seq))
+    const transcript = renderCheckpointTranscript(folded)
+    let text: string | null = null
+    let usage: CheckpointUsage | undefined
+    let why = '折叠区间内没有可摘要的记录'
+    if (transcript) {
+      // CR-2：旁路摘要请求期间 = Run 的当前活动（「压缩上下文」——可长达数十秒，进度面如实呈现）
+      this.sideWork = { label: SIDE_WORK_COMPACTION, since: Date.now() }
+      this.requestProgressChange()
+      let outcome: CheckpointOutcome | null
+      try {
+        outcome = await this.runCheckpoint(buildCheckpointPrompt(transcript, { turnId, foldedSteps: plan.inTurn?.compactedSteps ?? 0, foldedEvents: folded.length }))
+      } finally {
+        this.sideWork = null
+        this.requestProgressChange()
+      }
+      if (this.abort.aborted || this.closed) return false
+      text = checkpointTextOf(outcome?.text)
+      usage = outcome?.usage
+      if (!text) why = describeCheckpointFailure(outcome ?? null, this.checkpointTimeoutMs())
+    }
+    try {
+      applyInTurnCompaction(this.log, { turnId: 'compaction', inTurn, ...(text ? { summarize: () => text } : {}) })
+    } catch (err) {
+      this.appendContextNote(turnId, 'skipped', `${forced ? '强制压缩未执行：' : ''}${err instanceof Error ? err.message : String(err)}`)
+      return false
+    }
+    // 留痕：摘要请求不进主链——它的用量在此落链（计量事实）；退回确定性摘要时写明原因
+    this.log.append('runtime', 'system', turnId, text
+      ? { type: 'context/compact', outcome: 'checkpoint', source: 'model', chars: text.length, ...(usage ? { usage } : {}) }
+      : { type: 'context/compact', outcome: 'checkpoint', source: 'deterministic', reason: why })
+    return true
+  }
+
+  private checkpointTimeoutMs(): number {
+    const ms = this.deps.checkpointTimeoutMs
+    return typeof ms === 'number' && ms > 0 ? ms : CHECKPOINT_TIMEOUT_MS
+  }
+
+  /**
+   * 旁路摘要请求（带时限）：时限与用户停止走同一信号面——到点或停止后请求侧的零 chunk 取消检查据此中断在途
+   * 请求。永不拒绝：未成按 outcome 返回（调用方退回确定性摘要）。
+   */
+  private runCheckpoint(prompt: string): Promise<CheckpointOutcome | null> {
+    const request = this.deps.checkpointRequest
+    if (!request) return Promise.resolve(null)
+    const self = this
+    return new Promise((resolve) => {
+      let settled = false
+      let timedOut = false
+      const finish = (v: CheckpointOutcome | null): void => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        resolve(v)
+      }
+      const signal = { get aborted(): boolean { return timedOut || self.abort.aborted } }
+      const timer = setTimeout(() => {
+        timedOut = true
+        finish({ text: null, reason: 'timeout' })
+      }, self.checkpointTimeoutMs())
+      const failed = (err: unknown): CheckpointOutcome => ({ text: null, reason: 'failed', detail: err instanceof Error ? err.message : String(err) })
+      let pending: Promise<CheckpointOutcome | null>
+      try {
+        pending = request(prompt, signal)
+      } catch (err) {
+        finish(failed(err))
+        return
+      }
+      pending.then((r) => finish(r ?? { text: null, reason: 'empty' }), (err: unknown) => finish(failed(err)))
+    })
+  }
+
+  /** 回合内压缩的宿主叙事（对象形态 system——模型不可见）：pruned / skipped 两种结局上屏可查；同因同回合只记一条 */
+  private appendContextNote(turnId: string, outcome: 'pruned' | 'skipped', reason: string): void {
+    if (outcome === 'skipped') {
+      if (this.inTurnSkipped.get(turnId) === reason) return
+      this.inTurnSkipped.set(turnId, reason)
+    }
+    this.log.append('runtime', 'system', turnId, { type: 'context/compact', outcome, reason })
+  }
+
+  /**
+   * CR-1：按「续轮」裁决排入下一轮。非重试类立即入队（沿用标准 enqueueIntent → FIFO pump：新 turnId +
+   * 叙事 + user 事件全部落链，不把「继续」偷偷拼进当前模型上下文）；超窗降级先做一次强制压缩；
+   * 瞬时故障类按退避等待后才入队（等待期间可被停止 / 让位取消）。
+   */
+  private scheduleRound(verdict: ContinueVerdict): void {
+    if (verdict.forcedCompaction && !this.shrinkContextForRetry()) {
+      // 已无可折叠区间 = 上下文无法再缩小——重试只会再次超窗，按现状收口
+      this.stopRun({
+        ...verdict, kind: 'stop', code: 'retry-exhausted',
+        message: '上下文疑似超出窗口，且已无可折叠的历史——不再自动重试',
+        cause: verdict.reason, reason: verdict.reason,
+      })
+      return
+    }
+    if (verdict.backoffMs <= 0) {
+      this.enqueueContinuation(verdict)
+      return
+    }
+    const timer = setTimeout(() => {
+      this.pendingRetry = null
+      if (this.closed) return
+      this.enqueueContinuation(verdict)
+      // 退避期间没有泵在跑：空闲且未暂停就起泵，不悬挂
+      if (!this.busy && !this.queuePaused) void this.pump()
+    }, verdict.backoffMs)
+    this.pendingRetry = { timer, verdict }
+    this.deps.onRuntimeChange?.()
+  }
+
+  /**
+   * 超窗降级（旧内核无 K-4 时的 §13.8）：续轮之前做一次不看触发线的强制压缩——保护段缩到最小
+   * （只保护刚失败的那一轮）。无可折叠区间 → false（调用方按现状收口）。
+   */
+  private shrinkContextForRetry(): boolean {
+    try {
+      applyCompaction(this.log, { turnId: 'compaction', protectLastTurns: 1 })
+      return true
+    } catch (err) {
+      console.warn(`[host] 超窗降级：强制压缩未执行（${err instanceof Error ? err.message : String(err)}）`)
+      return false
+    }
+  }
+
+  /** 续轮落链：scheduled 叙事（runId / round / progress / budget——旧键 attempt / maxAttempts 保留）+ 带来源标记的 user 事件 */
+  private enqueueContinuation(verdict: ContinueVerdict): void {
+    const continuationId = 'T' + String(++this.turnSeq)
+    this.log.append('runtime', 'system', verdict.sourceTurnId, {
+      type: 'turn/continuation',
+      outcome: 'scheduled',
+      runId: verdict.runId,
+      round: verdict.round,
+      sourceTurnId: verdict.sourceTurnId,
+      continuationTurnId: continuationId,
+      reason: verdict.reason,
+      attempt: verdict.round,
+      maxAttempts: verdict.budget.rounds.max,
+      progress: verdict.progress,
+      budget: verdict.budget,
+    })
+    // 续轮 user 事件 = 内核回合契约要求的一条已落链 user 事件；meta.source 让渲染层把它与人的消息区分
+    this.log.append('user', 'user', continuationId, verdict.prompt, {
+      source: 'continuation', runId: verdict.runId, round: verdict.round, reason: verdict.reason,
+    })
+    this.queuedIntents.set(continuationId, false)
+    this.autoContinuations.set(continuationId, {
+      reason: verdict.reason, sourceTurnId: verdict.sourceTurnId, runId: verdict.runId, round: verdict.round,
+    })
+    this.deps.onRuntimeChange?.()
+  }
+
+  /**
+   * 止损叙事：code / message = 止损原因码与说明（预算 / 无进展 / 拒绝熔断 / 重试用尽 / 用户停止 / 开关关闭）；
+   * 续轮中途以不可续成因收口时无 code，只有 cause（收口事实）。审计与渲染都读这两个字段，
+   * 不读预约时的旧成因。
+   */
+  private stopRun(verdict: StopVerdict): void {
+    this.log.append('runtime', 'system', verdict.sourceTurnId, {
+      type: 'turn/continuation',
+      outcome: 'stopped',
+      runId: verdict.runId,
+      round: verdict.round,
+      sourceTurnId: verdict.sourceTurnId,
+      reason: verdict.reason,
+      cause: verdict.cause,
+      ...(verdict.code ? { code: verdict.code, message: verdict.message } : {}),
+      attempt: verdict.round,
+      maxAttempts: verdict.budget.rounds.max,
+      progress: verdict.progress,
+      budget: verdict.budget,
+    })
+    this.deps.onRuntimeChange?.()
+  }
+
+  /**
+   * CR-2（设计 §6.9 的末检查点）：Run 正常收口落 finished 叙事——末轮的步数 / 调用 / 待办 / 预算在链上有了
+   * 落点，段头与收口汇总（CR-3）不必从别处推断。只在多轮 Run 上落：单轮即结束的普通回合链形态不变
+   * （runClosing 返回 null）；止损走 stopped（自带 progress），不在此列。
+   */
+  private finishRun(turnId: string, settings: ContinuationSettings): void {
+    const closing = runClosing(this.log.events as unknown as readonly SessionEventDTO[], turnId, settings.budget, Date.now())
+    if (!closing) return
+    this.log.append('runtime', 'system', turnId, {
+      type: 'turn/continuation',
+      outcome: 'finished',
+      runId: closing.run.runId,
+      round: closing.run.round,
+      sourceTurnId: turnId,
+      attempt: closing.run.round,
+      maxAttempts: settings.budget.maxRounds,
+      progress: closing.progress,
+      budget: closing.budget,
+    })
+  }
+
+  /**
+   * 人类优先（Q-CR3，2026-12-19 用户裁决）：用户新消息入队时，队列里排在它前面、**尚未开跑**的
+   * 自动续段一律撤回——撤回走批 A 的内核 retractQueuedTurn（该输入不执行、不进任何模型请求）并落
+   * withdrawn 叙事。
+   *  - 范围仅限「续段预约之后入队的消息」：检查点之前已在队列里的用户消息本来就排在续段前面，
+   *    不触发撤回（续段照常排在它后面）；
+   *  - 已开跑的续段不撤回（要立即打断用【停止】）——泵在同一拍里拾起队首，故让位窗口只出现在
+   *    「前面还有回合在跑 / 队列暂停」这两种续段尚在排队的形态；
+   *  - 钉旧内核（无 retractQueuedTurn）= 退化回 FIFO（续段先行），不阻断本次发送。
+   */
+  private yieldQueuedContinuations(beforeTurnId: string): void {
+    if (this.autoContinuations.size === 0) return
+    const retract = kernelRetractQueuedTurn()
+    if (!retract) return
+    const order = this.queuedTurns()
+    const at = order.findIndex((t) => t.turnId === beforeTurnId)
+    if (at <= 0) return
+    for (const t of order.slice(0, at)) {
+      const auto = this.autoContinuations.get(t.turnId)
+      if (!auto) continue
+      try {
+        this.retractQueuedTurn(t.turnId, 'human-first')
+      } catch (err) {
+        // 撤回不成（如校验失败）= 该段留在队列里照 FIFO 执行；不吞错、不阻断用户这条消息
+        console.error(`[host] 自动续段 ${t.turnId} 让位撤回失败（保持排队）：`, err instanceof Error ? err.message : err)
+        continue
+      }
+      this.autoContinuations.delete(t.turnId)
+      this.log.append('runtime', 'system', auto.sourceTurnId, {
+        type: 'turn/continuation',
+        outcome: 'withdrawn',
+        runId: auto.runId,
+        round: auto.round,
+        sourceTurnId: auto.sourceTurnId,
+        continuationTurnId: t.turnId,
+        reason: auto.reason,
+        cause: 'human-first',
+        attempt: auto.round,
+        maxAttempts: this.continuationSettings().budget.maxRounds,
+      })
+      this.deps.onRuntimeChange?.()
+    }
+  }
+
+  /**
+   * CR-1（T16 停止终结）：退避等待中的重试轮随用户停止一并终结——落 stopped(user-stopped)，
+   * 其后不再出现该 Run 的续轮叙事。
+   */
+  private stopPendingRetry(): boolean {
+    const pending = this.pendingRetry
+    if (!pending) return false
+    clearTimeout(pending.timer)
+    this.pendingRetry = null
+    this.stopRun({
+      ...pending.verdict, kind: 'stop', code: 'user-stopped', message: '已按你的停止指令结束',
+      cause: pending.verdict.reason, reason: pending.verdict.reason,
+    })
+    return true
+  }
+
+  /**
+   * CR-1（人类优先的第三种形态）：退避等待中的重试轮尚未落链——用户新消息入队即取消，落 withdrawn
+   * （continuationTurnId 为 null：没有需要撤回的输入）。
+   */
+  private withdrawPendingRetry(): void {
+    const pending = this.pendingRetry
+    if (!pending) return
+    clearTimeout(pending.timer)
+    this.pendingRetry = null
+    const v = pending.verdict
+    this.log.append('runtime', 'system', v.sourceTurnId, {
+      type: 'turn/continuation',
+      outcome: 'withdrawn',
+      runId: v.runId,
+      round: v.round,
+      sourceTurnId: v.sourceTurnId,
+      continuationTurnId: null,
+      reason: v.reason,
+      cause: 'human-first',
+      attempt: v.round,
+      maxAttempts: v.budget.rounds.max,
+    })
+    this.deps.onRuntimeChange?.()
   }
 
   /**
@@ -1350,6 +1902,12 @@ export class SessionHandle {
    * （停止意图指向旧回合，新回合继续跑）。未给期望 = 既有无条件全量收口（旧调用方兼容）。
    */
   abortTurn(expectedTurnId?: string): 'aborted' | 'alreadySettled' | 'activeChanged' {
+    // CR-1（T16）：退避等待中的重试轮也属于「可停止」——期望回合号给出时须与发起重试的那一轮相符
+    const pending = this.pendingRetry
+    if (pending && (expectedTurnId === undefined || expectedTurnId === pending.verdict.sourceTurnId)) {
+      this.stopPendingRetry()
+      return 'aborted'
+    }
     if (expectedTurnId !== undefined && (!this.busy || this.currentTurnIdValue !== expectedTurnId)) {
       return this.busy ? 'activeChanged' : 'alreadySettled'
     }
@@ -1795,6 +2353,11 @@ export class SessionHandle {
     this.waiters.clear()
     // v0.20.0：会话关闭 = 在途提问全量收口（unanswered——禁静默代答，禁悬挂烧等待器）
     this.resolveAllQuestionsUnanswered()
+    if (this.pendingRetry) {
+      // CR-1：退避等待中的重试轮随句柄收口取消（不落叙事——会话已关，重启后默认不自动续）
+      clearTimeout(this.pendingRetry.timer)
+      this.pendingRetry = null
+    }
     this.closed = true
     this.abort.aborted = true
     // T-K2-4：级联收口 = abort 全部子链 + 子链 store 关闭（与父 store 关闭同点）

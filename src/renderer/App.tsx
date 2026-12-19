@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import type {
   AuthzPendingPush,
   AuthzResolvedPush,
@@ -26,6 +26,7 @@ import type {
   NotExecutedTurn,
 } from '../shared/ipc-contract'
 import { ABORTED_AT_LABEL, failureKindLabel, turnFailureView } from '../shared/failure-kinds'
+import { COMPACTION_THRESHOLD_PCT } from '../shared/compaction-policy'
 import { settlementRow, type SettlementLite } from '../shared/settlement-rows'
 import { browserRow } from '../shared/browser-rows'
 import { activeTurnOf, addPendingCard, optimisticRunningTurn, runtimeIsNewer, settleOpenRuntime, type RuntimeFlightEntry, type RuntimeVersion } from './session-runtime'
@@ -61,13 +62,55 @@ import {
   followOnScroll,
   followOnSend,
   groupToolRuns,
+  keepTurnsForSeq,
   lastSeenSeqOf,
   newContentIndex,
   unreadCount,
   windowStartIndex,
   type FollowState,
 } from './chat-flow'
-import { ChatStream, ChatTickContext, type ChatStreamActions } from './ChatStream'
+import { ChatStream, ChatTickContext, RunProgressContext, type ChatStreamActions } from './ChatStream'
+// 0.26.0 批 C（ZS-9 / ZS-10 + C3~C5）：输入区四件 / 快捷键 / 会话内查找 / 问题地图 / 斜杠命令——纯函数面
+import {
+  DRAFT_KEY_PREFIX,
+  clearDraft,
+  collectAttachPaths,
+  draftKey,
+  enterDecision,
+  historyDown,
+  historyExit,
+  historyInitial,
+  historyUp,
+  inputHeight,
+  readDraft,
+  shouldArmHistory,
+  userHistoryTexts,
+  writeDraft,
+  type DropFile,
+  type HistoryState,
+} from './input-area.ts'
+import { allowedInEditable, matchAction, readBindings, type Combo, type KeyAction } from './keybindings.ts'
+import { questionMapOf, searchChatItems, type QuestionEntry, type SearchHit } from './chat-search.ts'
+import { filterSlashCommands, slashQuery, type SlashCommand } from './slash-commands.ts'
+import { compactAvailability, compactFactOf, compactLineText } from './compact-view.ts'
+import type { KV } from './kv.ts'
+// CR-2 可读进度（设计 §6.9 ~ §6.11）：检查点行 / Run 段头 / 续轮细分隔线 / 状态面板取数与文案——纯函数面
+import {
+  activityView,
+  budgetAmber,
+  budgetPct,
+  checkpointRowOf,
+  checkpointRowText,
+  contFactOf,
+  progressSummary,
+  resumedMaxSteps,
+  runHeadText,
+  runHeadView,
+  runsOf,
+  runTurnsOf,
+  sourceTurnUsage,
+  type RunHead,
+} from './run-progress.ts'
 
 /**
  * S2 会话主旅程（渲染薄皮，逻辑下沉宿主——D-S2-1 事件级流式：屏幕上每个字都来自
@@ -205,8 +248,9 @@ function flightRecord(
 /**
  * @param runningTurnId 运行中回合（批 C / S-06：运行时快照 activeTurnId——权威；不再由
  *        「busy 时 seq 最靠前的未闭合 user」推断：续跑中的 T2 会被标成待执行）；undefined = 无运行回合
+ * @param runHeads 多轮 Run 的段头表（CR-2：runsOf 的同一份派生——调用方按 events memo，分组 Run 维度共用）
  */
-function buildChatItems(events: SessionEventDTO[], runningTurnId: string | undefined = undefined, showThinking = true): { items: ChatItem[]; routing: RoutingEvent[] } {
+function buildChatItems(events: SessionEventDTO[], runningTurnId: string | undefined = undefined, showThinking = true, runHeads: ReadonlyMap<number, RunHead> = new Map()): { items: ChatItem[]; routing: RoutingEvent[] } {
   const items: ChatItem[] = []
   const cards = new Map<string, ToolCard>()
   const routing: RoutingEvent[] = []
@@ -229,13 +273,16 @@ function buildChatItems(events: SessionEventDTO[], runningTurnId: string | undef
   const thinkRowByFirstSeq = new Map(thinkingRowsForDisplay(events, showThinking).map((r) => [r.firstSeq, r]))
   // 0.25.0（ZS-5）：bash 后台任务 → 启动它的工具卡（bash/exit 叙事后到——退出事实回填到卡上，主面不出行）
   const cardsByTask = new Map<string, ToolCard[]>()
-  for (const e of events) {
+  for (const [i, e] of events.entries()) {
     const payload = e.payload
     const p = (payload ?? {}) as Record<string, unknown>
     if (e.kind === 'user') {
       // 0.13.0（Z-1 / D-Z13-3）：user 行携带链 seq（fork 入口绑定链 seq 非显示序——R-3 防错位）
       // 0.24.0（ZS-2）：携带 turnId（排队行【撤回】【编辑】入口锚点）与已撤回态（置灰标——原文留链可审计）
       const isRetracted = retracted.has(e.turnId)
+      // CR-2：续轮 user 事件（meta.source = continuation）= 段内细分隔线；多轮 Run 的首轮首条 user 行挂段头
+      const cont = contFactOf(e)
+      const runHead = runHeads.get(e.seq)
       items.push({
         kind: 'msg',
         role: 'user',
@@ -244,6 +291,8 @@ function buildChatItems(events: SessionEventDTO[], runningTurnId: string | undef
         seq: e.seq,
         turnId: e.turnId,
         ...(isRetracted ? { retracted: true } : {}),
+        ...(cont ? { cont } : {}),
+        ...(runHead ? { runHead } : {}),
       })
     } else if (e.kind === 'assistant') {
       // 0.25.0（ZS-8 / ZS-17）：行携带链 seq——稳定 key + 按 turn 分段 memo 的判据
@@ -343,6 +392,9 @@ function buildChatItems(events: SessionEventDTO[], runningTurnId: string | undef
       }
       items.push({ seq: e.seq, kind: 'line', tone: decision === 'APPROVED' ? 'ok' : 'warn', text: `授权决策 ${decision}（${by}）· ${e.turnId.slice(6, 26)}`, ...(decision === 'APPROVED' && by === 'policy' ? { autoAuthz: true } : {}) })
     } else if (e.kind === 'turnEnd') {
+      // CR-2（R4 断点改判）：Run 中间轮的 error/max-steps 紧随同源续轮预约 = 检查点边界，不出失败行
+      // （成因与用量由检查点行承接；退避等待 / 被让位 / 止损 / 旧版预约 / 其后夹着别的回合 = 保持失败块）
+      if (resumedMaxSteps(events, i)) continue
       const meta = (e.meta ?? {}) as Record<string, unknown>
       const u = meta['usage'] as Record<string, number> | undefined
       // C2（W-1c）：失败细类消费——turnEnd meta.kind 九类中文标签 + 处置动作；abortedAt 取消时机；
@@ -390,6 +442,70 @@ function buildChatItems(events: SessionEventDTO[], runningTurnId: string | undef
       else if (type === 'model/set') items.push({ seq: e.seq, kind: 'line', tone: 'dim', text: `模型切换 → ${String(p['model'] ?? '?')}（model/set 已落链）` })
       else if (type === 'session/rename') items.push({ seq: e.seq, kind: 'line', tone: 'dim', text: `会话重命名 → ${String(p['title'] ?? '?')}` })
       else if (type === 'session/policy') items.push({ seq: e.seq, kind: 'line', tone: 'dim', text: `会话策略 → ${String(p['policy'] ?? '?')}（session/policy 已落链）` })
+      // CR-2（R3 检查点行）：CR-1 形态（runId + progress）的 scheduled / finished 叙事 = 检查点行——取代
+      // 「自动续跑：… → T12」旧文案；stopped 与旧链续段叙事（无 runId / progress）走下面的既有文案
+      else if (type === 'turn/continuation' && checkpointRowOf(e)) {
+        const checkpoint = checkpointRowOf(e)!
+        items.push({
+          seq: e.seq,
+          kind: 'line',
+          tone: 'ok',
+          text: checkpointRowText(checkpoint, checkpoint.outcome === 'scheduled' ? sourceTurnUsage(events, i, checkpoint.sourceTurnId) : null) ?? '',
+          checkpoint,
+        })
+      } else if (type === 'turn/continuation') {
+        // 成因标签里的 max-tokens 仅为旧链兼容（2026-12-19 Q-CR7 起不再因输出截断续段）
+        const pReason = String(p['reason'] ?? '')
+        const reasonLabel = (r: string) =>
+          r === 'max-tokens' ? '输出达到长度上限'
+            : r === 'max-steps' ? '达到单回合步数上限'
+              : r === 'incomplete-todos' ? '待办尚未完成'
+                : r === 'retryable-failure' ? '上一轮请求失败，自动重试'
+                  : r === 'context-limit' ? '上下文疑似超窗，压缩后重试'
+                    : r
+        const reason = reasonLabel(pReason)
+        const outcome = String(p['outcome'] ?? '')
+        const cause = String(p['cause'] ?? '')
+        // 旧叙事（无 runId）的「已自动续跑 N 次」读 maxAttempts；CR-1 起读轮号（续轮次数 = 轮号 − 1）
+        const round = Number(p['round'] ?? p['attempt'] ?? 1)
+        const times = p['runId'] ? String(Math.max(0, round - 1)) : String(p['maxAttempts'] ?? '1')
+        // CR-1 止损行：有原因码（预算 / 无进展 / 拒绝熔断 / 重试用尽 / 用户停止 / 开关关闭）时按原因码说话
+        const code = typeof p['code'] === 'string' ? p['code'] : ''
+        const message = typeof p['message'] === 'string' ? p['message'] : ''
+        const stopLabel = code === 'continuation-off'
+          ? '连续执行已关闭'
+          : code.startsWith('budget-') ? '自动续跑已停止（预算触达）' : '自动续跑已停止'
+        // stopped 行按「收口事实」说人话（旧链的 reason 可能是预约时的旧成因，以 cause 为准）
+        const stoppedText = cause === 'max-tokens'
+          ? '自动续跑已停止：续跑的输出达到长度上限——不再自动续（可手动继续）'
+          : cause === 'completed'
+            ? `自动续跑已停止：续跑后自然收尾，但待办仍有未完成项（已自动续跑 ${times} 次，可手动继续）`
+            : pReason === 'max-steps' || cause === 'max-steps'
+              ? `自动续跑已停止：续跑后又达到单回合步数上限（已自动续跑 ${times} 次，可手动继续）`
+              : `自动续跑已停止：${reason || cause || '未收口'}（请查看当前进度，可手动继续）`
+        if (outcome === 'scheduled') {
+          items.push({
+            seq: e.seq,
+            kind: 'line',
+            tone: 'ok',
+            text: p['runId']
+              ? `自动续跑：${reason} → 第 ${String(p['round'] ?? '?')} 轮 ${String(p['continuationTurnId'] ?? '?')}（已落链排队，继续执行而非等待追问）`
+              : `自动续跑：${reason} → ${String(p['continuationTurnId'] ?? '?')}（已落链排队，继续执行而非等待追问）`,
+          })
+        } else if (outcome === 'withdrawn') {
+          // Q-CR3 人类优先（2026-12-19）：用户新消息先执行；让位的那段输入已撤回（行面置灰）
+          items.push({
+            seq: e.seq,
+            kind: 'line',
+            tone: 'dim',
+            text: `自动续跑已让位：你新发的消息先执行（原任务停在「${reason || '未记录的边界'}」处，需要时手动继续）`,
+          })
+        } else if (code) {
+          items.push({ seq: e.seq, kind: 'line', tone: 'warn', text: `${stopLabel}：${message || reason || cause}（需要时手动继续）` })
+        } else {
+          items.push({ seq: e.seq, kind: 'line', tone: 'warn', text: stoppedText })
+        }
+      }
       // T-FV：文件查看器动作留痕（file/preview / file/open——屏面只显文件名，路径值不打印）
       else if (type === 'file/preview') items.push({ seq: e.seq, kind: 'line', tone: 'dim', text: `已打开预览 ${baseNameOf(String(p['path'] ?? '?'))}（file/preview 已落链 · 路径值不打印）` })
       else if (type === 'file/open')
@@ -450,9 +566,36 @@ function buildChatItems(events: SessionEventDTO[], runningTurnId: string | undef
         }
       }
       // C3-B2（D-B2-8）：browser/* 叙事主面分支（B-1 仅审计页可见的缺口补齐；行面零页面内容）
+      else if (type === 'context/compact') {
+        // CR-5b/c：回合内压缩的宿主叙事——修剪成功 / 检查点摘要（模型生成或退回确定性）/ 跳过或失败（回合照常继续，失败只告警）
+        if (p['outcome'] === 'pruned') {
+          items.push({ seq: e.seq, kind: 'line', tone: 'dim', text: `已精简 ${String(p['count'] ?? '?')} 条超长工具结果（原文留在链上；需要全文时模型可重新调用）` })
+        } else if (p['outcome'] === 'checkpoint') {
+          // Q-CR9：摘要请求不进主链——它的用量与去向（模型摘要 / 退回原因）在此上屏
+          const u = (p['usage'] ?? {}) as Record<string, unknown>
+          items.push({
+            seq: e.seq, kind: 'line', tone: 'dim',
+            text: p['source'] === 'model'
+              ? `检查点摘要由模型生成（输入 ${String(u['input'] ?? '?')} / 输出 ${String(u['output'] ?? '?')} token）`
+              : `检查点摘要请求未成，已用确定性摘要：${String(p['reason'] ?? '原因未记录')}`,
+          })
+        } else {
+          items.push({ seq: e.seq, kind: 'line', tone: 'dim', text: `回合内压缩未执行：${String(p['reason'] ?? '原因未记录')}（回合照常继续）` })
+        }
+      }
       else {
         const row = browserRow(type, p)
         if (row) items.push({ seq: e.seq, kind: 'line', tone: row.tone, text: row.text })
+      }
+    } else if (e.kind === 'compact') {
+      // 0.26.0 批 C 终验（C5-3 抓出）：内核「压缩历史」落链事件 kind='compact'（runtime/compact/compaction，
+      // 不是 system.type='compact'——旧投影只认后者，压缩后屏面不出叙事行、重开也不见）。
+      // 0.26.0 批 D（P1）：升级为可展开分隔条——文案取 payload 计数，摘要端侧展开（不落链）；老链缺字段退化旧文案。
+      const fact = compactFactOf(p)
+      if (fact === null) {
+        items.push({ seq: e.seq, kind: 'line', tone: 'dim', text: `历史已压缩（context/compact 已落链，seq=${String(e.seq)}）` })
+      } else {
+        items.push({ seq: e.seq, kind: 'line', tone: 'dim', text: compactLineText(fact), compact: fact })
       }
     }
     // kind usage：turnEnd 摘要已覆盖，不重复渲染
@@ -461,6 +604,35 @@ function buildChatItems(events: SessionEventDTO[], runningTurnId: string | undef
   // 不以「回合未收口」当执行中：steer 插队的 user 事件带独立 turnId，且已停止 / 中断的回合不该挂着秒表
   for (const card of cards.values()) card.running = card.result === null && card.error === null && card.turnId === runningTurnId
   return { items, routing }
+}
+
+/** CR-2（R6）：预算环——四维预算里最紧的一维的占比（满圆 = 100%）；琥珀 = 达到 80%（即将止损） */
+const RING_CIRCUMFERENCE = 2 * Math.PI * 7
+function RunBudgetRing({ pct, amber }: { pct: number; amber: boolean }) {
+  const ratio = Math.min(1, Math.max(0, pct / 100))
+  return (
+    <svg
+      className={`run-ring${amber ? ' amber' : ''}`}
+      data-testid="run-budget"
+      data-pct={pct}
+      width="16"
+      height="16"
+      viewBox="0 0 16 16"
+      role="img"
+      aria-label={`预算已用 ${pct}%`}
+    >
+      <title>{`预算已用 ${pct}%（轮次 / 步数 / 时长 / 请求数四维里最紧的一维${amber ? '——即将触达止损线' : ''}）`}</title>
+      <circle className="ring-track" cx="8" cy="8" r="7" />
+      <circle
+        className="ring-value"
+        cx="8"
+        cy="8"
+        r="7"
+        strokeDasharray={RING_CIRCUMFERENCE}
+        strokeDashoffset={RING_CIRCUMFERENCE * (1 - ratio)}
+      />
+    </svg>
+  )
 }
 
 /** S5（D-S5-4）：★ 默认模型 = localStorage 端侧偏好（不落审计链） */
@@ -538,6 +710,15 @@ function writeGroupToolRuns(on: boolean): void {
   try { localStorage.setItem(GROUP_TOOL_RUNS_KEY, on ? '1' : '0') } catch { /* 存储不可用 = 端侧偏好降级，不阻塞 */ }
 }
 
+/** 0.26.0 批 C：端侧偏好存储句柄（隐私模式 / 配额满 = null 或抛——降级不阻塞输入与快捷键） */
+function kvStore(): KV | null {
+  try {
+    return typeof window === 'undefined' ? null : window.localStorage
+  } catch {
+    return null
+  }
+}
+
 export function App() {
   const [probe, setProbe] = useState<HostProbeResult | null>(null)
   const [workspaces, setWorkspaces] = useState<WorkspaceInfo[]>([])
@@ -547,6 +728,25 @@ export function App() {
   const [expandedWs, setExpandedWs] = useState<string[] | null>(() => readExpandedWs())
   const [selected, setSelected] = useState<WorkspaceInfo | null>(null)
   const [openId, setOpenId] = useState<string | null>(null)
+  // 0.26.0 批 D（P2）：侧栏草稿徽标索引（端侧派生缓存——真值仍是 localStorage 的 car-desktop.draft::ws::sid 键）
+  const [draftKeys, setDraftKeys] = useState<ReadonlySet<string>>(() => {
+    try {
+      return new Set(Object.keys(window.localStorage).filter((k) => k.startsWith(`${DRAFT_KEY_PREFIX}::`)))
+    } catch {
+      return new Set()
+    }
+  })
+  const markDraft = useCallback((wsId: string, sid: string, text: string): void => {
+    const key = draftKey(wsId, sid)
+    const want = text !== ''
+    setDraftKeys((prev) => {
+      if (prev.has(key) === want) return prev
+      const next = new Set(prev)
+      if (want) next.add(key)
+      else next.delete(key)
+      return next
+    })
+  }, [])
   const [events, setEvents] = useState<SessionEventDTO[]>([])
   const [usage, setUsage] = useState<SessionUsageResult | null>(null)
   const [sessionModel, setSessionModel] = useState<string | null>(null)
@@ -593,6 +793,26 @@ export function App() {
   const [error, setError] = useState<string | null>(null)
   const [status, setStatus] = useState<string | null>(null)
   const [input, setInput] = useState('')
+  // 0.26.0 批 C（ZS-9）：IME 合成标记（ref——击键处理读最新值，不吃闭包旧值）/ 输入历史态 / 拖拽悬停
+  const composingRef = useRef(false)
+  const historyRef = useRef<HistoryState>(historyInitial())
+  const [dragOver, setDragOver] = useState(false)
+  const composerRef = useRef<HTMLTextAreaElement | null>(null)
+  /** 输入框最新值（切会话 / 保存草稿时在异步流程里读最新，不吃闭包旧值） */
+  const inputRef = useRef('')
+  inputRef.current = input
+  // 0.26.0 批 C（ZS-10）：快捷键绑定（端侧 localStorage 偏好；设置页改绑后经 onKeybindingsChanged 重读）
+  const [bindings, setBindings] = useState<Record<KeyAction, Combo>>(() => readBindings(kvStore()))
+  // 0.26.0 批 C（C3）：会话内查找（全事件域）+ 定位目标（nonce = 每次跳转唯一）
+  const [findOpen, setFindOpen] = useState(false)
+  const [findQuery, setFindQuery] = useState('')
+  const [findIdx, setFindIdx] = useState(0)
+  const [focus, setFocus] = useState<{ seq: number; nonce: number } | null>(null)
+  // 0.26.0 批 C（C4）：问题地图开关 +（C5）斜杠命令选中位 +（ZS-10）会话切换器
+  const [showQMap, setShowQMap] = useState(false)
+  const [slashIdx, setSlashIdx] = useState(0)
+  const [showSwitcher, setShowSwitcher] = useState(false)
+  const [switcherQuery, setSwitcherQuery] = useState('')
   const [manualPath, setManualPath] = useState('')
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editTitle, setEditTitle] = useState('')
@@ -618,7 +838,7 @@ export function App() {
   // v0.20.0：思考过程显示 + 待办面板显示（个性化视图开关——chat 主面展示态；端侧偏好不落链）
   const [showThinking, setShowThinking] = useState<boolean>(() => readShowThinking())
   const [showTodoPanel, setShowTodoPanel] = useState<boolean>(() => readShowTodoPanel())
-  const [todoOpen, setTodoOpen] = useState(true) // 待办面板折叠态（会话内 UI 态）
+  const [todoOpen, setTodoOpen] = useState(true) // 自主执行主面默认展开；用户收起后保持其选择（会话内 UI 态）
   // 0.25.0（ZS-6）：连续工具段分组摘要总开关（个性化页；端侧偏好不落链）
   const [groupTools, setGroupToolsState] = useState<boolean>(() => readGroupToolRuns())
   const setGroupTools = useCallback((on: boolean): void => {
@@ -686,7 +906,41 @@ export function App() {
   const [hostStatus, setHostStatus] = useState<HostStatusPush | null>(null)
   const hostEpochSeenRef = useRef(0)
 
-  const fail = useCallback((e: unknown) => setError(e instanceof Error ? e.message : String(e)), [])
+  // 0.26.0 批 C 终验（C5-1 现场）：Electron IPC 包装前缀是噪声、且把 CAR-E-* 错误码挤到后面——
+  // 剥掉 `Error invoking remote method '<channel>': Error: ` 一层，保留内核错误码与原文（fail-visible 不弱化）
+  const fail = useCallback((e: unknown) => {
+    const raw = e instanceof Error ? e.message : String(e)
+    setError(raw.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, ''))
+  }, [])
+
+  // ── 0.26.0 批 C（ZS-9）：每会话草稿（端侧元数据，按 ws::sid 隔离，不落链） ──
+  /** 草稿随输入落 localStorage（空串 = 清除——发送成功后不留残稿）；换会话时的保存 / 恢复在 openSessionById */
+  useEffect(() => {
+    if (!selected || !openId) return
+    writeDraft(kvStore(), draftKey(selected.id, openId), input)
+    markDraft(selected.id, openId, input)
+  }, [input, openId, selected?.id, markDraft])
+  /** 多行自动增高（上限约 8 行，超出转滚动——输入区不吃掉消息流）；未到封顶时关滚动条
+      （border-box 下 height 按 line-height 计，比含 padding 的 scrollHeight 恒差 2px——不关会永远露滚动条） */
+  useLayoutEffect(() => {
+    const el = composerRef.current
+    if (!el) return
+    const lh = Number.parseFloat(window.getComputedStyle(el).lineHeight) || 20
+    el.style.height = 'auto'
+    const h = inputHeight(el.scrollHeight, lh)
+    el.style.height = `${h}px`
+    el.style.overflowY = el.scrollHeight > h ? 'auto' : 'hidden'
+  }, [input, openId])
+  /** 程序化改输入（改问法带入原文 / 回填）——退历史态并卸掉 @ 触发态 */
+  const setComposerText = (v: string): void => {
+    historyRef.current = historyInitial()
+    setInput(v)
+    if (mentionArmed) {
+      setMentionArmed(false)
+      setShowCapMenu(false)
+      setCapSearch('')
+    }
+  }
 
   /**
    * 批 C（S-06）：应用一份运行时快照——(hostEpoch, rev) 新者胜（旧代次 / 旧修订丢弃）；
@@ -1001,6 +1255,12 @@ export function App() {
     setEvents([])
     setRetryableTurns([]) // S-10：重发列表随会话视图清空
     clearStream() // 1.19.0：换工作区清流式缓冲（跨会话临时态禁串）
+    // 0.26.0 批 C（ZS-9）：无打开会话 = 输入框清空（草稿已按 ws::sid 存走，切回来再恢复）
+    historyRef.current = historyInitial()
+    setInput('')
+    setFindOpen(false) // C3：查找条随会话视图收口
+    setShowQMap(false) // C4：问题地图随会话视图收口
+    setShowSwitcher(false)
     setFollow(followInitialState()) // 0.25.0（ZS-8）：无打开会话 = 回到贴底初态
     setWindowTurns(CHAT_WINDOW_TURNS)
     setUsage(null)
@@ -1055,6 +1315,23 @@ export function App() {
     }
   }
 
+  /**
+   * 0.26.0 批 C（C4）：改问法 = 从该 user 事件分叉 + 原文带入子会话输入框。
+   * 原链一字不动（append-only）：子会话不含该条消息，原文只进输入框、不落链、不新建 turnId。
+   */
+  const rephrase = async (seq: number, text: string): Promise<void> => {
+    if (!selected || !openId) return
+    try {
+      const r = await window.car.sessionFork(selected.id, openId, seq)
+      await refreshSessions(selected.id)
+      await openSessionById(selected, r.childSessionId)
+      setComposerText(text)
+      setStatus(`已按 seq ${seq} 分叉 → ${r.childSessionId}——原文已带入输入框，改完直接发送（原链一字不动）`)
+    } catch (e) {
+      fail(e)
+    }
+  }
+
   const openSessionById = async (ws: WorkspaceInfo, sessionId: string) => {
     setError(null)
     const cacheKey = ws.id + '::' + sessionId
@@ -1069,6 +1346,9 @@ export function App() {
       if (prev) {
         const prevKey = prev.wsId + '::' + prev.sessionId
         readPosRef.current.set(prevKey, lastSeenSeqOf(followRef.current, projection().get(prevKey)?.at(-1)?.seq ?? null))
+        // 0.26.0 批 C（ZS-9）：离开前把当前输入存成该会话草稿（端侧元数据，不落链）
+        writeDraft(kvStore(), draftKey(prev.wsId, prev.sessionId), inputRef.current)
+        markDraft(prev.wsId, prev.sessionId, inputRef.current)
       }
       // v0.3-R1：会话可从任意展开的工作区分组点开——跨工作区先切换选中（数据/模型面随组载入）
       if (selected?.id !== ws.id) await selectWorkspace(ws, { preserveOpenGeneration: true, isStale })
@@ -1103,6 +1383,9 @@ export function App() {
       openRef.current = { wsId: ws.id, sessionId }
       setView('chat')
       setOpenId(sessionId)
+      // 0.26.0 批 C（ZS-9）：恢复该会话草稿（同批落地——草稿是端侧元数据，不落链）；历史态随会话复位
+      historyRef.current = historyInitial()
+      setInput(readDraft(kvStore(), draftKey(ws.id, sessionId)))
       setEvents(mergedEvents)
       clearStream() // 1.19.0：换会话清流式缓冲（回放/重开会话不带上一会话临时态）
       // 0.25.0（ZS-8）：阅读位恢复 + 窗口复位——留有未读（上翻中离开 / 离开期间有新内容）则停在分隔线处并计未读；
@@ -1202,12 +1485,18 @@ export function App() {
       openLifecycle().remove(deletedKey)
       projection().delete(deletedKey) // C8：删除即弃投影缓存
       if (runtimeFlightRef.current?.key === deletedKey) runtimeFlightRef.current = null
+      // 0.26.0 批 D（P2）：草稿键随会话作废（删除任意会话都清——不留孤儿端侧键，徽标同步摘除）
+      clearDraft(kvStore(), draftKey(ws.id, sessionId))
+      markDraft(ws.id, sessionId, '')
       // 删除完成时重新读取当前 key：期间若已打开 B，绝不能用函数入口的旧 openId 清掉 B。
       const current = openRef.current
       if (current?.wsId === ws.id && current.sessionId === sessionId) {
         openRef.current = null // 批 D（S-07）：已删会话的残留推送不得重建投影、不得写视图
         setOpenId(null)
         setEvents([])
+        setInput('') // 0.26.0 批 C（ZS-9）：会话已删——草稿键随会话作废，输入框清空
+        setFindOpen(false)
+        setShowQMap(false)
         setRetryableTurns([]) // S-10：已删会话的重发列表一并清空
         clearStream()
         setFollow(followInitialState()) // 0.25.0（ZS-8）：阅读位随会话作废
@@ -1385,6 +1674,13 @@ export function App() {
 
   const stop = async () => {
     if (!selected || !openId) return
+    // 空闲不惊动宿主：abortTurn 缺省 expectedTurnId 时跳过锚定校验，会在无回合时误置 abort 旗标
+    // （宿主头注：idle 误置 aborted 会杀掉后续排队回合）并谎报「已请求停止」。有排队回合时仍要下
+    // 宿主（停止 = 中断当前回合 + 暂停队列）
+    if (!busy && turnQueue.length === 0) {
+      setStatus('当前无运行中回合')
+      return
+    }
     try {
       // 0.23.0（S-01/#3）：期望回合锚定——批 C（S-06）起取自运行时快照 activeTurnId（权威；
       // 此前由「最早的未闭合 user」推断）。宿主不符不误停新回合
@@ -1524,6 +1820,24 @@ export function App() {
       setStatus(`历史已压缩：seq=${r.seq}，折叠 ${r.compactedEvents} 条事件（context/compact 已落链）`)
       void window.car.sessionUsage(selected.id, openId).then(setUsage).catch(fail)
     } catch (e) {
+      // 0.26.0 批 D（P3）：内核 fail-visible 兜底保留；无可压缩区间映射为友好主文案（错误码留尾，便于定位/测试）
+      const raw = (e instanceof Error ? e.message : String(e)).replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '')
+      if (raw.includes('CAR-E-COMPACT-NORANGE')) {
+        setError('当前会话太短，暂无可压缩区间（保护段 = 首个 system + 最近 4 回合）· CAR-E-COMPACT-NORANGE')
+      } else {
+        fail(e)
+      }
+    }
+  }
+
+  /** C5 `/export`：取证包导出（读回重验——断链即锁定） */
+  const exportAudit = async (): Promise<void> => {
+    if (!selected || !openId) return
+    setError(null)
+    try {
+      const r = await window.car.auditExport(selected.id, openId)
+      setStatus(`取证包已导出并读回重验 ${r.ok ? 'PASS' : 'FAIL'} · ${r.files.length} 文件 · ${r.eventCount} 事件 → ${r.dir}`)
+    } catch (e) {
       fail(e)
     }
   }
@@ -1548,7 +1862,10 @@ export function App() {
   // 运行回合 = 快照 activeTurnId；仅发送在途且尚无活动回合时取乐观值（新消息的 user 事件可先于
   // 快照到达——不让运行中的消息闪待执行徽标；回包/推送的快照一到即接管）
   // 0.25.0（ZS-17）：投影按依赖 memo——输入框击键 / 500ms 秒表等重渲不再全量重建行模型
-  const { items, routing } = useMemo(() => buildChatItems(events, activeTurnId ?? (sendInFlight ? optimisticRunningTurn(events) : undefined), showThinking), [events, activeTurnId, sendInFlight, showThinking])
+  // CR-2：多轮 Run 的段头表与「回合 → Run / 轮号」映射（链上派生；投影与工具分组的 Run 维度共用）
+  const runHeads = useMemo(() => runsOf(events), [events])
+  const runTurns = useMemo(() => runTurnsOf(runHeads), [runHeads])
+  const { items, routing } = useMemo(() => buildChatItems(events, activeTurnId ?? (sendInFlight ? optimisticRunningTurn(events) : undefined), showThinking, runHeads), [events, activeTurnId, sendInFlight, showThinking, runHeads])
   // v0.20.0：待办态（todo_write 链投影——最新调用全量覆写即真值；面板为纯展示面）
   const todoState: TodoState | null = todoRowsFrom(events)
   // T-MP：显示文件修改过程——过滤 fs_write/fs_delete 工具卡（fs_read 保留；pendingCount 只数 msg 不受影响）
@@ -1562,7 +1879,13 @@ export function App() {
   const earlierTurns = useMemo(() => (windowStart === 0 ? 0 : countTurns(visibleItems) - countTurns(windowed)), [visibleItems, windowed, windowStart])
   // 0.25.0（ZS-6）：连续工具段分组（总开关在个性化页；关 = 逐卡展开）；运行回合与 card.running 同源
   // （2026-12-13 裁决：含用户批准卡的组保持展开到回合结束——判据要知道回合是否在跑）
-  const flowRows = useMemo(() => groupToolRuns(windowed, { enabled: groupTools, activeTurnId: activeTurnId ?? (sendInFlight ? optimisticRunningTurn(events) : undefined) }), [windowed, groupTools, activeTurnId, sendInFlight, events])
+  const flowRows = useMemo(() => groupToolRuns(windowed, { enabled: groupTools, activeTurnId: activeTurnId ?? (sendInFlight ? optimisticRunningTurn(events) : undefined), runOf: (turnId) => runTurns.get(turnId) }), [windowed, groupTools, activeTurnId, sendInFlight, events, runTurns])
+  // CR-2（R1 / R5 / R6）：Run 进度的实时值与快照时刻——段头 / 状态面板共用（时长按秒表 tick 续走；
+  // 空闲无 progress = null，段头退回链上末检查点）
+  const runProgressLive = useMemo(() => ({ progress: runtime?.progress ?? null, ts: runtime?.ts ?? null }), [runtime])
+  const runProgress = runProgressLive.progress
+  const runPct = runProgress ? budgetPct(runProgress.budget) : null
+  const runActivity = runProgress ? activityView(runProgress.activity, nowTick) : null
   // 0.25.0（ZS-8）：新内容分隔线 + 未读计数（与阅读位同源——脱钉锚点之后即新内容；贴底 = 无未读）
   const dividerIndex = follow.pinned || follow.anchorSeq === null ? -1 : newContentIndex(flowRows, follow.anchorSeq)
   const unread = unreadCount(flowRows, follow)
@@ -1628,7 +1951,8 @@ export function App() {
   const activeTaskCount = taskRows.filter((r) => r.state === 'active').length
   // 秒表数据源（批 C / S-06）：回合起点 = 运行时快照 activeSince（宿主在回合开始时登记）——
   // 此前取「最后一条 user 事件」的 ts：排队消息一到就把当前回合计时换成排队消息的时间
-  const taskPanelExpanded = taskPanelPolicy === 'always' ? true : taskPanelPolicy === 'collapsed' ? false : taskPanelOpen ?? (busy || activeTaskCount > 0)
+  // CR-2：两轮之间（续轮排队 / 退避等待）面板不收起——busy 短暂为假，但 Run 仍在进行（progress 在）
+  const taskPanelExpanded = taskPanelPolicy === 'always' ? true : taskPanelPolicy === 'collapsed' ? false : taskPanelOpen ?? (busy || activeTaskCount > 0 || runProgress != null)
 
   // 秒表/倒计时统一 ticker（展示口径；真值在内核）——R-K2-1 队列态 + T-FV-2 任务秒表/回合用时
   useEffect(() => {
@@ -1637,6 +1961,182 @@ export function App() {
     const t = setInterval(() => setNowTick(Date.now()), 500)
     return () => clearInterval(t)
   }, [pendings.length, busy, activeTaskCount])
+
+  // ── 0.26.0 批 C（C3 / C4 / C5 + ZS-10）：查找 / 问题地图 / 斜杠命令 / 全局快捷键 ──
+  /** C3：查找域 = 全量事件（不只渲染窗口）：user / assistant 文本 + 工具参数与结果 */
+  const findHits: SearchHit[] = useMemo(
+    () => (findOpen && openId ? searchChatItems(items, findQuery) : []),
+    [findOpen, openId, items, findQuery],
+  )
+  /** C4：问题地图 = 各 user 消息摘要（纯派生；已撤回的排队消息不算「问」） */
+  const questionMap: QuestionEntry[] = useMemo(() => (openId ? questionMapOf(items) : []), [openId, items])
+  /** C5：斜杠命令——输入以 `/` 开头且无空格才武装（句中 / 是正文） */
+  const slashQ = slashQuery(input)
+  const slashCmds: SlashCommand[] = slashQ === null ? [] : filterSlashCommands(slashQ)
+  const slashOpen = openId !== null && slashQ !== null && slashCmds.length > 0
+  /** 0.26.0 批 D（P3）：`/compact` 前置判定（与内核 planCompaction 同口径）——不可压缩时菜单置灰并说明原因 */
+  const compactAvail = useMemo(() => compactAvailability(events), [events])
+
+  /**
+   * C3 / C4：定位到链上 seq——先扩窗口到目标（keepTurnsForSeq），再按 data-seq 锚点滚动 + 闪一下。
+   * 唯一锚点 = seq（禁按渲染下标定位——方案 §13 风险 5）。分组内的卡经 FocusSeqContext 自动展开。
+   */
+  const jumpToSeq = (seq: number): void => {
+    const need = keepTurnsForSeq(items, seq)
+    if (need === null) {
+      setStatus(`链上找不到 seq ${seq}——该行不在当前会话链里（审计页可查全量事件）`)
+      return
+    }
+    setWindowTurns((n) => Math.max(n, need))
+    setFocus({ seq, nonce: Date.now() })
+    // 定位即离开链头：脱钉（锚 = 此刻链头，其后新内容算未读）
+    const next = followOnScroll(followRef.current, false, events.at(-1)?.seq ?? null)
+    if (next !== followRef.current) setFollow(next)
+    let tries = 0
+    const locate = (): void => {
+      const el = document.querySelector<HTMLElement>(`.chat-scroll [data-seq="${seq}"]`)
+      if (el) {
+        el.scrollIntoView({ block: 'center' })
+        el.setAttribute('data-flash', '1')
+        window.setTimeout(() => el.removeAttribute('data-flash'), 1600)
+        return
+      }
+      if (tries++ < 30) window.requestAnimationFrame(locate)
+      else setStatus(`已扩窗到 seq ${seq}，但该行未渲染（可能是已折叠 / 叙事行——审计页可查）`)
+    }
+    window.requestAnimationFrame(locate)
+  }
+  const stepFind = (dir: -1 | 1): void => {
+    if (findHits.length === 0) return
+    const next = (findIdx + dir + findHits.length) % findHits.length
+    setFindIdx(next)
+    jumpToSeq(findHits[next]!.seq)
+  }
+
+  /** C5：斜杠命令执行——六项全映射既有动作，零新语义；0.26.0 批 D（P3）：每条命令立即给出归属回执（清旧状态，禁陈旧文案滞留） */
+  const runSlash = (c: SlashCommand): void => {
+    setComposerText('')
+    setError(null)
+    setStatus(null)
+    switch (c.id) {
+      case 'compact':
+        void compactSession()
+        break
+      case 'fork':
+        void forkSession()
+        break
+      case 'model':
+        setShowCtx(false)
+        setShowPolicy(false)
+        setShowModelMenu(true)
+        setStatus('已打开模型菜单——选择即写入 model/set（Esc 取消，不改动）')
+        break
+      case 'policy':
+        setShowCtx(false)
+        setShowModelMenu(false)
+        setShowPolicy(true)
+        setStatus('已打开授权策略菜单——选择即写入 session/policy（Esc 取消，不改动）')
+        break
+      case 'export':
+        void exportAudit()
+        break
+      case 'new':
+        if (selected) void newSession(selected)
+        break
+    }
+  }
+
+  /** ZS-10：Esc 先关弹层（有弹层先关弹层）——返回 true = 这次 Esc 已被消费，不再停回合 */
+  const closePopovers = (): boolean => {
+    if (slashOpen) {
+      setComposerText('')
+      return true
+    }
+    if (findOpen) {
+      setFindOpen(false)
+      return true
+    }
+    if (showSwitcher) {
+      setShowSwitcher(false)
+      return true
+    }
+    if (showQMap) {
+      setShowQMap(false)
+      return true
+    }
+    if (showCapMenu) {
+      closeCapMenu()
+      return true
+    }
+    if (showModelMenu) {
+      setShowModelMenu(false)
+      return true
+    }
+    if (showPolicy) {
+      setShowPolicy(false)
+      return true
+    }
+    if (showCtx) {
+      setShowCtx(false)
+      return true
+    }
+    return false
+  }
+  /** ZS-10：Ctrl+↑ / Ctrl+↓ 在当前工作区会话列表里上 / 下一条（不循环） */
+  const stepSession = (dir: -1 | 1): void => {
+    if (!selected || sessions.length === 0) return
+    const i = sessions.findIndex((s) => s.sessionId === openId)
+    const target = i < 0 ? (dir > 0 ? sessions[0] : sessions.at(-1)) : sessions[i + dir]
+    if (!target) return
+    void openSessionById(selected, target.sessionId)
+  }
+
+  // ZS-10：全局 keydown——六组最小集；输入框内冲突键除外（allowedInEditable）
+  const onGlobalKey = (e: KeyboardEvent): void => {
+    if (e.defaultPrevented) return // 输入框已消费（IME / 历史 / 斜杠 / 改键捕获）
+    const action = matchAction(bindings, e)
+    if (!action) return
+    const t = e.target as HTMLElement | null
+    const editable = !!t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)
+    if (editable && !allowedInEditable(action)) return
+      e.preventDefault()
+      switch (action) {
+        case 'newSession':
+          if (selected) void newSession(selected)
+          break
+        case 'sessionSwitch':
+          setShowSwitcher((v) => !v)
+          setSwitcherQuery('')
+          break
+        case 'findInSession':
+          if (!openId) return
+          setFindOpen(true)
+          break
+        case 'stopTurn':
+          if (closePopovers()) return
+          void stop()
+          break
+        case 'steerSend':
+          // 忙时引导发出 = 入队并继续（不经确认条——Ctrl+Enter 本身就是显式意图）
+          void send({ resumeQueue: true })
+          break
+        case 'prevSession':
+          stepSession(-1)
+          break
+        case 'nextSession':
+          stepSession(1)
+          break
+      }
+  }
+  // 监听只挂一次、动作面走 ref 取最新闭包：stop / send 读 busy / input / 排队队列这类逐键变化的状态，
+  // 靠 deps 重挂会读到旧闭包（Esc 停回合按旧 busy 判、Ctrl+Enter 按旧 input 发空）
+  const globalKeyRef = useRef(onGlobalKey)
+  globalKeyRef.current = onGlobalKey
+  useEffect(() => {
+    const listener = (e: KeyboardEvent): void => globalKeyRef.current(e)
+    window.addEventListener('keydown', listener)
+    return () => window.removeEventListener('keydown', listener)
+  }, [])
 
   // ── 0.25.0（ZS-8）：贴底跟随 ──
   /** 滚动即对账贴底态：到底 = 重新贴底；离底 = 脱钉，锚点 = 此刻的链头（其后的行 = 新内容） */
@@ -1782,8 +2282,8 @@ export function App() {
       return
     }
     el.scrollIntoView({ block: 'center' })
-    el.classList.add('row-flash')
-    window.setTimeout(() => el.classList.remove('row-flash'), 1600)
+    el.setAttribute('data-flash', '1')
+    window.setTimeout(() => el.removeAttribute('data-flash'), 1600)
   }
   const toolCardSelector = (callId: string): string => `[data-testid="tool-card-${CSS.escape(callId)}"]`
   const authzCardSelector = (requestId: string): string => `[data-testid="authz-card"][data-request-id="${CSS.escape(requestId)}"]`
@@ -1791,6 +2291,7 @@ export function App() {
   const actionsRef = useRef<ChatStreamActions>(null as unknown as ChatStreamActions)
   actionsRef.current = {
     forkSession: (seq) => void forkSession(seq),
+    rephrase: (seq, text) => void rephrase(seq, text),
     retractQueued: (turnId) => void retractQueued(turnId),
     editQueued: (turnId, text) => void editQueued(turnId, text),
     sendText: (text) => void sendText(text),
@@ -1812,6 +2313,7 @@ export function App() {
   const streamActions = useMemo<ChatStreamActions>(
     () => ({
       forkSession: (seq) => actionsRef.current.forkSession(seq),
+      rephrase: (seq, text) => actionsRef.current.rephrase(seq, text),
       retractQueued: (turnId) => actionsRef.current.retractQueued(turnId),
       editQueued: (turnId, text) => actionsRef.current.editQueued(turnId, text),
       sendText: (text) => actionsRef.current.sendText(text),
@@ -1840,6 +2342,9 @@ export function App() {
   // （@ 为交互触发器非消息内容）；选中 = 引用落链 + 剥离；@态 Enter = 收菜单不发送。
   const onInputChange = (v: string): void => {
     setInput(v)
+    // 0.26.0 批 C（ZS-9）：亲手打字即退历史态（↑/↓ 不再接管）
+    historyRef.current = historyInitial()
+    setSlashIdx(0)
     const m = MENTION_RE.exec(v)
     if (m && openId) {
       setMentionArmed(true)
@@ -1885,21 +2390,103 @@ export function App() {
     else setCapSearch('')
   }
 
-  // 弹层外点关闭（上下文用量/模型/引用/策略四弹层——触发器与弹层体内标 data-pop-root 不关；
+  // ── 0.26.0 批 C（ZS-9）：输入区击键 / 拖拽 / 粘贴 ──
+  /** 输入框击键：Enter 发送 / Shift+Enter 换行 / IME 合成态两者皆不；斜杠菜单与输入历史优先接管 ↑↓ */
+  const onComposerKeyDown = (e: ReactKeyboardEvent<HTMLTextAreaElement>): void => {
+    const native = e.nativeEvent as KeyboardEvent
+    const decision = enterDecision(
+      { key: e.key, shiftKey: e.shiftKey, isComposing: native.isComposing, keyCode: native.keyCode },
+      composingRef.current,
+    )
+    if (decision === 'send') {
+      // steerSend 绑定（默认 Ctrl+Enter）交回全局：队列暂停时它是「入队并继续」，此处直发只会弹确认条。
+      // 斜杠菜单开着时仍按 Enter 执行命令；绑定被改走则照旧按普通发送
+      if (!slashOpen && matchAction(bindings, e) === 'steerSend') return
+      e.preventDefault()
+      if (slashOpen) {
+        runSlash(slashCmds[Math.min(slashIdx, slashCmds.length - 1)]!)
+        return
+      }
+      if (showCapMenu && mentionArmed) {
+        closeCapMenu() // @ 触发态 Enter = 收菜单剥离触发串（不把 @query 发进消息）
+        return
+      }
+      if (!input.trim()) return // 空输入 Enter 不发（不产生空 user 事件）
+      void send()
+      return
+    }
+    if (decision === 'newline') return // 默认行为 = 换行
+    const plain = !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey
+    if (slashOpen && plain && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+      e.preventDefault()
+      setSlashIdx((i) => (i + (e.key === 'ArrowUp' ? -1 : 1) + slashCmds.length) % slashCmds.length)
+      return
+    }
+    if (plain && e.key === 'ArrowUp') {
+      if (historyRef.current.idx === null && !shouldArmHistory(input, historyRef.current)) return
+      e.preventDefault()
+      const r = historyUp(historyRef.current, userHistoryTexts(items), input)
+      historyRef.current = r.state
+      setInput(r.text)
+      if (mentionArmed) {
+        setMentionArmed(false)
+        setShowCapMenu(false)
+        setCapSearch('')
+      }
+      return
+    }
+    if (plain && e.key === 'ArrowDown' && historyRef.current.idx !== null) {
+      e.preventDefault()
+      const r = historyDown(historyRef.current, userHistoryTexts(items))
+      historyRef.current = r.state
+      setInput(r.text)
+      return
+    }
+    if (e.key === 'Escape' && historyRef.current.idx !== null) {
+      e.preventDefault() // 退历史态（全局 Esc 不再顺手停回合）
+      historyRef.current = historyExit(historyRef.current)
+    }
+  }
+
+  /** 拖拽 / 粘贴的文件 → 磁盘路径（经桥面 webUtils；取不到 = 显式列出跳过项，禁静默丢） */
+  const filesFromList = (list: FileList | null): DropFile[] =>
+    Array.from(list ?? []).map((f) => ({ name: f.name, path: window.car.pathForFile(f) }))
+
+  const attachDropped = async (files: DropFile[]): Promise<void> => {
+    if (!selected || !openId || files.length === 0) return
+    const { paths, skipped } = collectAttachPaths(files)
+    const skippedNote = skipped.length > 0 ? `；已跳过 ${skipped.length} 个无磁盘路径的文件（${skipped.join('、')}）——请先另存为文件再拖入` : ''
+    if (paths.length === 0) {
+      setStatus(`未登记任何附件${skippedNote}`)
+      return
+    }
+    try {
+      const rows = await window.car.attachmentAdd(selected.id, openId, paths)
+      setStatus(
+        `附件已登记（file/attach 落链）：全文注入 ${rows.filter((r) => r.mode === 'fulltext').length} 个 · 路径登记 ${rows.filter((r) => r.mode === 'path-ref').length} 个${skippedNote}`,
+      )
+    } catch (e) {
+      fail(e)
+    }
+  }
+
+  // 弹层外点关闭（上下文用量/模型/引用/策略/问题地图/会话切换器——触发器与弹层体内标 data-pop-root 不关；
   // mousedown 捕获在 click 前，点触发器自身仍走原 toggle 语义。@提及态经 closeCapMenu 剥离触发串）
   useEffect(() => {
-    if (!(showCtx || showModelMenu || showCapMenu || showPolicy)) return
+    if (!(showCtx || showModelMenu || showCapMenu || showPolicy || showQMap || showSwitcher)) return
     const onDocMouseDown = (e: MouseEvent): void => {
       const t = e.target as HTMLElement | null
       if (t && t.closest('[data-pop-root]')) return
       setShowCtx(false)
       setShowModelMenu(false)
       setShowPolicy(false)
+      setShowQMap(false)
+      setShowSwitcher(false)
       closeCapMenu()
     }
     document.addEventListener('mousedown', onDocMouseDown)
     return () => document.removeEventListener('mousedown', onDocMouseDown)
-  }, [showCtx, showModelMenu, showCapMenu, showPolicy])
+  }, [showCtx, showModelMenu, showCapMenu, showPolicy, showQMap, showSwitcher])
 
   return (
     <div className="app">
@@ -1910,48 +2497,71 @@ export function App() {
           <b>CAR Desktop</b>
         </div>
         <div className="sec">运行</div>
-        <button className={`item ${view === 'plugins' ? 'sel' : ''}`} onClick={() => setView('plugins')}><span className="ico">⧉</span><span><b>插件</b><small>装载报告 · 工具清单</small></span></button>
-        <button className={`item ${view === 'mcp' ? 'sel' : ''}`} onClick={() => setView('mcp')}><span className="ico">⇄</span><span><b>MCP 服务</b><small>双传输 · 工具过授权门</small></span></button>
+        {/* 左侧菜单布局优化：导航改为 2 列紧凑网格（标题单行；副标题移入 title——把高度还给工作区/会话列表） */}
+        <div className="side-nav" data-testid="side-nav">
+          <button className={`item ${view === 'plugins' ? 'sel' : ''}`} title="插件 — 装载报告 · 工具清单" onClick={() => setView('plugins')}>
+            <span className="ico">⧉</span>
+            <span><b>插件</b><small>装载报告 · 工具清单</small></span>
+          </button>
+          <button className={`item ${view === 'mcp' ? 'sel' : ''}`} title="MCP 服务 — 双传输 · 工具过授权门" onClick={() => setView('mcp')}>
+            <span className="ico">⇄</span>
+            <span><b>MCP 服务</b><small>双传输 · 工具过授权门</small></span>
+          </button>
+        </div>
         <div className="sec">治理</div>
-        <button className={`item ${view === 'audit' ? 'sel' : ''}`} onClick={() => setView('audit')}>
-          <span className="ico">≡</span>
-          <span>
-            <b>审计流水</b>
-            <small>链校验 · 断链定位 · 取证</small>
-          </span>
-        </button>
-        <button className={`item ${view === 'dash' ? 'sel' : ''}`} onClick={() => setView('dash')}>
-          <span className="ico">▦</span>
-          <span>
-            <b>仪表盘</b>
-            <small>计量 · 按模型 · turn 明细</small>
-          </span>
-        </button>
-        <button className={`item ${view === 'security' ? 'sel' : ''}`} onClick={() => setView('security')}>
-          <span className="ico">⛨</span>
-          <span>
-            <b>安全中心</b>
-            <small>文件规则 · 备份 · 策略</small>
-          </span>
-        </button>
-        <button className={`item ${view === 'memory' ? 'sel' : ''}`} onClick={() => setView('memory')}>
-          <span className="ico">❏</span>
-          <span>
-            <b>记忆</b>
-            <small>白盒 CRUD · 落链可查</small>
-          </span>
-        </button>
-        <button className={`item ${view === 'caps' ? 'sel' : ''}`} onClick={() => setView('caps')}>
-          <span className="ico">◆</span>
-          <span>
-            <b>能力库</b>
-            <small>专家/技能/知识包 · 引用注入</small>
-          </span>
-        </button>
-        <button className={`item ${view === 'settings' ? 'sel' : ''}`} onClick={() => setView('settings')}><span className="ico">◐</span><span><b>设置 / 诊断</b><small>doctor · 自定义端点</small></span></button>
-        <button className={`item ${view === 'persona' ? 'sel' : ''}`} onClick={() => setView('persona')}><span className="ico">✦</span><span><b>个性化</b><small>回复风格 · 自定义指令</small></span></button>
-        <button className={`item ${view === 'repowiki' ? 'sel' : ''}`} onClick={() => setView('repowiki')}><span className="ico">⬡</span><span><b>RepoWiki</b><small>仓库文档 · 本地零上传</small></span></button>
-        <button className={`item ${view === 'deploy' ? 'sel' : ''}`} onClick={() => setView('deploy')}><span className="ico">⇩</span><span><b>部署</b><small>版本面 · 发布渠道</small></span></button>
+        <div className="side-nav" data-testid="side-nav">
+          <button className={`item ${view === 'audit' ? 'sel' : ''}`} title="审计流水 — 链校验 · 断链定位 · 取证" onClick={() => setView('audit')}>
+            <span className="ico">≡</span>
+            <span>
+              <b>审计流水</b>
+              <small>链校验 · 断链定位 · 取证</small>
+            </span>
+          </button>
+          <button className={`item ${view === 'dash' ? 'sel' : ''}`} title="仪表盘 — 计量 · 按模型 · turn 明细" onClick={() => setView('dash')}>
+            <span className="ico">▦</span>
+            <span>
+              <b>仪表盘</b>
+              <small>计量 · 按模型 · turn 明细</small>
+            </span>
+          </button>
+          <button className={`item ${view === 'security' ? 'sel' : ''}`} title="安全中心 — 文件规则 · 备份 · 策略" onClick={() => setView('security')}>
+            <span className="ico">⛨</span>
+            <span>
+              <b>安全中心</b>
+              <small>文件规则 · 备份 · 策略</small>
+            </span>
+          </button>
+          <button className={`item ${view === 'memory' ? 'sel' : ''}`} title="记忆 — 白盒 CRUD · 落链可查" onClick={() => setView('memory')}>
+            <span className="ico">❏</span>
+            <span>
+              <b>记忆</b>
+              <small>白盒 CRUD · 落链可查</small>
+            </span>
+          </button>
+          <button className={`item ${view === 'caps' ? 'sel' : ''}`} title="能力库 — 专家/技能/知识包 · 引用注入" onClick={() => setView('caps')}>
+            <span className="ico">◆</span>
+            <span>
+              <b>能力库</b>
+              <small>专家/技能/知识包 · 引用注入</small>
+            </span>
+          </button>
+          <button className={`item ${view === 'settings' ? 'sel' : ''}`} title="设置 / 诊断 — doctor · 自定义端点" onClick={() => setView('settings')}>
+            <span className="ico">◐</span>
+            <span><b>设置 / 诊断</b><small>doctor · 自定义端点</small></span>
+          </button>
+          <button className={`item ${view === 'persona' ? 'sel' : ''}`} title="个性化 — 回复风格 · 自定义指令" onClick={() => setView('persona')}>
+            <span className="ico">✦</span>
+            <span><b>个性化</b><small>回复风格 · 自定义指令</small></span>
+          </button>
+          <button className={`item ${view === 'repowiki' ? 'sel' : ''}`} title="RepoWiki — 仓库文档 · 本地零上传" onClick={() => setView('repowiki')}>
+            <span className="ico">⬡</span>
+            <span><b>RepoWiki</b><small>仓库文档 · 本地零上传</small></span>
+          </button>
+          <button className={`item ${view === 'deploy' ? 'sel' : ''}`} title="部署 — 版本面 · 发布渠道" onClick={() => setView('deploy')}>
+            <span className="ico">⇩</span>
+            <span><b>部署</b><small>版本面 · 发布渠道</small></span>
+          </button>
+        </div>
 
         {/* ── 段二：工作区分组（v0.3-R1：点击展开/收缩，会话嵌套展示在各组下） ── */}
         <div className="sec">
@@ -2018,7 +2628,7 @@ export function App() {
                           <button className="item-main" onClick={() => void openSessionById(w, s.sessionId)}>
                             <span className="ico">◇</span>
                             <span>
-                              <b>{s.title}{s.parentSessionId ? <span className="subagent-badge" title={`子 Agent（父会话 ${s.parentSessionId}——独立链，授权门经父弹窗）`}>子 Agent</span> : null}</b>
+                              <b>{s.title}{draftKeys.has(draftKey(w.id, s.sessionId)) ? <span className="sess-draft" data-testid="sess-draft" title="有未发送的草稿（端侧保存，不落链）">✎ 草稿</span> : null}{s.parentSessionId ? <span className="subagent-badge" title={`子 Agent（父会话 ${s.parentSessionId}——独立链，授权门经父弹窗）`}>子 Agent</span> : null}</b>
                               <small>
                                 {s.sessionId} · {s.eventCount} 事件
                               </small>
@@ -2129,7 +2739,7 @@ export function App() {
         ) : view === 'mcp' ? (
           <McpView selected={selected} />
         ) : view === 'settings' ? (
-          <SettingsView selected={selected} onEndpointChanged={() => setStatus('自定义端点已更新——新会话生效')} />
+          <SettingsView selected={selected} onEndpointChanged={() => setStatus('自定义端点已更新——新会话生效')} onKeybindingsChanged={() => setBindings(readBindings(kvStore()))} />
         ) : view === 'audit' ? (
           <AuditView selected={selected} sessions={sessions} focusSid={auditFocus} onFocused={() => setAuditFocus(null)} />
         ) : view === 'dash' ? (
@@ -2216,6 +2826,85 @@ export function App() {
                 </div>
               )}
               {busy && <span className="live">● turn 进行中</span>}
+              {/* 0.26.0 批 C（C4）：问题地图——各 user 消息摘要（纯派生）；点击按 seq 定位（先扩窗口） */}
+              <div style={{ position: 'relative' }} data-pop-root>
+                <button className="pill" data-testid="question-map" onClick={() => setShowQMap((v) => !v)} title="问题地图：本会话各问摘要（纯派生）——点击跳到该问">
+                  🗺 {questionMap.length} 问 ▾
+                </button>
+                {showQMap && (
+                  <div className="ctx-pop cap-menu">
+                    {questionMap.length === 0 && <div className="empty">本会话还没有提问</div>}
+                    {questionMap.map((q) => (
+                      <button
+                        key={q.seq}
+                        className="mm-pick"
+                        data-testid={`question-map-item-${q.seq}`}
+                        title={q.text}
+                        onClick={() => {
+                          setShowQMap(false)
+                          jumpToSeq(q.seq)
+                        }}
+                      >
+                        <span className="mm-check">{q.index}</span>
+                        <span className="mm-name">{q.summary}</span>
+                        <small className="dim">seq {q.seq}</small>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+              {/* 布局优化：会话级操作（分叉 / 谱系）移到顶栏——输入区只留输入与模型相关控件 */}
+              <button
+                className="pill"
+                data-testid="fork-session-btn"
+                onClick={() => void forkSession()}
+                title="分叉会话（整链复制为新会话——回到起点重新问/换模型重试，原链不动；子会话标题 ⎇ 谱系后缀）"
+              >
+                ⎇ 分叉
+              </button>
+              <button
+                className={`pill${showLineage ? ' on' : ''}`}
+                data-testid="lineage-btn"
+                onClick={() => setShowLineage((v) => !v)}
+                title="分叉谱系（工作区级树——分叉点/子会话数/同父分支对比；D-Z15-1）"
+              >
+                ⎇ 谱系
+              </button>
+              {/* 0.26.0 批 C（ZS-10）：会话切换器（Ctrl+K）——当前工作区会话清单按标题/ID 过滤 */}
+              {showSwitcher && (
+                <div className="ctx-pop cap-menu" data-pop-root data-testid="session-switcher">
+                  <input
+                    className="mm-search"
+                    placeholder="切换会话（标题 / ID）…"
+                    value={switcherQuery}
+                    autoFocus
+                    onChange={(e) => setSwitcherQuery(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape') setShowSwitcher(false)
+                    }}
+                  />
+                  {sessions
+                    .filter((s) => (switcherQuery.trim() ? (s.title + s.sessionId).toLowerCase().includes(switcherQuery.trim().toLowerCase()) : true))
+                    .map((s) => (
+                      <button
+                        key={s.sessionId}
+                        className="mm-pick"
+                        onClick={() => {
+                          setShowSwitcher(false)
+                          if (selected) void openSessionById(selected, s.sessionId)
+                        }}
+                      >
+                        <span className="mm-check">{s.sessionId === openId ? '✓' : ''}</span>
+                        <span className="mm-name">
+                          {s.parentSessionId ? '〔子 Agent〕' : ''}
+                          {s.title}
+                        </span>
+                        <small className="dim">{s.sessionId}</small>
+                      </button>
+                    ))}
+                  {sessions.length === 0 && <div className="empty">当前工作区没有会话</div>}
+                </div>
+              )}
               {openForkPoint && (
                 <div className="forkpoint-line" data-testid="forkpoint-line" role="status">
                   ⎇ 从父会话第 {openForkPoint.upToSeq} 条消息分出（源 {openForkPoint.fromSessionId}——公共历史 = 分叉点之前；父链分叉后仍可写）
@@ -2264,7 +2953,7 @@ export function App() {
                 </div>
                 <div className="ctx-segbar"><i style={{ width: (pct ?? 0) + '%', background: pctColor }} /></div>
                 {contextWindow ? (
-                  <div className="cp-note dim">紧急阈值 78%——超过建议立即压缩（模型菜单「立即压缩」）</div>
+                  <div className="cp-note dim">自动压缩阈值 {COMPACTION_THRESHOLD_PCT}%——回合开始前超过即自动压缩；回合进行中超过建议立即压缩（模型菜单「立即压缩」）</div>
                 ) : (
                   <div className="cp-note dim">D-C5：窗口未声明不显示百分比——模型菜单「上下文窗口声明」选择后启用</div>
                 )}
@@ -2539,42 +3228,71 @@ export function App() {
                     <span className="sp-badge warn">{todoState.todos.filter((t) => t.status === 'in_progress').length} 进行中</span>
                   )}
                   <span className="sp-flex" />
-                  <span className="dim">todo_write #{todoState.seq}</span>
+                  <span className="dim" title={`链上第 ${todoState.seq} 条事件（todo_write 全量覆写——审计页逐条可查）`}>更新于 #{todoState.seq}</span>
                   <span className={`sp-caret${todoOpen ? ' open' : ''}`}>▾</span>
                 </div>
                 {todoOpen && (
-                  <div className="sp-body">
-                    {todoState.todos.map((t, i) => (
-                      <div key={i} className={`sp-row todo-row ${t.status}`}>
-                        <span className={`todo-mark ${t.status}`}>{t.status === 'done' ? '✓' : t.status === 'in_progress' ? '◐' : '○'}</span>
-                        <span className={`sp-task${t.status === 'done' ? ' todo-done-text' : ''}`} title={t.content}>{t.content}</span>
-                        <span className="dim">{t.status === 'done' ? '已完成' : t.status === 'in_progress' ? '进行中' : '待办'}</span>
-                      </div>
-                    ))}
-                  </div>
+                  <>
+                    <div className="sp-body">
+                      {todoState.todos.map((t, i) => (
+                        <div key={i} className={`sp-row todo-row ${t.status}`}>
+                          <span className={`todo-mark ${t.status}`}>{t.status === 'done' ? '✓' : t.status === 'in_progress' ? '◐' : '○'}</span>
+                          <span className={`sp-task${t.status === 'done' ? ' todo-done-text' : ''}`} title={t.content}>{t.content}</span>
+                          <span className="dim">{t.status === 'done' ? '已完成' : t.status === 'in_progress' ? '进行中' : '待办'}</span>
+                        </div>
+                      ))}
+                    </div>
+                    <div className="sp-foot">
+                      待办 = 模型 todo_write 全量覆写（链上最新 toolCall 即真值——历次覆写审计页逐条可查）·
+                      面板为展示投影，隐藏不影响链上事实
+                    </div>
+                  </>
                 )}
-                <div className="sp-foot">
-                  待办 = 模型 todo_write 全量覆写（链上最新 toolCall 即真值——历次覆写审计页逐条可查）·
-                  面板为展示投影，隐藏不影响链上事实
-                </div>
               </div>
             )}
             {/* T-FV-2：任务进程条（原型 summaryPanel 同构——胶囊头 spinner/秒表/N 后台/展开策略三态 +
                 任务行 [bash|子代理] 类型徽标/停止按钮/输出尾部；底注 = 语义口径） */}
-            {(busy || taskRows.length > 0) && (
-              <div className="subagent-panel">
+            {(busy || taskRows.length > 0 || runProgress != null) && (
+              <div className="subagent-panel task-panel" data-testid="task-panel">
                 <div
                   className="sp-head"
                   onClick={() => setTaskPanelOpen(!taskPanelExpanded)}
                   title={taskPanelExpanded ? '收起状态面板' : '展开状态面板'}
                 >
-                  {(busy || activeTaskCount > 0) && <span className="sp-spin" />}
+                  {(busy || activeTaskCount > 0 || runProgress != null) && <span className="sp-spin" />}
                   <b>状态</b>
+                  {/* CR-2（R6 状态面板）：轮次 / 步数 / 预算环（四维预算里最紧的一维；≥80% 琥珀色 = 即将止损） */}
+                  {runProgress && (
+                    <span className="sp-progress" data-testid="run-progress">{progressSummary(runProgress)}</span>
+                  )}
+                  {runProgress && runPct !== null && (
+                    <RunBudgetRing pct={runPct} amber={budgetAmber(runProgress.budget)} />
+                  )}
+                  {/* CR-2（R5 当前活动行）：动词 + 持续时间；单个工具超过 60 秒追加【可停止】（与输入区停止同一入口） */}
+                  {runActivity && (
+                    <span className={`sp-activity${runActivity.stoppable ? ' stoppable' : ''}`} data-testid="run-activity">
+                      {runActivity.text}
+                      {runActivity.stoppable && (
+                        <button
+                          className="mini"
+                          data-testid="activity-stop"
+                          title="这个工具已运行超过 60 秒——停止当前回合（与输入区【停止】同一入口；排队回合暂停）"
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            void stop()
+                          }}
+                        >
+                          可停止
+                        </button>
+                      )}
+                    </span>
+                  )}
                   {busy && turnStartTs != null && <span className="sp-elapsed">{formatDuration(nowTick - turnStartTs)}</span>}
                   {turnQueue.length > 0 && <span className="sp-badge" title={turnQueue.map((q) => q.turnId).join(' → ')}>排队 {turnQueue.length}</span>}
                   {activeTaskCount > 0 && <span className="sp-badge">{activeTaskCount} 后台</span>}
                   {pendings.length > 0 && <span className="sp-badge warn">授权等待 {pendings.length}</span>}
                   {askCards.length > 0 && <span className="sp-badge warn">提问等待 {askCards.length}</span>}
+                  {!busy && activeTaskCount === 0 && taskRows.length > 0 && <span className="dim">{taskRows.length} 项记录</span>}
                   <span className="sp-flex" />
                   <button
                     className="sp-strategy"
@@ -2677,10 +3395,53 @@ export function App() {
                     {taskRows.length === 0 && <div className="dim sp-empty">本轮暂无后台任务——bash_run / 子代理派生后将在此实时呈现</div>}
                   </div>
                 )}
-                <div className="sp-foot">
-                  后台任务 = agent 工具调用：派生 / 汇合 / 终止与 bash 启动 / 退出 / 停止均落审计链 ·
-                  bash 经 M3 授权门（只读模式一律拒）· 子面白名单仅 fs_read · 停止 = 终止信号，子链 / 进程以 aborted 收口
-                </div>
+                {taskPanelExpanded && (
+                  <div className="sp-foot">
+                    后台任务 = agent 工具调用：派生 / 汇合 / 终止与 bash 启动 / 退出 / 停止均落审计链 ·
+                    bash 经 M3 授权门（只读模式一律拒）· 子面白名单仅 fs_read · 停止 = 终止信号，子链 / 进程以 aborted 收口
+                  </div>
+                )}
+              </div>
+            )}
+            {/* 0.26.0 批 C（C3）：会话内查找条——域 = 全量事件（消息正文 + 工具参数与结果）；Enter / Shift+Enter = n / N */}
+            {findOpen && (
+              <div className="find-bar" data-testid="find-bar" role="search">
+                <input
+                  className="mm-search"
+                  autoFocus
+                  placeholder="会话内查找（全量事件：消息正文 + 工具参数与结果）…"
+                  value={findQuery}
+                  onChange={(e) => {
+                    setFindQuery(e.target.value)
+                    setFindIdx(0)
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault()
+                      stepFind(e.shiftKey ? -1 : 1)
+                    } else if (e.key === 'Escape') {
+                      e.preventDefault()
+                      setFindOpen(false)
+                    }
+                  }}
+                />
+                <span className="dim" data-testid="find-count">
+                  {findQuery.trim() === '' ? '' : findHits.length > 0 ? `${findIdx + 1}/${findHits.length}` : '无命中'}
+                </span>
+                <button className="btn" data-testid="find-prev" onClick={() => stepFind(-1)} title="上一个（Shift+Enter）">
+                  ↑
+                </button>
+                <button className="btn" data-testid="find-next" onClick={() => stepFind(1)} title="下一个（Enter）">
+                  ↓
+                </button>
+                <button className="btn" onClick={() => setFindOpen(false)} title="关闭查找（Esc）">
+                  ✕
+                </button>
+                {findHits.length > 0 && findHits[Math.min(findIdx, findHits.length - 1)] && (
+                  <span className="dim find-hit">
+                    {findHits[Math.min(findIdx, findHits.length - 1)]!.label} · {findHits[Math.min(findIdx, findHits.length - 1)]!.snippet}
+                  </span>
+                )}
               </div>
             )}
             <div className="chat-scroll" ref={scrollRef} onScroll={onChatScroll}>
@@ -2694,49 +3455,15 @@ export function App() {
               {/* 0.25.0 批 B：消息流迁 ChatStream（Markdown 气泡 / 工具卡语义 / 分组 / 新内容分隔线 / 流式尾）；
                   秒表经 ChatTickContext——500ms 计时只进秒表组件，不重渲回合段 */}
               <ChatTickContext.Provider value={nowTick}>
-                <ChatStream rows={flowRows} dividerIndex={dividerIndex} stream={stream} showThinking={showThinking} actions={streamActions} pendingAuthz={pendingAuthz} />
+                <RunProgressContext.Provider value={runProgressLive}>
+                <ChatStream rows={flowRows} dividerIndex={dividerIndex} stream={stream} showThinking={showThinking} actions={streamActions} pendingAuthz={pendingAuthz} focus={focus} />
+                </RunProgressContext.Provider>
               </ChatTickContext.Provider>
             </div>
             {!follow.pinned && (
               <button className="jump-latest" data-testid="scroll-to-latest" onClick={jumpToLatest} title="回到链头并恢复自动跟随">
                 ↓ 回到最新{unread > 0 ? `（${unread} 条新内容）` : ''}
               </button>
-            )}
-            {/* T-24/T-25：已引用条 + 已附文件（输入区上方——✕ 撤销 = 补偿事件落链） */}
-            {(activeRefs.length > 0 || attachments.length > 0) && (
-              <div className="ref-chips">
-                {activeRefs.map((id) => (
-                  <span key={id} className="ref-chip" title={capsById.get(id)?.spec.slice(0, 120)}>
-                    ◆ {capsById.get(id)?.name ?? id}
-                    {capsById.get(id)?.status === 'maintain' && <small>（维护中）</small>}
-                    {capsById.get(id)?.status === 'retired' && <small>（已退役）</small>}
-                    <button className="ref-x" onClick={() => void toggleRef(id)} title="撤销引用（remove 补偿事件落链）">
-                      ✕
-                    </button>
-                  </span>
-                ))}
-                {attachments.map((a) => (
-                  <span
-                    key={a.path}
-                    className={`ref-chip att-chip${a.mode === 'path-ref' ? ' att-ref' : ''}`}
-                    title={`${a.path}（${a.mime} · ${a.size}B · ${a.mode === 'fulltext' ? '全文注入' : '路径登记，fs_read 按需读取'}）· 点击打开文件查看器`}
-                    onClick={() => openFileViewer(a.path, 'attach')}
-                  >
-                    📎 {a.path.split(/[\\/]/).pop()}
-                    {a.mode === 'path-ref' && <small>（按需读取）</small>}
-                    <button
-                      className="ref-x"
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        void detachFile(a.path)
-                      }}
-                      title="撤销附件（file/attach-remove 补偿事件落链）"
-                    >
-                      ✕
-                    </button>
-                  </span>
-                ))}
-              </div>
             )}
             {/* 0.24.0（ZS-1）：发送前确认条——队列处于暂停态时新消息的去向由用户定（入队并继续 / 先处置队列）。
                 不做静默续跑（用户刚停止过）、不做静默清空（排队消息是用户发的——作废只能显式撤回） */}
@@ -2753,35 +3480,116 @@ export function App() {
               </div>
             )}
             {/* ── S5：输入区右下聚类 [上下文圆环][模型][发送]（原型 v0.5 同构，弹层向上） ── */}
-            <div className="chat-input">
-              <input
+            <div
+              className={`chat-input${dragOver ? ' drag-over' : ''}`}
+              onDragOver={(e) => {
+                e.preventDefault() // 不放行 = 浏览器直接打开文件
+                if (!dragOver) setDragOver(true)
+              }}
+              onDragLeave={() => setDragOver(false)}
+              onDrop={(e) => {
+                e.preventDefault()
+                setDragOver(false)
+                void attachDropped(filesFromList(e.dataTransfer?.files ?? null))
+              }}
+            >
+              {/* 0.26.0 批 C（C5）：斜杠命令菜单——输入以 / 开头且无空格才武装；↑↓ 选、Enter 执行 */}
+              {slashOpen && (
+                <div className="ctx-pop slash-menu ctx-up" data-testid="slash-menu" role="listbox">
+                  {slashCmds.map((c, i) => {
+                    const blocked = c.id === 'compact' && !compactAvail.compactable
+                    return (
+                      <button
+                        key={c.id}
+                        className={`mm-pick${i === slashIdx ? ' sel' : ''}${blocked ? ' slash-blocked' : ''}`}
+                        data-testid={`slash-item-${c.id}`}
+                        aria-disabled={blocked ? 'true' : undefined}
+                        title={blocked ? `${compactAvail.reason}——仍可执行，由内核 fail-visible 兜底说明` : undefined}
+                        onMouseEnter={() => setSlashIdx(i)}
+                        onClick={() => runSlash(c)}
+                      >
+                        <span className="mm-name">
+                          <code className="mono">/{c.id}</code> {c.label}
+                          {blocked && <small className="slash-blocked-tag">（不可用）</small>}
+                        </span>
+                        <small className="dim">{blocked ? compactAvail.reason : c.hint}</small>
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
+              {/* T-24/T-25：已引用条 + 已附文件——并入输入卡顶部（与输入框同属一个拖拽面；✕ 撤销 = 补偿事件落链） */}
+              {(activeRefs.length > 0 || attachments.length > 0) && (
+                <div className="ref-chips">
+                  {activeRefs.map((id) => (
+                    <span key={id} className="ref-chip" title={capsById.get(id)?.spec.slice(0, 120)}>
+                      ◆ {capsById.get(id)?.name ?? id}
+                      {capsById.get(id)?.status === 'maintain' && <small>（维护中）</small>}
+                      {capsById.get(id)?.status === 'retired' && <small>（已退役）</small>}
+                      <button className="ref-x" onClick={() => void toggleRef(id)} title="撤销引用（remove 补偿事件落链）">
+                        ✕
+                      </button>
+                    </span>
+                  ))}
+                  {attachments.map((a) => (
+                    <span
+                      key={a.path}
+                      className={`ref-chip att-chip${a.mode === 'path-ref' ? ' att-ref' : ''}`}
+                      title={`${a.path}（${a.mime} · ${a.size}B · ${a.mode === 'fulltext' ? '全文注入' : '路径登记，fs_read 按需读取'}）· 点击打开文件查看器`}
+                      onClick={() => openFileViewer(a.path, 'attach')}
+                    >
+                      📎 {a.path.split(/[\\/]/).pop()}
+                      {a.mode === 'path-ref' && <small>（按需读取）</small>}
+                      <button
+                        className="ref-x"
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          void detachFile(a.path)
+                        }}
+                        title="撤销附件（file/attach-remove 补偿事件落链）"
+                      >
+                        ✕
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+              <textarea
+                ref={composerRef}
+                rows={1}
+                title="Enter 发送 · Shift+Enter 换行 · @ 引用技能 · / 命令 · 可拖入文件"
                 placeholder={
                   queueBanner.paused
-                    ? '队列已暂停——发送的新消息将排在其后（发送时可选择「入队并继续」）…'
+                    ? '队列已暂停——发送的新消息将排在其后…'
                     : busy
-                      ? '引导发出：当前 turn 收口后按落链序续跑（不打断）…'
-                      : '给 Agent 布置任务…（Enter 发送 · @ 引用技能）'
+                      ? '引导发出：当前 turn 收口后按落链序续跑…'
+                      : '给 Agent 布置任务…'
                 }
                 value={input}
                 onChange={(e) => onInputChange(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && input.trim()) {
-                    if (showCapMenu && mentionArmed) {
-                      closeCapMenu() // @ 触发态 Enter = 收菜单剥离触发串（不把 @query 发进消息）
-                      return
-                    }
-                    void send()
-                  }
+                onKeyDown={onComposerKeyDown}
+                onCompositionStart={() => {
+                  composingRef.current = true
+                }}
+                onCompositionEnd={() => {
+                  composingRef.current = false
+                }}
+                onPaste={(e) => {
+                  const files = e.clipboardData?.files
+                  if (!files || files.length === 0) return // 纯文本粘贴照常
+                  e.preventDefault()
+                  void attachDropped(filesFromList(files))
                 }}
               />
-              <div className="input-cluster">
-                {openId && (
-                  <div className="cluster-item">
-                    <button className="pill" onClick={() => void attachFiles()} title="添加附件（文本类 ≤200KB 全文注入；其余路径登记——fs_read 按需读取走授权门）">
-                      📎 附件{attachments.length > 0 ? ` · ${attachments.length}` : ''}
-                    </button>
-                  </div>
-                )}
+              <div className="composer-bar">
+                <div className="input-tools">
+                  {openId && (
+                    <div className="cluster-item">
+                      <button className="pill" onClick={() => void attachFiles()} title="添加附件（文本类 ≤200KB 全文注入；其余路径登记——fs_read 按需读取走授权门）">
+                        📎 附件{attachments.length > 0 ? ` · ${attachments.length}` : ''}
+                      </button>
+                    </div>
+                  )}
                 {openId && (
                   <div className="cluster-item" style={{ position: 'relative' }} data-pop-root>
                     <button
@@ -2854,30 +3662,8 @@ export function App() {
                     </button>
                   </div>
                 )}
-                {openId && (
-                  <div className="cluster-item">
-                    <button
-                      className="pill"
-                      data-testid="fork-session-btn"
-                      onClick={() => void forkSession()}
-                      title="分叉会话（整链复制为新会话——回到起点重新问/换模型重试，原链不动；子会话标题 ⎇ 谱系后缀）"
-                    >
-                      ⎇ 分叉
-                    </button>
-                  </div>
-                )}
-                {openId && (
-                  <div className="cluster-item">
-                    <button
-                      className={`pill${showLineage ? ' on' : ''}`}
-                      data-testid="lineage-btn"
-                      onClick={() => setShowLineage((v) => !v)}
-                      title="分叉谱系（工作区级树——分叉点/子会话数/同父分支对比；D-Z15-1）"
-                    >
-                      ⎇ 谱系
-                    </button>
-                  </div>
-                )}
+                </div>
+                <div className="input-cluster">
                 <div className="cluster-item" data-pop-root>
                   <button
                     className={`pill ctx-chip${pct != null && pct > 92 ? ' hot' : ''}`}
@@ -2888,7 +3674,7 @@ export function App() {
                     }}
                     title={
                       contextWindow
-                        ? `上下文容量 ${Math.round(pct ?? 0)}%——最近请求 ${fmtTok(lastUsed)} / 窗口 ${Math.round(contextWindow / 1000)}k · 紧急阈值 78%（点击看明细）`
+                        ? `上下文容量 ${Math.round(pct ?? 0)}%——最近请求 ${fmtTok(lastUsed)} / 窗口 ${Math.round(contextWindow / 1000)}k · 自动压缩阈值 ${COMPACTION_THRESHOLD_PCT}%（点击看明细）`
                         : `上下文用量 ${fmtTok(lastUsed)}（窗口未声明——声明后显示百分比，D-C5；点击看明细）`
                     }
                   >
@@ -3022,6 +3808,7 @@ export function App() {
                     发送
                   </button>
                 )}
+                </div>
               </div>
             </div>
           </section>

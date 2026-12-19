@@ -11,6 +11,8 @@
  *  - bash_run 工具即刻返回（后台任务已启动），退出事实随 `bash/exit` 叙事后到——`bgExit`。
  */
 
+import type { CheckpointFact, ContFact, RunHead } from './run-progress.ts'
+
 /** bash/exit 叙事投影（后台任务退出事实） */
 export interface BashExitFact {
   /** bash/exit 叙事的链 seq */
@@ -55,6 +57,16 @@ export interface ToolCard {
   bgExit?: BashExitFact
 }
 
+/** 0.26.0 批 D（P1）：压缩叙事分隔条事实（payload 取数；老链缺字段为 null，展示层退化旧文案） */
+export interface CompactFact {
+  turns: number | null
+  events: number | null
+  upTo: number | null
+  summary: string
+  /** CR-5b（内核 1.29 K-2）：回合内压缩（mode='in-turn'）——按步保护；缺省压缩 / 老链无此键 */
+  inTurn?: { turnId: string; compactedSteps: number | null }
+}
+
 /** 0.24.0（ZS-3）：失败块动作钮数据源（仅 error 收口行——继续 / 重发为新回合 / 复制成因） */
 export interface FailActions {
   retry: { turnId: string; seq: number; text: string }
@@ -62,7 +74,22 @@ export interface FailActions {
 }
 
 export type ChatItem =
-  | { kind: 'msg'; seq: number; role: 'user' | 'agent'; text: string; pending?: boolean; turnId?: string; retracted?: boolean }
+  | {
+      kind: 'msg'
+      seq: number
+      role: 'user' | 'agent'
+      text: string
+      pending?: boolean
+      turnId?: string
+      retracted?: boolean
+      /**
+       * CR-2（设计 §6.11 R2）：续轮 user 事件（meta.source = continuation）——渲染为 Run 段内细分隔线，不出
+       * 用户气泡、不进问题地图。旧链续段无 meta → 无此键，照常出气泡。
+       */
+      cont?: ContFact
+      /** CR-2（R1）：多轮 Run 的段头——挂在 Run 首轮首条 user 行上；实时值取运行时快照 */
+      runHead?: RunHead
+    }
   | { kind: 'tool'; seq: number; card: ToolCard }
   | {
       kind: 'line'
@@ -78,6 +105,10 @@ export type ChatItem =
        * 并入所在工具段、随组折叠。人工 / 超时 / 拒绝的决策行不带标——留在段外照常可见（也照常打断相邻性）。
        */
       autoAuthz?: true
+      /** 0.26.0 批 D（P1）：历史压缩叙事行——可展开分隔条（端侧展开态，不落链） */
+      compact?: CompactFact
+      /** CR-2（R3）：检查点行 / Run 收口行的事实（CR-1 形态叙事；旧叙事无此键走旧文案） */
+      checkpoint?: CheckpointFact
     }
   /** 思考块（开关 ON 态——按响应轮分段；durationMs = 本轮耗时，null = 不可得） */
   | { kind: 'think'; seq: number; turnId: string; text: string; chars: number; blocks: number; durationMs: number | null }

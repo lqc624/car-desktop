@@ -1,0 +1,1162 @@
+[
+  {
+    "id": "M01 轮次预算边界 >= → >",
+    "file": "src/host-core/continuation-run.ts",
+    "find": "if (b.rounds.used >= b.rounds.max) return stop('budget-rounds', reason)",
+    "replace": "if (b.rounds.used > b.rounds.max) return stop('budget-rounds', reason)",
+    "count": 1,
+    "specs": [
+      "zb34-continuation-run.spec.ts"
+    ],
+    "pattern": "zb34-4",
+    "targets": [
+      "zb34-4"
+    ],
+    "desc": "第 2 轮收口后（2 ≥ 2）应止损"
+  },
+  {
+    "id": "M02 步数预算边界 >= → >",
+    "file": "src/host-core/continuation-run.ts",
+    "find": "if (b.steps.used >= b.steps.max) return stop('budget-steps', reason)",
+    "replace": "if (b.steps.used > b.steps.max) return stop('budget-steps', reason)",
+    "count": 1,
+    "specs": [
+      "zb34-continuation-run.spec.ts"
+    ],
+    "pattern": "zb34-4",
+    "targets": [
+      "zb34-4"
+    ],
+    "desc": "8 步 ≥ 8 应止损"
+  },
+  {
+    "id": "M03 墙钟预算边界 >= → >",
+    "file": "src/host-core/continuation-run.ts",
+    "find": "if (b.wallClock.used >= b.wallClock.max) return stop('budget-wall-clock', reason)",
+    "replace": "if (b.wallClock.used > b.wallClock.max) return stop('budget-wall-clock', reason)",
+    "count": 1,
+    "specs": [
+      "zb34-continuation-run.spec.ts"
+    ],
+    "pattern": "zb34-4",
+    "targets": [
+      "zb34-4"
+    ],
+    "desc": "恰触达即止损"
+  },
+  {
+    "id": "M04 请求预算边界 >= → >",
+    "file": "src/host-core/continuation-run.ts",
+    "find": "if (b.requests.used >= b.requests.max) return stop('budget-requests', reason)",
+    "replace": "if (b.requests.used > b.requests.max) return stop('budget-requests', reason)",
+    "count": 1,
+    "specs": [
+      "zb34-continuation-run.spec.ts"
+    ],
+    "pattern": "zb34-4",
+    "targets": [
+      "zb34-4"
+    ],
+    "desc": "80 请求 ≥ 80 应止损"
+  },
+  {
+    "id": "M05 多维触达的取先顺序（轮次 → 步数）对调",
+    "file": "src/host-core/continuation-run.ts",
+    "find": "  if (b.rounds.used >= b.rounds.max) return stop('budget-rounds', reason)\n  if (b.steps.used >= b.steps.max) return stop('budget-steps', reason)\n",
+    "replace": "  if (b.steps.used >= b.steps.max) return stop('budget-steps', reason)\n  if (b.rounds.used >= b.rounds.max) return stop('budget-rounds', reason)\n",
+    "count": 1,
+    "specs": [
+      "zb34-continuation-run.spec.ts"
+    ],
+    "pattern": "zb34-4",
+    "targets": [
+      "zb34-4"
+    ],
+    "desc": "同时触达时原因码应为 budget-rounds"
+  },
+  {
+    "id": "M06 无进展阈值 >= → >",
+    "file": "src/host-core/continuation-run.ts",
+    "find": "if (run.stall >= settings.stallCheckpoints) return stop('no-progress', reason)",
+    "replace": "if (run.stall > settings.stallCheckpoints) return stop('no-progress', reason)",
+    "count": 1,
+    "specs": [
+      "zb34-continuation-run.spec.ts"
+    ],
+    "pattern": "zb34-5",
+    "targets": [
+      "zb34-5"
+    ],
+    "desc": "连续 3 个检查点无进展应止损"
+  },
+  {
+    "id": "M07 无进展漏数最后一个开区间",
+    "file": "src/host-core/continuation-run.ts",
+    "find": "for (let j = checkpoints.length; j >= 0; j--) {",
+    "replace": "for (let j = checkpoints.length - 1; j >= 0; j--) {",
+    "count": 1,
+    "specs": [
+      "zb34-continuation-run.spec.ts"
+    ],
+    "pattern": "zb34-5",
+    "targets": [
+      "zb34-5"
+    ],
+    "desc": "上一检查点 → 当前 这一段没有进展也要计入"
+  },
+  {
+    "id": "M08 非写类成功调用也算写进展",
+    "file": "src/host-core/continuation-run.ts",
+    "find": "if (WRITE_TOOLS.has(tool) && !written.has(key)) { written.add(key); out.writes++; progress = true }",
+    "replace": "if (!written.has(key)) { written.add(key); out.writes++; progress = true }",
+    "count": 1,
+    "specs": [
+      "zb34-continuation-run.spec.ts"
+    ],
+    "pattern": "zb34-5",
+    "targets": [
+      "zb34-5"
+    ],
+    "desc": "重复的只读调用不算进展"
+  },
+  {
+    "id": "M09 todo 完成数增加不算进展",
+    "file": "src/host-core/continuation-run.ts",
+    "find": "if (view.done > todoDone) progress = true",
+    "replace": "if (view.done > todoDone && false) progress = true",
+    "count": 1,
+    "specs": [
+      "zb34-continuation-run.spec.ts"
+    ],
+    "pattern": "zb34-5",
+    "targets": [
+      "zb34-5"
+    ],
+    "desc": "待办推进把连击清零"
+  },
+  {
+    "id": "M10 首见成功签名不算进展",
+    "file": "src/host-core/continuation-run.ts",
+    "find": "if (!seen.has(sig)) { seen.add(sig); progress = true }",
+    "replace": "if (!seen.has(sig)) { seen.add(sig) }",
+    "count": 1,
+    "specs": [
+      "zb34-continuation-run.spec.ts"
+    ],
+    "pattern": "zb34-5",
+    "targets": [
+      "zb34-5"
+    ],
+    "desc": "本 Run 首次出现的签名 = 有进展"
+  },
+  {
+    "id": "M11 todo_write 签名含参数（改措辞算进展）",
+    "file": "src/host-core/continuation-run.ts",
+    "find": "if (tool === 'todo_write') return tool",
+    "replace": "if (tool === 'todo_write' && false) return tool",
+    "count": 1,
+    "specs": [
+      "zb34-continuation-run.spec.ts"
+    ],
+    "pattern": "zb34-5",
+    "targets": [
+      "zb34-5"
+    ],
+    "desc": "todo_write 只改措辞 = 无进展"
+  },
+  {
+    "id": "M12 子代理完成不算进展",
+    "file": "src/host-core/continuation-run.ts",
+    "find": "    if (e.kind === 'system' && payloadOf(e)['type'] === 'subagent/join' && payloadOf(e)['reason'] === 'completed') {\n      out.successCalls.push({ seq: e.seq, progress: true })",
+    "replace": "    if (e.kind === 'system' && payloadOf(e)['type'] === 'subagent/join' && payloadOf(e)['reason'] === 'completed') {\n      out.successCalls.push({ seq: e.seq, progress: false })",
+    "count": 1,
+    "specs": [
+      "zb34-continuation-run.spec.ts"
+    ],
+    "pattern": "zb34-5",
+    "targets": [
+      "zb34-5"
+    ],
+    "desc": "子代理回合完成 = 有进展"
+  },
+  {
+    "id": "M13 拒绝熔断边界 >= → >",
+    "file": "src/host-core/continuation-run.ts",
+    "find": "settings.denyBudget > 0 && run.denies >= settings.denyBudget",
+    "replace": "settings.denyBudget > 0 && run.denies > settings.denyBudget",
+    "count": 1,
+    "specs": [
+      "zb34-continuation-run.spec.ts"
+    ],
+    "pattern": "zb34-6",
+    "targets": [
+      "zb34-6"
+    ],
+    "desc": "累计 5 次被拒应止损"
+  },
+  {
+    "id": "M14 Q-CR7：输出截断当可续成因（回退到裁决前）",
+    "file": "src/host-core/continuation-run.ts",
+    "find": "  if (close.reason === 'aborted' || close.reason === 'blocked' || close.stage === 'prepare' || close.reason === 'max-tokens') return notContinuable()\n\n  let reason: ContinuationReason\n  let forcedCompaction = false\n  let backoffMs = 0\n  if (close.reason === 'error' && close.detail === 'max-steps') {",
+    "replace": "  if (close.reason === 'aborted' || close.reason === 'blocked' || close.stage === 'prepare') return notContinuable()\n\n  let reason: ContinuationReason\n  let forcedCompaction = false\n  let backoffMs = 0\n  if ((close.reason === 'error' && close.detail === 'max-steps') || close.reason === 'max-tokens') {",
+    "count": 1,
+    "specs": [
+      "zb34-continuation-run.spec.ts"
+    ],
+    "pattern": "zb34-7",
+    "targets": [
+      "zb34-7"
+    ],
+    "desc": "max-tokens 第 1 轮静默收尾、续轮中途 stopped"
+  },
+  {
+    "id": "M15 续轮中途被停止不带 user-stopped",
+    "file": "src/host-core/continuation-run.ts",
+    "find": "close.reason === 'aborted' ? stop('user-stopped', null) : stop(null, null)",
+    "replace": "stop(null, null)",
+    "count": 1,
+    "specs": [
+      "zb34-continuation-run.spec.ts"
+    ],
+    "pattern": "zb34-7|zb34-13",
+    "targets": [
+      "zb34-7",
+      "zb34-13"
+    ],
+    "desc": "用户停止单列原因码"
+  },
+  {
+    "id": "M16 用户回合不可续也落 stopped（不再静默收尾）",
+    "file": "src/host-core/continuation-run.ts",
+    "find": "const notContinuable = (): Verdict => (!inRun ? { kind: 'finish' } : ",
+    "replace": "const notContinuable = (): Verdict => (!inRun ? stop(null, null) : ",
+    "count": 1,
+    "specs": [
+      "zb34-continuation-run.spec.ts"
+    ],
+    "pattern": "zb34-7",
+    "targets": [
+      "zb34-7"
+    ],
+    "desc": "第 1 轮不可续 = 静默收尾"
+  },
+  {
+    "id": "M17 白名单外的 error 也自动重试",
+    "file": "src/host-core/continuation-run.ts",
+    "find": "      backoffMs = run.retries === 0 ? 2000 : 8000\n    } else {\n      return notContinuable()\n    }",
+    "replace": "      backoffMs = run.retries === 0 ? 2000 : 8000\n    } else {\n      reason = 'retryable-failure'\n    }",
+    "count": 1,
+    "specs": [
+      "zb34-continuation-run.spec.ts"
+    ],
+    "pattern": "zb34-7|zb34-8",
+    "targets": [
+      "zb34-7",
+      "zb34-8"
+    ],
+    "desc": "白名单为空时任何 error 都不自动续"
+  },
+  {
+    "id": "M18 重试名额边界 >= → >",
+    "file": "src/host-core/continuation-run.ts",
+    "find": "if (run.retries >= settings.maxRetries) return stop('retry-exhausted', reason)",
+    "replace": "if (run.retries > settings.maxRetries) return stop('retry-exhausted', reason)",
+    "count": 1,
+    "specs": [
+      "zb34-continuation-run.spec.ts"
+    ],
+    "pattern": "zb34-8|zb34-9",
+    "targets": [
+      "zb34-8",
+      "zb34-9"
+    ],
+    "desc": "至多 2 次；第 3 次止损"
+  },
+  {
+    "id": "M19 重试退避时长归零",
+    "file": "src/host-core/continuation-run.ts",
+    "find": "backoffMs = run.retries === 0 ? 2000 : 8000",
+    "replace": "backoffMs = 0",
+    "count": 1,
+    "specs": [
+      "zb34-continuation-run.spec.ts"
+    ],
+    "pattern": "zb34-8|zb34-19",
+    "targets": [
+      "zb34-8",
+      "zb34-19"
+    ],
+    "desc": "首次 2 秒、再次 8 秒"
+  },
+  {
+    "id": "M20 超窗降级不做强制压缩",
+    "file": "src/host-core/continuation-run.ts",
+    "find": "{ reason = 'context-limit'; forcedCompaction = true }",
+    "replace": "{ reason = 'context-limit'; forcedCompaction = false }",
+    "count": 1,
+    "specs": [
+      "zb34-continuation-run.spec.ts"
+    ],
+    "pattern": "zb34-9|zb34-18",
+    "targets": [
+      "zb34-9",
+      "zb34-18"
+    ],
+    "desc": "续轮前先压缩"
+  },
+  {
+    "id": "M21 连续执行关闭不生效",
+    "file": "src/host-core/continuation-run.ts",
+    "find": "if (settings.mode === 'off') return stop('continuation-off', reason)",
+    "replace": "if (settings.mode === 'off' && false) return stop('continuation-off', reason)",
+    "count": 1,
+    "specs": [
+      "zb34-continuation-run.spec.ts"
+    ],
+    "pattern": "zb34-10|zb34-14",
+    "targets": [
+      "zb34-10",
+      "zb34-14"
+    ],
+    "desc": "off 档撞限即停"
+  },
+  {
+    "id": "M22 续轮整轮没动工具、待办未完成不止损",
+    "file": "src/host-core/continuation-run.ts",
+    "find": "else return inRun && todoLeft ? stop(null, 'incomplete-todos') : { kind: 'finish' }",
+    "replace": "else return { kind: 'finish' }",
+    "count": 1,
+    "specs": [
+      "zb34-continuation-run.spec.ts"
+    ],
+    "pattern": "zb34-20",
+    "targets": [
+      "zb34-20"
+    ],
+    "desc": "只说不做 = 止损"
+  },
+  {
+    "id": "M23 续轮提示词不以「[自动续跑」开头",
+    "file": "src/host-core/continuation-run.ts",
+    "find": "const head = retry ? `[自动续跑 · 重试]` : `[自动续跑 · 第 ${round} 轮]`",
+    "replace": "const head = retry ? `自动续跑 · 重试]` : `自动续跑 · 第 ${round} 轮]`",
+    "count": 1,
+    "specs": [
+      "zb34-continuation-run.spec.ts"
+    ],
+    "pattern": "zb34-11|zb34-12",
+    "targets": [
+      "zb34-11",
+      "zb34-12"
+    ],
+    "desc": "e2e mock 网关按前缀识别续轮"
+  },
+  {
+    "id": "M24 步数不取 turnEnd.meta.usage.requests",
+    "file": "src/host-core/continuation-run.ts",
+    "find": "if (u && typeof u['requests'] === 'number') return num(u['requests'])",
+    "replace": "if (u && typeof u['requests'] === 'number' && false) return num(u['requests'])",
+    "count": 1,
+    "specs": [
+      "zb34-continuation-run.spec.ts"
+    ],
+    "pattern": "zb34-3",
+    "targets": [
+      "zb34-3"
+    ],
+    "desc": "内核聚合的请求数即步数"
+  },
+  {
+    "id": "M25 摘要请求的用量也计一步",
+    "file": "src/host-core/continuation-run.ts",
+    "find": "if (e.kind !== 'usage' || e.turnId !== turnId || payloadOf(e)['purpose'] === 'compaction') continue",
+    "replace": "if (e.kind !== 'usage' || e.turnId !== turnId) continue",
+    "count": 1,
+    "specs": [
+      "zb34-continuation-run.spec.ts"
+    ],
+    "pattern": "zb34-3",
+    "targets": [
+      "zb34-3"
+    ],
+    "desc": "摘要请求不算步"
+  },
+  {
+    "id": "M26 续轮轮号不加一",
+    "file": "src/host-core/continuation-run.ts",
+    "find": "const round = run.round + 1",
+    "replace": "const round = run.round",
+    "count": 1,
+    "specs": [
+      "zb34-continuation-run.spec.ts"
+    ],
+    "pattern": "zb34-12",
+    "targets": [
+      "zb34-12"
+    ],
+    "desc": "即将执行的轮号"
+  },
+  {
+    "id": "M27 runId 取成末轮",
+    "file": "src/host-core/continuation-run.ts",
+    "find": "runId: rounds[0]!, round: rounds.length, rounds,",
+    "replace": "runId: rounds[rounds.length - 1]!, round: rounds.length, rounds,",
+    "count": 1,
+    "specs": [
+      "zb34-continuation-run.spec.ts"
+    ],
+    "pattern": "zb34-2|zb34-12",
+    "targets": [
+      "zb34-2",
+      "zb34-12"
+    ],
+    "desc": "runId = Run 首轮"
+  },
+  {
+    "id": "M28 错误 slug 不容忍「Error: 」名前缀",
+    "file": "src/host-core/continuation.ts",
+    "find": "/^(?:[A-Za-z]*Error: )?(CAR-E-[A-Z0-9-]+):/",
+    "replace": "/^(CAR-E-[A-Z0-9-]+):/",
+    "count": 1,
+    "specs": [
+      "zb34-continuation-run.spec.ts"
+    ],
+    "pattern": "zb34-8",
+    "targets": [
+      "zb34-8"
+    ],
+    "desc": "内核对普通 Error 落的 detail 带「Error: 」前缀"
+  },
+  {
+    "id": "M29 自动重试上限不封顶",
+    "file": "src/host-core/continuation-run.ts",
+    "find": "maxRetries: positiveInt(r['maxRetries'], d.maxRetries, 3),",
+    "replace": "maxRetries: positiveInt(r['maxRetries'], d.maxRetries),",
+    "count": 1,
+    "specs": [
+      "zb34-continuation-run.spec.ts"
+    ],
+    "pattern": "zb34-1",
+    "targets": [
+      "zb34-1"
+    ],
+    "desc": "99 → 缺省 2"
+  },
+  {
+    "id": "M30 缺省检查点间隔 32 → 64",
+    "file": "src/host-core/continuation-run.ts",
+    "find": "maxRequests: 256, checkpointEverySteps: 32 },",
+    "replace": "maxRequests: 256, checkpointEverySteps: 64 },",
+    "count": 1,
+    "specs": [
+      "zb34-continuation-run.spec.ts"
+    ],
+    "pattern": "zb34-1",
+    "targets": [
+      "zb34-1"
+    ],
+    "desc": "出厂档"
+  },
+  {
+    "id": "M31 缺省档 mode auto → off",
+    "file": "src/host-core/continuation-run.ts",
+    "find": "    mode: 'auto',\n    budget: { maxRounds: 16,",
+    "replace": "    mode: 'off',\n    budget: { maxRounds: 16,",
+    "count": 1,
+    "specs": [
+      "zb34-continuation-run.spec.ts"
+    ],
+    "pattern": "zb34-1|zb34-16",
+    "targets": [
+      "zb34-1",
+      "zb34-16"
+    ],
+    "desc": "缺省自动续轮"
+  },
+  {
+    "id": "M32 检查点间隔不传给内核步数上限",
+    "file": "src/host-core/session-handle.ts",
+    "find": "maxSteps: settings.budget.checkpointEverySteps } as const",
+    "replace": "maxSteps: 32 } as const",
+    "count": 1,
+    "specs": [
+      "zb34-continuation-run.spec.ts"
+    ],
+    "pattern": "zb34-12",
+    "targets": [
+      "zb34-12"
+    ],
+    "desc": "checkpointEverySteps 即 preset.maxSteps"
+  },
+  {
+    "id": "M33 续轮裁决不执行",
+    "file": "src/host-core/session-handle.ts",
+    "find": "        if (verdict?.kind === 'continue') {\r\n          this.scheduleRound(verdict)",
+    "replace": "        if (verdict?.kind === 'continue' && false) {\r\n          this.scheduleRound(verdict)",
+    "count": 1,
+    "specs": [
+      "zb34-continuation-run.spec.ts"
+    ],
+    "pattern": "zb34-12",
+    "targets": [
+      "zb34-12"
+    ],
+    "desc": "continue → 排入下一轮"
+  },
+  {
+    "id": "M34 止损裁决不落叙事",
+    "file": "src/host-core/session-handle.ts",
+    "find": "        } else if (verdict?.kind === 'stop') {\r\n          this.stopRun(verdict)",
+    "replace": "        } else if (verdict?.kind === 'stop' && false) {\r\n          this.stopRun(verdict)",
+    "count": 1,
+    "specs": [
+      "zb34-continuation-run.spec.ts"
+    ],
+    "pattern": "zb34-12|zb34-13|zb34-14",
+    "targets": [
+      "zb34-12",
+      "zb34-13",
+      "zb34-14"
+    ],
+    "desc": "stop → stopped 叙事"
+  },
+  {
+    "id": "M35 裁决续轮后仍因 error 暂停队列（回退修复）",
+    "file": "src/host-core/session-handle.ts",
+    "find": "close?.detail !== 'max-steps' && verdict?.kind !== 'continue' && pendingSteerTurns(this.log).length > 0",
+    "replace": "close?.detail !== 'max-steps' && pendingSteerTurns(this.log).length > 0",
+    "count": 1,
+    "specs": [
+      "zb34-continuation-run.spec.ts",
+      "zb28-queue-pause-retract.spec.ts"
+    ],
+    "pattern": "zb34-18|zb34-21|zb34-22|ZS-1d",
+    "targets": [
+      "zb34-21",
+      "zb34-22"
+    ],
+    "controls": [
+      "ZS-1d 内核 error 收口同样暂停队列",
+      "ZS-1d′"
+    ],
+    "desc": "重试轮排在队首须立即执行；ZS-1d（内核 error 仍暂停）保持绿"
+  },
+  {
+    "id": "M36 退避到期后不起泵",
+    "file": "src/host-core/session-handle.ts",
+    "find": "      if (!this.busy && !this.queuePaused) void this.pump()\r\n    }, verdict.backoffMs)",
+    "replace": "    }, verdict.backoffMs)",
+    "count": 1,
+    "specs": [
+      "zb34-continuation-run.spec.ts"
+    ],
+    "pattern": "zb34-19",
+    "targets": [
+      "zb34-19"
+    ],
+    "desc": "退避期间没有泵在跑——到期须起泵"
+  },
+  {
+    "id": "M37 退避等待中的重试轮不可停止",
+    "file": "src/host-core/session-handle.ts",
+    "find": "    if (pending && (expectedTurnId === undefined || expectedTurnId === pending.verdict.sourceTurnId)) {",
+    "replace": "    if (pending && false) {",
+    "count": 1,
+    "specs": [
+      "zb34-continuation-run.spec.ts"
+    ],
+    "pattern": "zb34-19",
+    "targets": [
+      "zb34-19"
+    ],
+    "desc": "T16：停止终结重试轮"
+  },
+  {
+    "id": "M38 停止退避重试轮的原因码错",
+    "file": "src/host-core/session-handle.ts",
+    "find": "...pending.verdict, kind: 'stop', code: 'user-stopped', message: '已按你的停止指令结束',",
+    "replace": "...pending.verdict, kind: 'stop', code: 'retry-exhausted', message: '已按你的停止指令结束',",
+    "count": 1,
+    "specs": [
+      "zb34-continuation-run.spec.ts"
+    ],
+    "pattern": "zb34-19",
+    "targets": [
+      "zb34-19"
+    ],
+    "desc": "用户停止单列原因码"
+  },
+  {
+    "id": "M39 用户新消息不让退避重试轮让位",
+    "file": "src/host-core/session-handle.ts",
+    "find": "    this.withdrawPendingRetry() // CR-1：退避等待中的重试轮给用户新消息让位（尚未落链，无需撤回）\r\n",
+    "replace": "",
+    "count": 1,
+    "specs": [
+      "zb34-continuation-run.spec.ts"
+    ],
+    "pattern": "zb34-19",
+    "targets": [
+      "zb34-19"
+    ],
+    "desc": "人类优先第三形态"
+  },
+  {
+    "id": "M40 让位叙事的 cause 写错",
+    "file": "src/host-core/session-handle.ts",
+    "find": "      continuationTurnId: null,\r\n      reason: v.reason,\r\n      cause: 'human-first',",
+    "replace": "      continuationTurnId: null,\r\n      reason: v.reason,\r\n      cause: 'user-first',",
+    "count": 1,
+    "specs": [
+      "zb34-continuation-run.spec.ts"
+    ],
+    "pattern": "zb34-19",
+    "targets": [
+      "zb34-19"
+    ],
+    "desc": "cause = human-first"
+  },
+  {
+    "id": "M41 强制压缩失败不止损",
+    "file": "src/host-core/session-handle.ts",
+    "find": "if (verdict.forcedCompaction && !this.shrinkContextForRetry()) {",
+    "replace": "if (verdict.forcedCompaction && !this.shrinkContextForRetry() && false) {",
+    "count": 1,
+    "specs": [
+      "zb34-continuation-run.spec.ts"
+    ],
+    "pattern": "zb34-18",
+    "targets": [
+      "zb34-18"
+    ],
+    "desc": "无可折叠历史 → retry-exhausted"
+  },
+  {
+    "id": "M42 已排队的自动续段不给用户新消息让位",
+    "file": "src/host-core/session-handle.ts",
+    "find": "      this.yieldQueuedContinuations(steerId) // 人类优先（Q-CR3）：排在它前面、尚未开跑的自动续段让位\r\n",
+    "replace": "",
+    "count": 1,
+    "specs": [
+      "zb33-agent-continuation.spec.ts"
+    ],
+    "pattern": "人类优先",
+    "targets": [
+      "人类优先：已排队未开跑",
+      "人类优先：队列暂停"
+    ],
+    "desc": "Q-CR3"
+  },
+  {
+    "id": "M43 让位撤回叙事不带 Run 标识",
+    "file": "src/host-core/session-handle.ts",
+    "find": "        runId: auto.runId,\r\n        round: auto.round,\r\n        sourceTurnId: auto.sourceTurnId,\r\n        continuationTurnId: t.turnId,",
+    "replace": "        continuationTurnId: t.turnId,",
+    "count": 1,
+    "specs": [
+      "zb33-agent-continuation.spec.ts"
+    ],
+    "pattern": "人类优先：已排队未开跑",
+    "targets": [
+      "人类优先：已排队未开跑"
+    ],
+    "desc": "撤回叙事带 runId / 轮号 / 源回合"
+  },
+  {
+    "id": "M44 续轮 user 事件的来源标记写错",
+    "file": "src/host-core/session-handle.ts",
+    "find": "      source: 'continuation', runId: verdict.runId, round: verdict.round, reason: verdict.reason,\r\n    })\r\n    this.queuedIntents.set(continuationId, false)",
+    "replace": "      source: 'auto', runId: verdict.runId, round: verdict.round, reason: verdict.reason,\r\n    })\r\n    this.queuedIntents.set(continuationId, false)",
+    "count": 1,
+    "specs": [
+      "zb34-continuation-run.spec.ts"
+    ],
+    "pattern": "zb34-12|zb34-14",
+    "targets": [
+      "zb34-12"
+    ],
+    "desc": "meta.source 让渲染层区分续轮与人的消息"
+  },
+  {
+    "id": "M45 预约叙事不带 progress / budget",
+    "file": "src/host-core/session-handle.ts",
+    "find": "      progress: verdict.progress,\r\n      budget: verdict.budget,\r\n    })\r\n    // 续轮 user 事件",
+    "replace": "    })\r\n    // 续轮 user 事件",
+    "count": 1,
+    "specs": [
+      "zb34-continuation-run.spec.ts"
+    ],
+    "pattern": "zb34-12",
+    "targets": [
+      "zb34-12"
+    ],
+    "desc": "进度事实本体在链"
+  },
+  {
+    "id": "M46 压力事实不判陈旧（压缩前的用量仍触发）",
+    "file": "src/host-core/turnCompact.ts",
+    "find": "  if (fact.seq <= lastShrinkSeq(events)) return null\n",
+    "replace": "",
+    "count": 1,
+    "specs": [
+      "zb35-in-turn-compaction.spec.ts"
+    ],
+    "pattern": "zb35-1",
+    "targets": [
+      "zb35-1"
+    ],
+    "desc": "用量早于上一次瘦身 = 陈旧"
+  },
+  {
+    "id": "M47 同一条用量重复处理",
+    "file": "src/host-core/turnCompact.ts",
+    "find": "  if (handledSeq !== undefined && fact.seq === handledSeq) return null\n",
+    "replace": "",
+    "count": 1,
+    "specs": [
+      "zb35-in-turn-compaction.spec.ts"
+    ],
+    "pattern": "zb35-1",
+    "targets": [
+      "zb35-1"
+    ],
+    "desc": "同一条用量事实只处理一次"
+  },
+  {
+    "id": "M48 触发线边界 >= → >",
+    "file": "src/host-core/turnCompact.ts",
+    "find": "return fact.total >= thresholdTokens ? fact.seq : null",
+    "replace": "return fact.total > thresholdTokens ? fact.seq : null",
+    "count": 1,
+    "specs": [
+      "zb35-in-turn-compaction.spec.ts"
+    ],
+    "pattern": "zb35-1",
+    "targets": [
+      "zb35-1"
+    ],
+    "desc": "达到 80% 即触发"
+  },
+  {
+    "id": "M49 摘要请求的用量计入压力事实",
+    "file": "src/host-core/turnCompact.ts",
+    "find": "if (p['purpose'] === 'compaction') continue",
+    "replace": "if (false) continue",
+    "count": 1,
+    "specs": [
+      "zb35-in-turn-compaction.spec.ts"
+    ],
+    "pattern": "zb35-1",
+    "targets": [
+      "zb35-1"
+    ],
+    "desc": "压缩之后不会立刻再触发"
+  },
+  {
+    "id": "M50 修剪不算瘦身",
+    "file": "src/host-core/turnCompact.ts",
+    "find": "    if (e.kind === 'system' && ((e.payload ?? null) as { type?: unknown } | null)?.type === 'tool/prune') last = e.seq\n",
+    "replace": "",
+    "count": 1,
+    "specs": [
+      "zb35-in-turn-compaction.spec.ts"
+    ],
+    "pattern": "zb35-1",
+    "targets": [
+      "zb35-1"
+    ],
+    "desc": "修剪之后的用量报告才是真实结果"
+  },
+  {
+    "id": "M51 缺省触发比例 80% → 78%",
+    "file": "src/shared/compaction-policy.ts",
+    "find": "export const COMPACTION_THRESHOLD_RATIO = 0.8",
+    "replace": "export const COMPACTION_THRESHOLD_RATIO = 0.78",
+    "count": 1,
+    "specs": [
+      "zb35-in-turn-compaction.spec.ts",
+      "k5-compaction-token.spec.ts"
+    ],
+    "pattern": "zb35-2|k5-7",
+    "targets": [
+      "zb35-2",
+      "k5-7"
+    ],
+    "desc": "2026-12-19 用户裁决：80%"
+  },
+  {
+    "id": "M52 配置的比例不生效",
+    "file": "src/shared/compaction-policy.ts",
+    "find": "    ? Math.floor(windowTokens * effectiveThresholdRatio(configuredRatio))",
+    "replace": "    ? Math.floor(windowTokens * COMPACTION_THRESHOLD_RATIO)",
+    "count": 1,
+    "specs": [
+      "zb35-in-turn-compaction.spec.ts"
+    ],
+    "pattern": "zb35-2",
+    "targets": [
+      "zb35-2"
+    ],
+    "desc": "Q-CR11：thresholdRatio 压过缺省"
+  },
+  {
+    "id": "M53 窗口缺失也给出阈值",
+    "file": "src/shared/compaction-policy.ts",
+    "find": "    ? Math.floor(windowTokens * effectiveThresholdRatio(configuredRatio))\n    : null",
+    "replace": "    ? Math.floor(windowTokens * effectiveThresholdRatio(configuredRatio))\n    : 0",
+    "count": 1,
+    "specs": [
+      "zb35-in-turn-compaction.spec.ts"
+    ],
+    "pattern": "zb35-2",
+    "targets": [
+      "zb35-2"
+    ],
+    "desc": "窗口未知 = 没有比例线（禁估算）"
+  },
+  {
+    "id": "M54 宿主不读配置的比例",
+    "file": "src/host-core/session-handle.ts",
+    "find": "defaultCompactionThreshold(this.sessionWindow ?? this.contextWindow, ratio)",
+    "replace": "defaultCompactionThreshold(this.sessionWindow ?? this.contextWindow)",
+    "count": 1,
+    "specs": [
+      "zb35-in-turn-compaction.spec.ts"
+    ],
+    "pattern": "zb35-6",
+    "targets": [
+      "zb35-6"
+    ],
+    "desc": "装配读 thresholdRatio"
+  },
+  {
+    "id": "M55 展示事实不识别回合内压缩",
+    "file": "src/renderer/compact-view.ts",
+    "find": "const inTurn = p?.['mode'] === 'in-turn' && typeof p['turnId'] === 'string'",
+    "replace": "const inTurn = false",
+    "count": 1,
+    "specs": [
+      "zb35-in-turn-compaction.spec.ts"
+    ],
+    "pattern": "zb35-3",
+    "targets": [
+      "zb35-3"
+    ],
+    "desc": "mode=in-turn 且带回合号"
+  },
+  {
+    "id": "M56 回合内压缩分隔条文案错",
+    "file": "src/renderer/compact-view.ts",
+    "find": "      ? `回合内压缩：折叠前 ${fact.inTurn.compactedSteps} 步（本回合的用户原话与最近几步保留原文）`",
+    "replace": "      ? `历史已压缩：折叠前 ${fact.inTurn.compactedSteps} 步`",
+    "count": 1,
+    "specs": [
+      "zb35-in-turn-compaction.spec.ts"
+    ],
+    "pattern": "zb35-3",
+    "targets": [
+      "zb35-3"
+    ],
+    "desc": "「回合内压缩：折叠前 N 步」"
+  },
+  {
+    "id": "M57 步前钩子不随 runTurn 传入",
+    "file": "src/host-core/session-handle.ts",
+    "find": "      beforeStep: () => this.beforeStepCheck(turnId),\r\n",
+    "replace": "",
+    "count": 1,
+    "specs": [
+      "zb35-in-turn-compaction.spec.ts"
+    ],
+    "pattern": "zb35-5",
+    "targets": [
+      "zb35-5"
+    ],
+    "desc": "静态门：检查点排在请求快照之前"
+  },
+  {
+    "id": "M58 超窗恢复回调不随 runTurn 传入",
+    "file": "src/host-core/session-handle.ts",
+    "find": "      recover: (err: unknown) => this.recoverFromContextLimit(turnId, err),\r\n",
+    "replace": "",
+    "count": 1,
+    "specs": [
+      "zb35-in-turn-compaction.spec.ts"
+    ],
+    "pattern": "zb35-5",
+    "targets": [
+      "zb35-5"
+    ],
+    "desc": "静态门：K-4 恢复回调"
+  },
+  {
+    "id": "M59 修剪叙事不上屏",
+    "file": "src/renderer/App.tsx",
+    "find": "          items.push({ seq: e.seq, kind: 'line', tone: 'dim', text: `已精简 ${String(p['count'] ?? '?')} 条超长工具结果（原文留在链上；需要全文时模型可重新调用）` })",
+    "replace": "          void 0",
+    "count": 1,
+    "specs": [
+      "zb35-in-turn-compaction.spec.ts"
+    ],
+    "pattern": "zb35-5",
+    "targets": [
+      "zb35-5"
+    ],
+    "desc": "「已精简 N 条工具结果」"
+  },
+  {
+    "id": "M60 跳过叙事不上屏",
+    "file": "src/renderer/App.tsx",
+    "find": "          items.push({ seq: e.seq, kind: 'line', tone: 'dim', text: `回合内压缩未执行：${String(p['reason'] ?? '原因未记录')}（回合照常继续）` })",
+    "replace": "          void 0",
+    "count": 1,
+    "specs": [
+      "zb35-in-turn-compaction.spec.ts"
+    ],
+    "pattern": "zb35-5",
+    "targets": [
+      "zb35-5"
+    ],
+    "desc": "灰色说明行"
+  },
+  {
+    "id": "M61 关闭档止损行文案改掉",
+    "file": "src/renderer/App.tsx",
+    "find": "          ? '连续执行已关闭'\n",
+    "replace": "          ? '连续执行已停'\n",
+    "count": 1,
+    "specs": [
+      "zb34-continuation-run.spec.ts"
+    ],
+    "pattern": "zb34-17",
+    "targets": [
+      "zb34-17"
+    ],
+    "desc": "止损行按原因码说话"
+  },
+  {
+    "id": "M62 预算止损行不提预算",
+    "file": "src/renderer/App.tsx",
+    "find": "          : code.startsWith('budget-') ? '自动续跑已停止（预算触达）' : '自动续跑已停止'",
+    "replace": "          : '自动续跑已停止'",
+    "count": 1,
+    "specs": [
+      "zb34-continuation-run.spec.ts"
+    ],
+    "pattern": "zb34-17",
+    "targets": [
+      "zb34-17"
+    ],
+    "desc": "止损行说明预算触达"
+  },
+  {
+    "id": "M63 设置页的写入不落到存储",
+    "file": "src/renderer/views/SettingsView.tsx",
+    "find": "      setCont(await window.car.continuationSettingsSet(patch))",
+    "replace": "      setCont(await window.car.continuationSettingsGet())",
+    "count": 1,
+    "specs": [
+      "zb34-continuation-run.spec.ts"
+    ],
+    "pattern": "zb34-17",
+    "targets": [
+      "zb34-17"
+    ],
+    "desc": "设置经 IPC 写入"
+  },
+  {
+    "id": "M64 用户消息不截断",
+    "file": "src/host-core/turnCheckpoint.ts",
+    "find": "return `【用户·${t}】${clip(textOf(e.payload), 3000)}`",
+    "replace": "return `【用户·${t}】${textOf(e.payload)}`",
+    "count": 1,
+    "specs": [
+      "zb36-checkpoint-summary.spec.ts"
+    ],
+    "pattern": "zb36-1",
+    "targets": [
+      "zb36-1"
+    ],
+    "desc": "逐事件截断"
+  },
+  {
+    "id": "M65 不进记录的事件也渲染",
+    "file": "src/host-core/turnCheckpoint.ts",
+    "find": "    default:\n      return null",
+    "replace": "    default:\n      return `【${e.kind}】${textOf(e.payload)}`",
+    "count": 1,
+    "specs": [
+      "zb36-checkpoint-summary.spec.ts"
+    ],
+    "pattern": "zb36-1",
+    "targets": [
+      "zb36-1"
+    ],
+    "desc": "usage / 叙事 / thinking / 前序摘要不进记录"
+  },
+  {
+    "id": "M66 执行记录总量不封顶",
+    "file": "src/host-core/turnCheckpoint.ts",
+    "find": "  if (full.length <= budget) return full\n",
+    "replace": "",
+    "count": 1,
+    "specs": [
+      "zb36-checkpoint-summary.spec.ts"
+    ],
+    "pattern": "zb36-2",
+    "targets": [
+      "zb36-2"
+    ],
+    "desc": "输入有界"
+  },
+  {
+    "id": "M67 超封顶时丢掉结尾",
+    "file": "src/host-core/turnCheckpoint.ts",
+    "find": "while (j >= i && tail.length + lines[j]!.length + 1 <= tailBudget) {",
+    "replace": "while (j >= i && false) {",
+    "count": 1,
+    "specs": [
+      "zb36-checkpoint-summary.spec.ts"
+    ],
+    "pattern": "zb36-2",
+    "targets": [
+      "zb36-2"
+    ],
+    "desc": "结尾 = 最近的工作"
+  },
+  {
+    "id": "M68 提示词缺一节",
+    "file": "src/host-core/turnCheckpoint.ts",
+    "find": "    `八节：${CHECKPOINT_SECTIONS.join('、')}`,",
+    "replace": "    `八节：${CHECKPOINT_SECTIONS.slice(1).join('、')}`,",
+    "count": 1,
+    "specs": [
+      "zb36-checkpoint-summary.spec.ts"
+    ],
+    "pattern": "zb36-3",
+    "targets": [
+      "zb36-3"
+    ],
+    "desc": "固定八节"
+  },
+  {
+    "id": "M69 提示词不写折叠事实",
+    "file": "src/host-core/turnCheckpoint.ts",
+    "find": "    `本次折叠：回合 ${meta.turnId} 的前 ${meta.foldedSteps} 步，共 ${meta.foldedEvents} 条记录。`,",
+    "replace": "    `本次折叠：回合 ${meta.turnId}。`,",
+    "count": 1,
+    "specs": [
+      "zb36-checkpoint-summary.spec.ts"
+    ],
+    "pattern": "zb36-3",
+    "targets": [
+      "zb36-3"
+    ],
+    "desc": "折叠步数与记录数进提示词"
+  },
+  {
+    "id": "M70 空白产出也算有效摘要",
+    "file": "src/host-core/turnCheckpoint.ts",
+    "find": "  if (!t) return null\n",
+    "replace": "  if (false) return null\n",
+    "count": 1,
+    "specs": [
+      "zb36-checkpoint-summary.spec.ts"
+    ],
+    "pattern": "zb36-4",
+    "targets": [
+      "zb36-4"
+    ],
+    "desc": "空白 = 无效 → 退回"
+  },
+  {
+    "id": "M71 未成原因不区分超时",
+    "file": "src/host-core/turnCheckpoint.ts",
+    "find": "  if (!outcome || outcome.reason === 'timeout') return",
+    "replace": "  if (!outcome) return",
+    "count": 1,
+    "specs": [
+      "zb36-checkpoint-summary.spec.ts"
+    ],
+    "pattern": "zb36-4",
+    "targets": [
+      "zb36-4"
+    ],
+    "desc": "超时单列"
+  },
+  {
+    "id": "M72 已修剪的结果不留尾段",
+    "file": "src/host-core/turnCheckpoint.ts",
+    "find": "…（中段已省略，原长 ${r.length} 字符）…${r.slice(-600)}`",
+    "replace": "…（中段已省略，原长 ${r.length} 字符）…${r.slice(0, 600)}`",
+    "count": 1,
+    "specs": [
+      "zb36-checkpoint-summary.spec.ts"
+    ],
+    "pattern": "zb36-1",
+    "targets": [
+      "zb36-1"
+    ],
+    "desc": "错误信息常在结尾"
+  },
+  {
+    "id": "M73 错误结果当成功结果渲染",
+    "file": "src/host-core/turnCheckpoint.ts",
+    "find": "      if (p['error'] !== undefined) return `【工具结果·${t}】错误：${clip(textOf(p['error']), 1200)}`\n",
+    "replace": "",
+    "count": 1,
+    "specs": [
+      "zb36-checkpoint-summary.spec.ts"
+    ],
+    "pattern": "zb36-1",
+    "targets": [
+      "zb36-1"
+    ],
+    "desc": "工具错误单列"
+  },
+  {
+    "id": "M74 步前钩子恒让出（同步路径也返回 Promise）",
+    "file": "src/host-core/session-handle.ts",
+    "find": "return typeof compacted === 'boolean' ? undefined : compacted.then(() => undefined)",
+    "replace": "return Promise.resolve(compacted).then(() => undefined)",
+    "count": 1,
+    "specs": [
+      "zb36-checkpoint-summary.spec.ts"
+    ],
+    "pattern": "zb36-5",
+    "targets": [
+      "zb36-5"
+    ],
+    "desc": "宿主首个请求时序不变"
+  },
+  {
+    "id": "M75 摘要未成也注入（空摘要顶掉确定性摘要）",
+    "file": "src/host-core/session-handle.ts",
+    "find": "...(text ? { summarize: () => text } : {})",
+    "replace": "summarize: () => text ?? ''",
+    "count": 1,
+    "specs": [
+      "zb36-checkpoint-summary.spec.ts"
+    ],
+    "pattern": "zb36-5",
+    "targets": [
+      "zb36-5"
+    ],
+    "desc": "未成 = 内核确定性摘要"
+  },
+  {
+    "id": "M76 service 摘要通道恒缺席",
+    "file": "src/host-core/service.ts",
+    "find": "if (!runtime || opts.modelFnOverride) return undefined",
+    "replace": "if (true) return undefined",
+    "count": 1,
+    "specs": [
+      "zb36-checkpoint-summary.spec.ts"
+    ],
+    "pattern": "zb36-5",
+    "targets": [
+      "zb36-5"
+    ],
+    "desc": "模型已装配即注入通道"
+  }
+]

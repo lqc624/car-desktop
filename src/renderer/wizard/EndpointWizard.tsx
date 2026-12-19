@@ -1,6 +1,7 @@
 import { useCallback, useRef, useState } from 'react'
 import type { EndpointListDTO } from '../../shared/ipc-contract'
 import { assertWizardText, createWizardTrace, wizardAnswerTraceText, wizardValidateStep, type WizardStepSpec, type WizardTraceLog } from '../../shared/wizard'
+import { COMPACTION_THRESHOLD_PCT } from '../../shared/compaction-policy'
 import { WizardPlanReview, WizardQuestion, WizardTraceView } from './wizard-ui'
 
 /**
@@ -56,7 +57,7 @@ function buildSteps(): WizardStepSpec[] {
     {
       id: 'windowK',
       prompt: '声明上下文窗口 k 吗？（可选）',
-      why: '声明后武装压缩阈值 floor(k×0.78)；不声明 = 禁估算不武装（滑窗口径网关建议声明网关口径等效窗口）',
+      why: `声明后武装压缩阈值 floor(k×1000×${COMPACTION_THRESHOLD_PCT}%)；不声明 = 禁估算不武装（滑窗口径网关建议声明网关口径等效窗口）`,
       recommended: '',
       optional: true,
       input: 'text',

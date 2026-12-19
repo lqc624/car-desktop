@@ -31,6 +31,7 @@ import {
   type WorkspaceInfo,
 } from '../shared/ipc-contract.ts'
 import { IMAGE_PREVIEW_MAX_BYTES, classifyPreviewFile, imageMimeOf } from '../shared/file-preview.ts'
+import { COMPACTION_THRESHOLD_PCT, COMPACTION_THRESHOLD_RATIO, defaultCompactionThreshold, effectiveThresholdRatio } from '../shared/compaction-policy.ts'
 import { memoryPressureOf, EVOLVE_AUTO_PCT, EVOLVE_REVIEW_TIMEOUT_MS, type EvolutionCandidate } from '../shared/memory-evolution.ts'
 import { buildEvolvePrompt, parseEvolveResponse } from './memoryEvolve.ts'
 import {
@@ -77,6 +78,8 @@ import { listCapabilities, writeCapability, editCapability, deleteCapability, lo
 import { skillMdToCapability } from './skill-import.ts'
 import { warmCarConfig, loadCarConfig, mergeLlmConfig, type LlmAdapter, type RoutingDecision } from '@lqc123qwe/car-runtime'
 import { retractDoctorRow } from './turnRetract.ts'
+import { inTurnDoctorRow } from './turnCompact.ts'
+import type { CheckpointRequest } from './turnCheckpoint.ts'
 import { MODEL_META, resolveModelMeta } from './modelMeta.ts'
 import { runDoctor, summarizeRecentFailures, summarizeRecentSettlements, summarizeChainDiskRecon, type TurnEndLite, type DoctorRow } from './doctor.ts'
 import { collectChainDiskReconAcross } from './reconciliation.ts'
@@ -88,6 +91,7 @@ import { createFileSecurityStore } from './fileSecurityStore.ts'
 import { createCommandSecurityEngine, type CommandSecurityEngine } from './commandSecurity.ts'
 import { createCommandSecurityStore } from './commandSecurityStore.ts'
 import { createSecuritySettingsStore, type SessionPolicy } from './securitySettingsStore.ts'
+import { createContinuationStore } from './continuation-run.ts'
 import { createPersonalizationStore } from './personalizationStore.ts'
 import { createUserProfileStore } from './userProfileStore.ts'
 import { buildDisciplineText } from '../shared/userProfile.ts'
@@ -182,6 +186,8 @@ export function createHostService(opts: HostServiceOptions): HostService {
   const commandSecurity: CommandSecurityEngine = createCommandSecurityEngine(commandSecurityStore)
   // 安全中心设置 + 自动备份（S3-S3）：默认策略 / 备份开关与配额（backup 配置闭包即时读设置）
   const securitySettings = createSecuritySettingsStore(opts.userDataDir)
+  // CR-1（0.26.0）：连续执行设置（Run 预算等——每次检查点现读，设置变更对下一个检查点即生效）
+  const continuationStore = createContinuationStore(opts.userDataDir)
   // T-MP：个性化设置（端侧偏好——不进审计链；会话创建时快照注入）
   const personalizationStore = createPersonalizationStore(opts.userDataDir)
   // WB-2：用户级画像（userData 级 = 跨工作区；显式开关出厂关 + 预算 fail-visible——会话创建时快照注入）
@@ -1045,6 +1051,8 @@ export function createHostService(opts: HostServiceOptions): HostService {
       // 批 B（S-03）：提问收口显式推送 + 运行时快照（修订号递增；无活句柄 = 静默跳过）
       emitQuestionResolved: (p) => emit(IpcPushTopic.QuestionResolved, p),
       onRuntimeChange: () => emitRuntimeFor(sessionId),
+      // CR-2（设计 §6.10）：进度变更——回合执行期间逐事件的运行时快照（与 onRuntimeChange 同出口、同修订序）
+      onProgressChange: () => emitRuntimeFor(sessionId),
       pendingAuthzFor: (sid) => pendingAuthzCardsFor(sid),
       // 批 B（S-04）：宿主代次（main 拉起时经 env 注入——0 = 未注入）
       hostEpoch: opts.hostEpoch ?? 0,
@@ -1072,6 +1080,8 @@ export function createHostService(opts: HostServiceOptions): HostService {
       loadCapabilities: () => listCapabilities(workspaceRoot).entries,
       // T-ME：回合收口 = 宿主空闲点（auto 进化检查）
       onTurnClosed: () => onTurnClosedFor(workspaceId, sessionId),
+      // CR-1：连续执行设置读取面（每次检查点现读）
+      continuationSettings: () => continuationStore.get(),
       // T-MP：个性化设置面（创建时快照——store.state 闭包即时读）
       personalization: () => personalizationStore.state(),
       // WB-2：用户级画像面（创建时快照——store.state 闭包即时读；显式开关出厂关）
@@ -1115,6 +1125,41 @@ export function createHostService(opts: HostServiceOptions): HostService {
   /** 0.23.0（S-02）：子链人审取消竞速胜出后的注册表终结（条目移除 + 墓碑——迟到响应 alreadySettled） */
   function cancelAuthzWaiter(requestId: string): void {
     settleAuthzWaiter(requestId, { response: 'cancelled' })
+  }
+
+  /**
+   * CR-5c / Q-CR9（设计 §13.9）：回合内压缩的检查点摘要请求通道——旁路直调会话模型（一次性内存 SessionLog：
+   * 投影不污染会话链、用量不进压力事实；工具面空；usage 提取禁估算）。与主模型同一个 runtime（压缩时不重装配）；
+   * runtime 缺席 / 测试覆盖（modelFnOverride）= undefined → 句柄只用内核的确定性摘要。
+   */
+  function checkpointRequestFor(workspaceId: string, sessionId: string, runtime: HostRuntime | null): CheckpointRequest | undefined {
+    if (!runtime || opts.modelFnOverride) return undefined
+    return async (prompt, signal) => {
+      const handle = handles.get(key(workspaceId, sessionId))
+      const log = new SessionLog('checkpoint-' + Date.now().toString(36))
+      const model = createChatModelFn({
+        runtime,
+        log,
+        signal,
+        currentTurnId: () => 'compaction',
+        currentModel: () => handle?.sessionModel ?? '',
+        toolDefs: [],
+      })
+      // chatStep 消息投影 = log 上本 turnId 的事件——提示词以 user 事件先行落一次性 log
+      log.append('user', 'user', 'compaction', prompt)
+      const step = await model()
+      if (step.stopReason !== 'stop' || !step.text || !step.text.trim()) {
+        return { text: null, reason: step.stopReason === 'error' ? 'failed' : 'empty', detail: `stopReason=${step.stopReason}` }
+      }
+      const u = (log.events.find((e) => e.kind === 'usage')?.payload ?? {}) as Record<string, unknown>
+      const num = (k: string): number | undefined => (typeof u[k] === 'number' ? (u[k] as number) : undefined)
+      const cacheRead = num('cacheRead')
+      const cacheCreation = num('cacheCreation')
+      const usage = typeof u['input'] === 'number' && typeof u['output'] === 'number'
+        ? { input: u['input'] as number, output: u['output'] as number, ...(cacheRead !== undefined ? { cacheRead } : {}), ...(cacheCreation !== undefined ? { cacheCreation } : {}) }
+        : undefined
+      return { text: step.text, ...(usage ? { usage } : {}) }
+    }
   }
 
   /** 模型回调装配（session:create 与跨运行续写共用——modelFnOverride 优先，生产走 createChatModelFn） */
@@ -1363,7 +1408,7 @@ export function createHostService(opts: HostServiceOptions): HostService {
         workspaceRoot: root,
         configModel: runtime?.llm.model ?? null,
         modelError,
-        deps: { ...depsFor(workspaceId, sessionId, root, contextWindow), extraTools, mcpToolUrl, compactionCfg: runtime?.compaction },
+        deps: { ...depsFor(workspaceId, sessionId, root, contextWindow), extraTools, mcpToolUrl, compactionCfg: runtime?.compaction, checkpointRequest: checkpointRequestFor(workspaceId, sessionId, runtime) },
       },
       loaded.log,
     )
@@ -1490,13 +1535,17 @@ export function createHostService(opts: HostServiceOptions): HostService {
           // 键在场 = 内核语义）；窗口真值 = 端点锚点声明（会话内 model/set 可覆盖，doctor 只显端点面）。
           // 滑窗口径网关（商汤 usage ≈ 真实 40%）提示声明网关口径窗口——禁估算红线：内核不做系数修正。
           (() => {
-            const compCfg = (llm as { compaction?: { enabled?: boolean; thresholdTokens?: number } }).compaction
+            const compCfg = (llm as { compaction?: { enabled?: boolean; thresholdTokens?: number; thresholdRatio?: unknown } }).compaction
             const compEnabled = compCfg === undefined ? true : compCfg.enabled === true
             const anchorWin = endpoint?.models?.[0]?.contextWindow ?? null
             if (compCfg?.thresholdTokens != null) return { label: '压缩武装', ok: true, detail: `thresholdTokens=${compCfg.thresholdTokens}（car.config 显式——单一事实源压过缺省）` }
             if (!compEnabled) return { label: '压缩武装', ok: true, detail: '关闭（llm.compaction.enabled=false）' }
+            // CR-5a（Q-CR11）：生效比例 = car.config llm.compaction.thresholdRatio（合法值）压过缺省 80%
+            const ratio = effectiveThresholdRatio(compCfg?.thresholdRatio)
+            const pct = Math.round(ratio * 100)
+            const ratioNote = ratio === COMPACTION_THRESHOLD_RATIO ? `${pct}%` : `${pct}%（thresholdRatio=${ratio} 压过缺省 ${COMPACTION_THRESHOLD_PCT}%）`
             return anchorWin
-              ? { label: '压缩武装', ok: true, detail: `token 阈值 ${Math.floor(anchorWin * 0.78)}（端点声明 ${Math.round(anchorWin / 1000)}k × 0.78；滑窗口径网关建议声明网关口径等效窗口）` }
+              ? { label: '压缩武装', ok: true, detail: `token 阈值 ${defaultCompactionThreshold(anchorWin, compCfg?.thresholdRatio)}（端点声明 ${Math.round(anchorWin / 1000)}k × ${ratioNote}；滑窗口径网关建议声明网关口径等效窗口）` }
               : { label: '压缩武装', ok: false, detail: '未武装（锚点模型无窗口声明——禁估算；端点面板补窗口 k 或 car.config 显式 thresholdTokens）' }
           })(),
           ...(failureRow ? [failureRow] : []),
@@ -1504,6 +1553,8 @@ export function createHostService(opts: HostServiceOptions): HostService {
           ...(reconRow ? [reconRow] : []),
           // 0.24.0（ZS-2）：排队消息撤回在位性——钉旧内核（< 1.27.6）= 红行如实陈述（禁静默可用）
           retractDoctorRow(),
+          // 0.26.0 CR-5b/c：回合内压缩在位性——钉旧内核（< 1.29）= 红行如实陈述（步前检查不生效、超窗仍以 error 收口）
+          inTurnDoctorRow(),
         ]
         return { rows }
       }
@@ -1560,7 +1611,7 @@ export function createHostService(opts: HostServiceOptions): HostService {
           workspaceRoot: root,
           configModel: runtime?.llm.model ?? null,
           modelError,
-          deps: { ...depsFor(workspaceId, sessionId, root, contextWindow), extraTools, mcpToolUrl, compactionCfg: runtime?.compaction },
+          deps: { ...depsFor(workspaceId, sessionId, root, contextWindow), extraTools, mcpToolUrl, compactionCfg: runtime?.compaction, checkpointRequest: checkpointRequestFor(workspaceId, sessionId, runtime) },
         })
         // S5（D-S5-1）：routing/decide 落链出口回填（先于任何请求——未回填期无决策丢失面）
         wireRoutingSink(routingSink, handle)
@@ -2121,6 +2172,23 @@ export function createHostService(opts: HostServiceOptions): HostService {
         return securitySettings.get()
       case IpcChannel.SecuritySettingsSet:
         return securitySettings.set(p['patch'])
+      // —— CR-1：连续执行设置（校验 fail-visible；非法值不静默回缺省） ——
+      case IpcChannel.ContinuationSettingsGet:
+        return continuationStore.get()
+      case IpcChannel.ContinuationSettingsSet: {
+        const patch = (p['patch'] ?? {}) as Record<string, unknown>
+        if (patch['mode'] !== undefined && patch['mode'] !== 'auto' && patch['mode'] !== 'off') {
+          throw new Error(`CAR-E-DESKTOP: 非法连续执行模式（${String(patch['mode'])}）——仅 auto/off`)
+        }
+        const budget = (patch['budget'] ?? {}) as Record<string, unknown>
+        const nums: Record<string, unknown> = { ...budget, stallCheckpoints: patch['stallCheckpoints'], denyBudget: patch['denyBudget'], maxRetries: patch['maxRetries'] }
+        for (const [k, v] of Object.entries(nums)) {
+          if (v !== undefined && !(typeof v === 'number' && Number.isInteger(v) && v > 0)) {
+            throw new Error(`CAR-E-DESKTOP: 连续执行设置 ${k} 必须是正整数（收到 ${String(v)}）`)
+          }
+        }
+        return continuationStore.set(patch as Parameters<typeof continuationStore.set>[0])
+      }
       case IpcChannel.SessionSetPolicy: {
         const handle = requireAliveHandle(requireString(p.workspaceId, 'workspaceId'), requireString(p.sessionId, 'sessionId'))
         const policy = requireString(p.policy, 'policy')

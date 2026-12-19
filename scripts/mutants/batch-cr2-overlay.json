@@ -1,0 +1,20 @@
+[
+  {
+    "id": "O01 旁路摘要期间不登记活动（行为）",
+    "file": "src/host-core/session-handle.ts",
+    "find": "      this.sideWork = { label: SIDE_WORK_COMPACTION, since: Date.now() }",
+    "replace": "      this.sideWork = null",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-21 旁路摘要请求进行中|zb37-15 runClosing",
+    "targets": [
+      "zb37-21 旁路摘要请求进行中"
+    ],
+    "controls": [
+      "zb37-15 runClosing"
+    ],
+    "desc": "压缩上下文不上活动行 → zb37-21（需内核 ≥ 1.29）必红"
+  }
+]

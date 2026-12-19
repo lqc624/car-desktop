@@ -15,6 +15,7 @@
  * 渲染提示面纪律（1.19.0 延续）：不落链、不持久；屏面文字的事实本体仍是落链事件。
  */
 import type { ChatItem, FailActions, LineItem, MsgItem, ThinkItem, ToolCard, ToolItem } from './chat-items.ts'
+import type { CheckpointFact } from './run-progress.ts'
 // 相对导入带 .ts 后缀：本模块被 node（--experimental-transform-types）直接装载做行为测试——运行时导入无后缀解析不了
 import { toolCategory, toolNeedsAttention, type ToolCategory } from './tool-rows.ts'
 
@@ -80,6 +81,12 @@ export interface ItemRow {
   item: ChatItem
 }
 
+/** CR-2（R8）：工具组所属的 Run 与轮号——多轮 Run 的各轮工具段带同一 Run 标识（组头标「第 N 轮」） */
+export interface RunSeg {
+  runId: string
+  round: number
+}
+
 export interface GroupRow {
   kind: 'group'
   /** 段首卡的链 seq（稳定键） */
@@ -98,6 +105,8 @@ export interface GroupRow {
   userApproved: boolean
   /** 所属回合 = 运行回合（运行时快照 activeTurnId；与 card.running 同源） */
   turnActive: boolean
+  /** 所属 Run 与轮号（多轮 Run 的工具段才有；普通回合的工具环无此键） */
+  run?: RunSeg
 }
 
 export type FlowRow = ItemRow | GroupRow
@@ -107,7 +116,7 @@ const itemRow = (item: ChatItem): ItemRow => ({ kind: 'item', seq: item.seq, ite
 /** 段首项恒为工具卡（自动放行叙事行只在段内已有卡时才并入） */
 const firstCard = (run: readonly ChatItem[]): ToolItem => run[0] as ToolItem
 
-const groupRow = (run: readonly ChatItem[], activeTurnId: string | undefined): GroupRow => {
+const groupRow = (run: readonly ChatItem[], activeTurnId: string | undefined, seg: RunSeg | undefined): GroupRow => {
   const counts: Partial<Record<ToolCategory, number>> = {}
   let running = false
   let attention = 0
@@ -123,7 +132,7 @@ const groupRow = (run: readonly ChatItem[], activeTurnId: string | undefined): G
     if (toolNeedsAttention(it.card)) attention++
   }
   const first = firstCard(run)
-  return { kind: 'group', seq: first.seq, turnId: first.card.turnId, items: [...run], cardCount, counts, running, attention, userApproved, turnActive: activeTurnId !== undefined && first.card.turnId === activeTurnId }
+  return { kind: 'group', seq: first.seq, turnId: first.card.turnId, items: [...run], cardCount, counts, running, attention, userApproved, turnActive: activeTurnId !== undefined && first.card.turnId === activeTurnId, ...(seg ? { run: seg } : {}) }
 }
 
 /**
@@ -132,16 +141,20 @@ const groupRow = (run: readonly ChatItem[], activeTurnId: string | undefined): G
  * 「授权决策 APPROVED（policy）」，不并入则分组在真实使用中零触发（终验同链抓出）；
  * 人工 / 超时 / 拒绝的决策行与其它任何行都照旧打断相邻性。
  * 关闭（enabled=false）= 逐项原样（零分组）。activeTurnId = 运行回合（组的 turnActive 判据；不传 = 无回合在跑）。
+ * runOf（CR-2 / R8）：回合 → 所属 Run 与轮号——多轮 Run 的各轮工具段在组头标出轮次、带同一 Run 标识；
+ * 段边界仍在回合边界（每轮各自的展开 / 分页态不变——跨轮合并会把运行中的尾巴压进前几轮的分页后面）。
  */
-export function groupToolRuns(items: readonly ChatItem[], opts: { enabled?: boolean; minGroup?: number; activeTurnId?: string } = {}): FlowRow[] {
+export function groupToolRuns(items: readonly ChatItem[], opts: { enabled?: boolean; minGroup?: number; activeTurnId?: string; runOf?: (turnId: string) => RunSeg | undefined } = {}): FlowRow[] {
   if (opts.enabled === false) return items.map(itemRow)
   const minGroup = Math.max(2, opts.minGroup ?? 2)
   const rows: FlowRow[] = []
   let run: ChatItem[] = []
   let runCards = 0
   const flushRun = (): void => {
-    if (runCards >= minGroup) rows.push(groupRow(run, opts.activeTurnId))
-    else for (const it of run) rows.push(itemRow(it))
+    if (runCards >= minGroup) {
+      const first = firstCard(run)
+      rows.push(groupRow(run, opts.activeTurnId, opts.runOf?.(first.card.turnId)))
+    } else for (const it of run) rows.push(itemRow(it))
     run = []
     runCards = 0
   }
@@ -184,7 +197,9 @@ export function groupSummaryText(counts: Partial<Record<ToolCategory, number>>):
  * 保持展开（2026-12-13 裁决——刚批准的命令和退出码直接可见）；其余 = 完成即收起。
  */
 export function groupAutoOpen(row: Pick<GroupRow, 'running' | 'userApproved' | 'turnActive'>): boolean {
-  return row.running || (row.userApproved && row.turnActive)
+  // 自主 Agent 主面：当前回合的执行过程默认展开，完成的历史回合仍自动收起。
+  // 用户点过组头时以用户选择为准（组件内 userOpen 覆盖此缺省）。
+  return row.running || row.turnActive
 }
 
 /**
@@ -246,19 +261,37 @@ export function sameCard(a: ToolCard, b: ToolCard): boolean {
 const sameFail = (a: FailActions | undefined, b: FailActions | undefined): boolean =>
   a === b || (!!a && !!b && a.causeText === b.causeText && a.retry.turnId === b.retry.turnId && a.retry.seq === b.retry.seq && a.retry.text === b.retry.text)
 
+const sameCompactFact = (a: LineItem['compact'], b: LineItem['compact']): boolean =>
+  a === b || (!!a && !!b && a.turns === b.turns && a.events === b.events && a.upTo === b.upTo && a.summary === b.summary)
+
+// CR-2：续轮事实 / 段头 / 检查点事实按值比较（buildChatItems 每次重建都是新对象——回合段 memo 的前提）
+const sameCont = (a: MsgItem['cont'], b: MsgItem['cont']): boolean =>
+  a === b || (!!a && !!b && a.runId === b.runId && a.round === b.round && a.reason === b.reason && a.prompt === b.prompt)
+
+const sameRunHead = (a: MsgItem['runHead'], b: MsgItem['runHead']): boolean =>
+  a === b || (!!a && !!b && a.runId === b.runId && a.seq === b.seq && a.startTs === b.startTs && a.state === b.state && sameCheckpoint(a.last, b.last) && a.rounds.length === b.rounds.length && a.rounds.every((t, i) => t === b.rounds[i]))
+
+const sameCheckpoint = (a: CheckpointFact | null | undefined, b: CheckpointFact | null | undefined): boolean => {
+  if (a === b) return true
+  if (!a || !b) return false
+  return a.seq === b.seq && a.outcome === b.outcome && a.runId === b.runId && a.round === b.round && a.stepsTotal === b.stepsTotal && a.toolCalls === b.toolCalls && a.writes === b.writes
+    && a.reason === b.reason && a.code === b.code && a.message === b.message && a.elapsedMs === b.elapsedMs && a.todo?.done === b.todo?.done && a.todo?.total === b.todo?.total
+    && a.budget.rounds.used === b.budget.rounds.used && a.budget.steps.used === b.budget.steps.used && a.budget.wallClock.used === b.budget.wallClock.used && a.budget.requests.used === b.budget.requests.used
+}
+
 export function sameItem(a: ChatItem, b: ChatItem): boolean {
   if (a === b) return true
   if (a.kind !== b.kind || a.seq !== b.seq) return false
   switch (a.kind) {
     case 'msg': {
       const c = b as MsgItem
-      return a.role === c.role && a.text === c.text && a.pending === c.pending && a.turnId === c.turnId && a.retracted === c.retracted
+      return a.role === c.role && a.text === c.text && a.pending === c.pending && a.turnId === c.turnId && a.retracted === c.retracted && sameCont(a.cont, c.cont) && sameRunHead(a.runHead, c.runHead)
     }
     case 'tool':
       return sameCard(a.card, (b as ToolItem).card)
     case 'line': {
       const c = b as LineItem
-      return a.tone === c.tone && a.text === c.text && a.autoAuthz === c.autoAuthz && a.subagentLink === c.subagentLink && a.auditJump === c.auditJump && a.turnFailed === c.turnFailed && sameFail(a.failActions, c.failActions)
+      return a.tone === c.tone && a.text === c.text && a.autoAuthz === c.autoAuthz && a.subagentLink === c.subagentLink && a.auditJump === c.auditJump && a.turnFailed === c.turnFailed && sameFail(a.failActions, c.failActions) && sameCompactFact(a.compact, c.compact) && sameCheckpoint(a.checkpoint, c.checkpoint)
     }
     default: {
       const c = b as ThinkItem
@@ -281,6 +314,7 @@ export function sameRows(a: readonly FlowRow[], b: readonly FlowRow[]): boolean 
       if (y.kind !== 'group') return false
       if (x.turnId !== y.turnId || x.running !== y.running || x.attention !== y.attention || x.cardCount !== y.cardCount || x.items.length !== y.items.length) return false
       if (x.userApproved !== y.userApproved || x.turnActive !== y.turnActive) return false
+      if (x.run?.runId !== y.run?.runId || x.run?.round !== y.run?.round) return false
       if (!sameCounts(x.counts, y.counts)) return false
       for (let j = 0; j < x.items.length; j++) if (!sameItem(x.items[j]!, y.items[j]!)) return false
     }
@@ -340,6 +374,24 @@ export function windowStartIndex(items: readonly ChatItem[], keepTurns: number):
   const starts = turnStarts(items)
   if (starts.length <= keepTurns) return 0
   return starts[starts.length - keepTurns]!
+}
+
+/**
+ * 定位到链上 seq 所需的最小保留回合数——会话内查找 / 问题地图跳转到窗口外目标前先扩窗口
+ * （方案 §4 ZS-10：「定位前先扩窗口到目标 seq」）。seq 不在链上 → null（不盲扩）。
+ * 目标在首个回合起点之前（悬挂行）→ 全量（从链头渲染）。
+ */
+export function keepTurnsForSeq(items: readonly ChatItem[], seq: number): number | null {
+  const idx = items.findIndex((it) => it.seq === seq)
+  if (idx < 0) return null
+  const starts = turnStarts(items)
+  let k = -1
+  for (let i = 0; i < starts.length; i++) {
+    if (starts[i]! <= idx) k = i
+    else break
+  }
+  if (k < 0) return starts.length
+  return Math.min(starts.length, starts.length - k)
 }
 
 // ────────────── 跟随状态机 ──────────────

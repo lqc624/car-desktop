@@ -638,13 +638,15 @@ test('ZS-3a error 收口的回合可重发为新回合（retryOf 校验扩展）
   }
 })
 
-test('ZS-3b max-tokens 截断收口的回合同样可重发；completed 回合仍拒（既有红线不动）', async () => {
+test('ZS-3b max-tokens 截断收口的回合可直接重发为 T2（2026-12-19 Q-CR7：截断不再自动续，回到 0.24 语义）；completed 回合仍拒', async () => {
   const env = await boot(makeEnv({ T1: { length: true } }))
   try {
     const t1 = await send(env, '一')
     const e1 = await waitForTurnEnd(env, 'T1')
     assert.equal((e1.meta as Record<string, unknown>)['reason'], 'max-tokens')
     const seq = eventsOf(env).find((e) => e.kind === 'user' && e.turnId === 'T1')!.seq
+    // 2026-12-19 Q-CR7（采 DSH 口径）：输出截断不再自动续——用户的重发就是下一个回合（T2），
+    // 不再有「自动段先行、重发变 T3」的叠加
     assert.equal((await send(env, '一', { retryOf: { turnId: 'T1', seq } })).turnId, 'T2')
     await waitForTurnEnd(env, 'T2')
     const n = eventsOf(env).length

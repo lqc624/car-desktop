@@ -1,0 +1,835 @@
+[
+  {
+    "id": "M01-zs4h-post-sanitize-class",
+    "file": "src/renderer/chat-markdown.ts",
+    "find": "return taskListItems(decorateCodeBlocks(",
+    "replace": "return (decorateCodeBlocks(",
+    "count": 1,
+    "specs": [
+      "zb29-reading-surface.spec.ts"
+    ],
+    "pattern": "ZS-4h",
+    "targets": [
+      "ZS-4h"
+    ],
+    "desc": "任务项类名注入步删除 → ZS-4h 必红（落码后补写的测试）"
+  },
+  {
+    "id": "M02-zs4b-link-rewritten",
+    "file": "src/renderer/chat-markdown.ts",
+    "find": "  return taskListItems(decorateCodeBlocks(unwrapDeadLinks(sanitize(langToDataAttr(taskListMarkers(html)), AGENT_MD_SANITIZE_POLICY))))",
+    "replace": "  return taskListItems(decorateCodeBlocks(unwrapDeadLinks(sanitize(langToDataAttr(taskListMarkers(html)), AGENT_MD_SANITIZE_POLICY)))).replace(/<a /g, '<A ')",
+    "count": 1,
+    "specs": [
+      "zb29-reading-surface.spec.ts"
+    ],
+    "pattern": "ZS-4b",
+    "targets": [
+      "ZS-4b"
+    ],
+    "desc": "管线在消毒之后二次改写链接 → 修正①的链接断言必红"
+  },
+  {
+    "id": "M03-zs4c-unclosed-wrap",
+    "file": "src/renderer/chat-markdown.ts",
+    "find": "<pre${preAttrs ?? ''}>${body}</pre></div>",
+    "replace": "<pre${preAttrs ?? ''}>${body}</pre>",
+    "count": 1,
+    "specs": [
+      "zb29-reading-surface.spec.ts"
+    ],
+    "pattern": "ZS-4c",
+    "targets": [
+      "ZS-4c"
+    ],
+    "desc": "代码块外壳不收口 → 修正②的期望串必红"
+  },
+  {
+    "id": "M04-zs6e-copy-testid-prop",
+    "file": "src/renderer/ChatStream.tsx",
+    "find": "data-testid={testid}",
+    "replace": "data-testid=\"copy\"",
+    "count": 1,
+    "specs": [
+      "zb29-reading-surface.spec.ts"
+    ],
+    "pattern": "ZS-6e",
+    "targets": [
+      "ZS-6e"
+    ],
+    "desc": "CopyButton 不把入参落到 DOM → 修正③的第二道门必红"
+  },
+  {
+    "id": "M05-zs6e-copy-testid-literal",
+    "file": "src/renderer/ChatStream.tsx",
+    "find": "testid=\"tool-result-copy\"",
+    "replace": "testid=\"tool-result-copy-x\"",
+    "count": 2,
+    "specs": [
+      "zb29-reading-surface.spec.ts"
+    ],
+    "pattern": "ZS-6e",
+    "targets": [
+      "ZS-6e"
+    ],
+    "desc": "复制钮 testid 字面量改掉 → 修正③的第一道门必红"
+  },
+  {
+    "id": "M06-zs6a-fold-chars",
+    "file": "src/renderer/chat-flow.ts",
+    "find": "export function foldToolResult(text: string): FoldedResult {\n  const chars = text.length",
+    "replace": "export function foldToolResult(text: string): FoldedResult {\n  const chars = text.length + 1",
+    "count": 1,
+    "specs": [
+      "zb29-reading-surface.spec.ts"
+    ],
+    "pattern": "ZS-6a",
+    "targets": [
+      "ZS-6a"
+    ],
+    "desc": "折叠字符计数多 1 → 修正④的断言必红"
+  },
+  {
+    "id": "M07-zs6d-preview-chars",
+    "file": "src/renderer/chat-flow.ts",
+    "find": "export function bigMessagePreview(text: string): MessagePreview {\n  const chars = text.length",
+    "replace": "export function bigMessagePreview(text: string): MessagePreview {\n  const chars = text.length + 1",
+    "count": 1,
+    "specs": [
+      "zb29-reading-surface.spec.ts"
+    ],
+    "pattern": "ZS-6d",
+    "targets": [
+      "ZS-6d"
+    ],
+    "desc": "预览字符计数多 1 → 修正⑤的断言必红"
+  },
+  {
+    "id": "M08-app-mounts-stream",
+    "file": "src/renderer/App.tsx",
+    "find": "<ChatStream rows=",
+    "replace": "<ChatStreamRows=",
+    "count": 1,
+    "specs": [
+      "zb29-reading-surface.spec.ts",
+      "zb28-queue-pause-retract.spec.ts"
+    ],
+    "pattern": "ZS-4g|ZS 静态门",
+    "targets": [
+      "ZS-4g",
+      "ZS 静态门"
+    ],
+    "desc": "App 不再挂载 ChatStream → zb29 ZS-4g（App 接线聊天流组件）+ zb28 随迁门必红〔首轮目标误写 ZS-8d——该门在 ZS-4g，非测试缺口〕"
+  },
+  {
+    "id": "M09-zb28-continue-wiring",
+    "file": "src/renderer/ChatStream.tsx",
+    "find": "actions.sendText('继续')",
+    "replace": "actions.sendText('接着')",
+    "count": 1,
+    "specs": [
+      "zb28-queue-pause-retract.spec.ts"
+    ],
+    "pattern": "ZS 静态门",
+    "targets": [
+      "ZS 静态门"
+    ],
+    "desc": "【继续】发的不再是字面「继续」 → zb28 转发判据必红"
+  },
+  {
+    "id": "M10-zb28-retract-wiring",
+    "file": "src/renderer/ChatStream.tsx",
+    "find": "actions.retractQueued(item.turnId)",
+    "replace": "actions.retractQueued(String(item.seq))",
+    "count": 1,
+    "specs": [
+      "zb28-queue-pause-retract.spec.ts"
+    ],
+    "pattern": "ZS 静态门",
+    "targets": [
+      "ZS 静态门"
+    ],
+    "desc": "【撤回】传参错位 → zb28 转发判据必红"
+  },
+  {
+    "id": "M11-zs5f-authz-jump",
+    "file": "src/renderer/App.tsx",
+    "find": "data-testid=\"authz-jump-tool\"",
+    "replace": "data-testid=\"authz-jump\"",
+    "count": 1,
+    "specs": [
+      "zb29-reading-surface.spec.ts"
+    ],
+    "pattern": "ZS-5f",
+    "targets": [
+      "ZS-5f"
+    ],
+    "desc": "授权卡定位钮 testid 改掉 → ZS-5f 必红"
+  },
+  {
+    "id": "M12-zs4f-flush-repeat",
+    "file": "src/renderer/stream-throttle.ts",
+    "find": "    if (timer === null) return // 无在途 = 空操作（不重复应用上一窗）",
+    "replace": "",
+    "count": 1,
+    "specs": [
+      "zb29-reading-surface.spec.ts"
+    ],
+    "pattern": "ZS-4f",
+    "targets": [
+      "ZS-4f"
+    ],
+    "desc": "flush 去掉「无在途即返回」→ 重复应用上一窗 → ZS-4f 必红"
+  },
+  {
+    "id": "M13-zs8a-anchor-drift",
+    "file": "src/renderer/chat-flow.ts",
+    "find": "return s.pinned ? { pinned: false, anchorSeq: headSeq } : s",
+    "replace": "return s.pinned ? { pinned: false, anchorSeq: null } : s",
+    "count": 1,
+    "specs": [
+      "zb29-reading-surface.spec.ts"
+    ],
+    "pattern": "ZS-8a|ZS-8c",
+    "targets": [
+      "ZS-8a"
+    ],
+    "desc": "脱钉不记锚 → 未读 / 分隔线失据 → ZS-8a 必红"
+  },
+  {
+    "id": "M14-zs7c-off-mask",
+    "file": "src/renderer/stream-thinking.ts",
+    "find": "durationMs: null, segment: false",
+    "replace": "durationMs: 0, segment: true",
+    "count": 1,
+    "specs": [
+      "zb29-reading-surface.spec.ts"
+    ],
+    "pattern": "ZS-7c",
+    "targets": [
+      "ZS-7c"
+    ],
+    "desc": "OFF 掩蔽态被带上分段时间面 → ZS-7c（逐字节不变）必红"
+  },
+  {
+    "id": "M15-zs4i-uri-safe-empty",
+    "file": "src/renderer/chat-markdown.ts",
+    "find": "ADD_URI_SAFE_ATTR: ['title', 'start', 'align', 'data-lang'],",
+    "replace": "ADD_URI_SAFE_ATTR: [],",
+    "count": 1,
+    "specs": [
+      "zb29-reading-surface.spec.ts"
+    ],
+    "pattern": "ZS-4i",
+    "targets": [
+      "ZS-4i"
+    ],
+    "desc": "URI-safe 登记清空 → 非 URI 属性被 URI 正则连坐摘除 → ZS-4i 必红（终验缺陷②的回归门）"
+  },
+  {
+    "id": "M16-zs4i-data-lang-dropped",
+    "file": "src/renderer/chat-markdown.ts",
+    "find": "ADD_URI_SAFE_ATTR: ['title', 'start', 'align', 'data-lang'],",
+    "replace": "ADD_URI_SAFE_ATTR: ['title', 'start', 'align'],",
+    "count": 1,
+    "specs": [
+      "zb29-reading-surface.spec.ts"
+    ],
+    "pattern": "ZS-4i",
+    "targets": [
+      "ZS-4i"
+    ],
+    "desc": "只漏登 data-lang（终验现场形态：语言标签全丢）→ ZS-4i 必红"
+  },
+  {
+    "id": "M17-zs4j-loose-list",
+    "file": "src/renderer/chat-markdown.ts",
+    "find": "return html.replace(/<li>(<p>)?([☑☐]) /g, '<li class=\"task-item\">$1$2 ')",
+    "replace": "return html.replace(/<li>([☑☐]) /g, '<li class=\"task-item\">$1 ')",
+    "count": 1,
+    "specs": [
+      "zb29-reading-surface.spec.ts"
+    ],
+    "pattern": "ZS-4j|ZS-4h",
+    "targets": [
+      "ZS-4j"
+    ],
+    "desc": "退回只认 <li>☑（松散列表漏注——终验缺陷③）→ ZS-4j 必红、ZS-4h 仍绿（紧凑形态不受影响）",
+    "controls": [
+      "ZS-4h"
+    ]
+  },
+  {
+    "id": "M18-zs4k-unwrap-step-removed",
+    "file": "src/renderer/chat-markdown.ts",
+    "find": "return taskListItems(decorateCodeBlocks(unwrapDeadLinks(sanitize(langToDataAttr(taskListMarkers(html)), AGENT_MD_SANITIZE_POLICY))))",
+    "replace": "return taskListItems(decorateCodeBlocks(sanitize(langToDataAttr(taskListMarkers(html)), AGENT_MD_SANITIZE_POLICY)))",
+    "count": 1,
+    "specs": [
+      "zb29-reading-surface.spec.ts"
+    ],
+    "pattern": "ZS-4k",
+    "targets": [
+      "ZS-4k"
+    ],
+    "desc": "管线去掉空链接展开步 → ZS-4k 必红"
+  },
+  {
+    "id": "M19-zs6g-authz-line-not-joined",
+    "file": "src/renderer/chat-flow.ts",
+    "find": "} else if (item.kind === 'line' && item.autoAuthz === true && runCards > 0) {",
+    "replace": "} else if (false) {",
+    "count": 1,
+    "specs": [
+      "zb29-reading-surface.spec.ts"
+    ],
+    "pattern": "ZS-6g|ZS-6b",
+    "targets": [
+      "ZS-6g"
+    ],
+    "desc": "放行叙事行不并入（终验缺陷①的现场：真实会话分组零触发）→ ZS-6g 必红；对照 ZS-6b 保持绿 = 旧用例对该缺陷盲（夹具无授权叙事行——缺陷漏网的原因）",
+    "controls": [
+      "ZS-6b"
+    ]
+  },
+  {
+    "id": "M20-zs6g-app-flag-off",
+    "file": "src/renderer/App.tsx",
+    "find": "(decision === 'APPROVED' && by === 'policy' ? { autoAuthz: true } : {})",
+    "replace": "(decision === 'APPROVED' && by === 'policy' ? { autoAuthz: false } : {})",
+    "count": 1,
+    "specs": [
+      "zb29-reading-surface.spec.ts"
+    ],
+    "pattern": "ZS-6g",
+    "targets": [
+      "ZS-6g"
+    ],
+    "desc": "App 不按事实打 autoAuthz 标 → ZS-6g 静态门必红"
+  },
+  {
+    "id": "M24-zs6g-memo-flag-blind",
+    "file": "src/renderer/chat-flow.ts",
+    "find": "a.text === c.text && a.autoAuthz === c.autoAuthz &&",
+    "replace": "a.text === c.text &&",
+    "count": 1,
+    "specs": [
+      "zb29-reading-surface.spec.ts"
+    ],
+    "pattern": "ZS-6g",
+    "targets": [
+      "ZS-6g"
+    ],
+    "desc": "memo 判据漏比 autoAuthz → ZS-6g 的值比较断言必红"
+  },
+  {
+    "id": "M25-zs6g-all-lines-join",
+    "file": "src/renderer/chat-flow.ts",
+    "find": "item.kind === 'line' && item.autoAuthz === true && runCards > 0",
+    "replace": "item.kind === 'line' && runCards > 0",
+    "count": 1,
+    "specs": [
+      "zb29-reading-surface.spec.ts"
+    ],
+    "pattern": "ZS-6g|ZS-6b",
+    "targets": [
+      "ZS-6g"
+    ],
+    "desc": "任何叙事行都并入（人工 / 拒绝决策被摘要吞掉——违反 fail-visible）→ ZS-6g 必红；对照 ZS-6b（夹具的组内无叙事行，对该变异不敏感）",
+    "controls": [
+      "ZS-6b"
+    ]
+  },
+  {
+    "id": "M21-zs6h-shrink-all",
+    "file": "src/renderer/styles.css",
+    "find": ".tool-group, .new-content-divider, .chat-load-earlier { flex-shrink: 0; }",
+    "replace": ".tool-group, .new-content-divider, .chat-load-earlier { flex-shrink: 1; }",
+    "count": 1,
+    "specs": [
+      "zb29-reading-surface.spec.ts"
+    ],
+    "pattern": "ZS-6h",
+    "targets": [
+      "ZS-6h"
+    ],
+    "desc": "三类子元素可收缩（终验缺陷⑤：组行被压成边框线）→ ZS-6h 必红"
+  },
+  {
+    "id": "M21b-zs6h-shrink-group-only",
+    "file": "src/renderer/styles.css",
+    "find": ".tool-group, .new-content-divider, .chat-load-earlier { flex-shrink: 0; }",
+    "replace": ".new-content-divider, .chat-load-earlier { flex-shrink: 0; }",
+    "count": 1,
+    "specs": [
+      "zb29-reading-surface.spec.ts"
+    ],
+    "pattern": "ZS-6h",
+    "targets": [
+      "ZS-6h"
+    ],
+    "desc": "只漏掉 .tool-group（设了 overflow 的那一类——真机制）→ ZS-6h 必红"
+  },
+  {
+    "id": "M22-zs8f-send-nop",
+    "file": "src/renderer/chat-flow.ts",
+    "find": "return s.pinned ? s : followInitialState()",
+    "replace": "return s",
+    "count": 1,
+    "specs": [
+      "zb29-reading-surface.spec.ts"
+    ],
+    "pattern": "ZS-8f|ZS-8a",
+    "targets": [
+      "ZS-8f"
+    ],
+    "desc": "发送不归约（脱钉态发送 = 屏上无反应——终验实况缺口）→ ZS-8f 必红；ZS-8a 对照（跟随状态机本体不受影响）",
+    "controls": [
+      "ZS-8a"
+    ]
+  },
+  {
+    "id": "M23-zs8f-app-wiring-removed",
+    "file": "src/renderer/App.tsx",
+    "find": "const next = followOnSend(followRef.current)",
+    "replace": "const next = followRef.current",
+    "count": 1,
+    "specs": [
+      "zb29-reading-surface.spec.ts"
+    ],
+    "pattern": "ZS-8f",
+    "targets": [
+      "ZS-8f"
+    ],
+    "desc": "发送路径不接入归约 → ZS-8f 静态门必红"
+  },
+  {
+    "id": "M26-zs7e-settle-nop",
+    "file": "src/renderer/stream-throttle.ts",
+    "find": "if (buf === null || buf.turnId !== turnId) return",
+    "replace": "if (true) return",
+    "count": 1,
+    "specs": [
+      "zb29-reading-surface.spec.ts"
+    ],
+    "pattern": "ZS-7e|ZS-4f",
+    "targets": [
+      "ZS-7e"
+    ],
+    "controls": [
+      "ZS-4f"
+    ],
+    "desc": "settle 整体空操作（回到终验现场：thinking / toolCall 落链不收口）→ ZS-7e 必红；对照 ZS-4f 保持绿 = 旧节流用例对该缺陷盲"
+  },
+  {
+    "id": "M27-zs7e-settle-guard-removed",
+    "file": "src/renderer/stream-throttle.ts",
+    "find": "if (buf === null || buf.turnId !== turnId) return",
+    "replace": "if (buf === null) return",
+    "count": 1,
+    "specs": [
+      "zb29-reading-surface.spec.ts"
+    ],
+    "pattern": "ZS-7e|ZS-4f",
+    "targets": [
+      "ZS-7e"
+    ],
+    "controls": [
+      "ZS-4f"
+    ],
+    "desc": "settle 不认回合（别的回合的缓冲被清）→ ZS-7e 必红"
+  },
+  {
+    "id": "M28-zs7e-settle-keeps-inflight",
+    "file": "src/renderer/stream-throttle.ts",
+    "find": "cancelTimer()\n      buf = { ...buf, thinking: '' }",
+    "replace": "buf = { ...buf, thinking: '' }",
+    "count": 1,
+    "specs": [
+      "zb29-reading-surface.spec.ts"
+    ],
+    "pattern": "ZS-7e|ZS-4f",
+    "targets": [
+      "ZS-7e"
+    ],
+    "controls": [
+      "ZS-4f"
+    ],
+    "desc": "thinking 落链只清文本、不作废在途冲刷（旧窗到点把已落链原文刷回实时条）→ ZS-7e 必红"
+  },
+  {
+    "id": "M29-zs7e-app-thinking-unwired",
+    "file": "src/renderer/App.tsx",
+    "find": "throttle.settle(p.event.turnId, 'thinking')",
+    "replace": "void 0",
+    "count": 1,
+    "specs": [
+      "zb29-reading-surface.spec.ts"
+    ],
+    "pattern": "ZS-7e|ZS-4f",
+    "targets": [
+      "ZS-7e"
+    ],
+    "controls": [
+      "ZS-4f"
+    ],
+    "desc": "推送处理不接 thinking 收口 → ZS-7e 静态门必红"
+  },
+  {
+    "id": "M30-zs7e-app-toolcall-unwired",
+    "file": "src/renderer/App.tsx",
+    "find": "throttle.settle(p.event.turnId, 'toolCall')",
+    "replace": "void 0",
+    "count": 1,
+    "specs": [
+      "zb29-reading-surface.spec.ts"
+    ],
+    "pattern": "ZS-7e|ZS-4f",
+    "targets": [
+      "ZS-7e"
+    ],
+    "controls": [
+      "ZS-4f"
+    ],
+    "desc": "推送处理不接 toolCall 收口（「正在调用工具…」挂到回合结束）→ ZS-7e 静态门必红"
+  },
+  {
+    "id": "M31-zs5g-failed-detail-echoes-error",
+    "file": "src/renderer/tool-rows.ts",
+    "find": "badge: '失败', detail: null",
+    "replace": "badge: '失败', detail: card.error",
+    "count": 1,
+    "specs": [
+      "zb29-reading-surface.spec.ts"
+    ],
+    "pattern": "ZS-5g|ZS-5c|ZS-6c",
+    "targets": [
+      "ZS-5g",
+      "ZS-5c"
+    ],
+    "controls": [
+      "ZS-6c"
+    ],
+    "desc": "失败卡 detail 复述错误（终验现场：同段 ENOENT 上下并排）→ ZS-5g / ZS-5c 必红；对照 ZS-6c 保持绿 = 需关注判定不依赖 detail"
+  },
+  {
+    "id": "M32-zs5g-static-badge-always",
+    "file": "src/renderer/ChatStream.tsx",
+    "find": "!(lc.phase === 'authz' && requestId !== undefined) && (",
+    "replace": "(",
+    "count": 1,
+    "specs": [
+      "zb29-reading-surface.spec.ts"
+    ],
+    "pattern": "ZS-5g|ZS-5f",
+    "targets": [
+      "ZS-5g"
+    ],
+    "controls": [
+      "ZS-5f"
+    ],
+    "desc": "静态「等待授权」徽标无条件出（终验截图：与可点钮并排两个）→ ZS-5g 必红；对照 ZS-5f（可寻址性）保持绿"
+  },
+  {
+    "id": "M33-zs8g-restore-reconcile-removed",
+    "file": "src/renderer/App.tsx",
+    "find": "    const next = followOnScroll(followRef.current, el.scrollHeight - el.scrollTop - el.clientHeight <= FOLLOW_BOTTOM_PX, events.at(-1)?.seq ?? null)\n    if (next !== followRef.current) setFollow(next)\n",
+    "replace": "",
+    "count": 1,
+    "specs": [
+      "zb29-reading-surface.spec.ts"
+    ],
+    "pattern": "ZS-8g|ZS-8a",
+    "targets": [
+      "ZS-8g"
+    ],
+    "controls": [
+      "ZS-8a"
+    ],
+    "desc": "恢复滚动后不对账（回到终验现场：不足一屏时「未读」标记先出一帧再被下一帧滚动对账撤掉）→ ZS-8g 静态门必红；对照 ZS-8a（状态机本体）保持绿"
+  },
+  {
+    "id": "M34-zs8g-restore-threshold-broken",
+    "file": "src/renderer/App.tsx",
+    "find": "el.scrollHeight - el.scrollTop - el.clientHeight <= FOLLOW_BOTTOM_PX, events.at(-1)?.seq ?? null)\n    if (next !== followRef.current) setFollow(next)\n  }, [flowRows])",
+    "replace": "el.scrollHeight - el.scrollTop - el.clientHeight < 0, events.at(-1)?.seq ?? null)\n    if (next !== followRef.current) setFollow(next)\n  }, [flowRows])",
+    "count": 1,
+    "specs": [
+      "zb29-reading-surface.spec.ts"
+    ],
+    "pattern": "ZS-8g|ZS-8a",
+    "targets": [
+      "ZS-8g"
+    ],
+    "controls": [
+      "ZS-8a"
+    ],
+    "desc": "恢复对账的贴底阈值不用 FOLLOW_BOTTOM_PX（亚像素余量内不贴底——闪动回来）→ ZS-8g 必红"
+  },
+  {
+    "id": "M36-zs6j-autoopen-drop-approval",
+    "file": "src/renderer/chat-flow.ts",
+    "find": "return row.running || row.turnActive",
+    "replace": "return row.running",
+    "count": 1,
+    "specs": [
+      "zb29-reading-surface.spec.ts"
+    ],
+    "pattern": "ZS-6j|ZS-6c",
+    "targets": [
+      "ZS-6j"
+    ],
+    "controls": [
+      "ZS-6c"
+    ],
+    "desc": "自动展开态去掉「回合在跑」一支（回到裁决前）→ ZS-6j 必红；对照 ZS-6c 保持绿"
+  },
+  {
+    "id": "M37-zs6j-autoopen-drop-turnactive",
+    "file": "src/renderer/chat-flow.ts",
+    "find": "return row.running || row.turnActive",
+    "replace": "return row.running || row.userApproved",
+    "count": 1,
+    "specs": [
+      "zb29-reading-surface.spec.ts"
+    ],
+    "pattern": "ZS-6j|ZS-6c",
+    "targets": [
+      "ZS-6j"
+    ],
+    "controls": [
+      "ZS-6c"
+    ],
+    "desc": "当前回合无人工批准卡也默认收起（越出 2026-12-17 自主 Agent 语义）→ ZS-6j 必红"
+  },
+  {
+    "id": "M38-zs6j-grouprow-no-userapproved",
+    "file": "src/renderer/chat-flow.ts",
+    "find": "    if (it.card.userApproved === true) userApproved = true\n",
+    "replace": "",
+    "count": 1,
+    "specs": [
+      "zb29-reading-surface.spec.ts"
+    ],
+    "pattern": "ZS-6j|ZS-6c",
+    "targets": [
+      "ZS-6j"
+    ],
+    "controls": [
+      "ZS-6c"
+    ],
+    "desc": "组不汇总卡上的人工批准标 → ZS-6j 必红"
+  },
+  {
+    "id": "M39-zs6j-turnactive-any-turn",
+    "file": "src/renderer/chat-flow.ts",
+    "find": "turnActive: activeTurnId !== undefined && first.card.turnId === activeTurnId",
+    "replace": "turnActive: activeTurnId !== undefined",
+    "count": 1,
+    "specs": [
+      "zb29-reading-surface.spec.ts"
+    ],
+    "pattern": "ZS-6j|ZS-6c",
+    "targets": [
+      "ZS-6j"
+    ],
+    "controls": [
+      "ZS-6c"
+    ],
+    "desc": "任意回合在跑就算本组回合在跑（别的回合的批准组也不收）→ ZS-6j 必红"
+  },
+  {
+    "id": "M40-zs6j-samerows-drop-turnactive",
+    "file": "src/renderer/chat-flow.ts",
+    "find": "if (x.userApproved !== y.userApproved || x.turnActive !== y.turnActive) return false",
+    "replace": "if (x.userApproved !== y.userApproved) return false",
+    "count": 1,
+    "specs": [
+      "zb29-reading-surface.spec.ts"
+    ],
+    "pattern": "ZS-6j|ZS-17",
+    "targets": [
+      "ZS-6j"
+    ],
+    "controls": [
+      "ZS-17"
+    ],
+    "desc": "回合段 memo 判据不比 turnActive（回合收口时组不重渲 = 保持展开不收）→ ZS-6j 必红；对照 ZS-17 保持绿"
+  },
+  {
+    "id": "M41-zs6i-samecard-drop-userapproved",
+    "file": "src/renderer/chat-flow.ts",
+    "find": " || a.userApproved !== b.userApproved) return false",
+    "replace": ") return false",
+    "count": 1,
+    "specs": [
+      "zb29-reading-surface.spec.ts"
+    ],
+    "pattern": "ZS-6j|ZS-17",
+    "targets": [
+      "ZS-6j"
+    ],
+    "controls": [
+      "ZS-17"
+    ],
+    "desc": "卡值比较不比 userApproved → ZS-6j 必红"
+  },
+  {
+    "id": "M42-zs6i-authzid-truncate-colons",
+    "file": "src/renderer/chat-flow.ts",
+    "find": ".split(':').slice(3).join(':')",
+    "replace": ".split(':').slice(3, 4).join('')",
+    "count": 1,
+    "specs": [
+      "zb29-reading-surface.spec.ts"
+    ],
+    "pattern": "ZS-6i|ZS-6j",
+    "targets": [
+      "ZS-6i"
+    ],
+    "controls": [
+      "ZS-6j"
+    ],
+    "desc": "调用 id 含冒号时被截断 → ZS-6i 必红；对照 ZS-6j 保持绿"
+  },
+  {
+    "id": "M43-zs6i-authzid-drop-prefix",
+    "file": "src/renderer/chat-flow.ts",
+    "find": "  if (!turnId.startsWith('authz:')) return null\n",
+    "replace": "",
+    "count": 1,
+    "specs": [
+      "zb29-reading-surface.spec.ts"
+    ],
+    "pattern": "ZS-6i|ZS-6j",
+    "targets": [
+      "ZS-6i"
+    ],
+    "controls": [
+      "ZS-6j"
+    ],
+    "desc": "不认 authz: 前缀 → 无前缀四段 id 被切头后碰巧解析出调用 id → ZS-6i 必红"
+  },
+  {
+    "id": "M44-zs6i-authzid-empty-callid",
+    "file": "src/renderer/chat-flow.ts",
+    "find": "return callId === '' ? null : callId",
+    "replace": "return callId",
+    "count": 1,
+    "specs": [
+      "zb29-reading-surface.spec.ts"
+    ],
+    "pattern": "ZS-6i|ZS-6j",
+    "targets": [
+      "ZS-6i"
+    ],
+    "controls": [
+      "ZS-6j"
+    ],
+    "desc": "段数不足 / 调用 id 为空时返回空串而非 null → ZS-6i 必红"
+  },
+  {
+    "id": "M45-zs6i-app-policy-counts-as-user",
+    "file": "src/renderer/App.tsx",
+    "find": "if (decision === 'APPROVED' && by === 'user') {",
+    "replace": "if (decision === 'APPROVED') {",
+    "count": 1,
+    "specs": [
+      "zb29-reading-surface.spec.ts"
+    ],
+    "pattern": "ZS-6i|ZS-6g",
+    "targets": [
+      "ZS-6i"
+    ],
+    "controls": [
+      "ZS-6g"
+    ],
+    "desc": "策略放行也算人工批准（默认策略下逐卡放行 = 组全部不收）→ ZS-6i 必红；对照 ZS-6g 保持绿"
+  },
+  {
+    "id": "M46-zs6i-app-no-writeback",
+    "file": "src/renderer/App.tsx",
+    "find": "        if (approved) approved.userApproved = true\n",
+    "replace": "",
+    "count": 1,
+    "specs": [
+      "zb29-reading-surface.spec.ts"
+    ],
+    "pattern": "ZS-6i|ZS-6g",
+    "targets": [
+      "ZS-6i"
+    ],
+    "controls": [
+      "ZS-6g"
+    ],
+    "desc": "App 取到卡但不回写 → ZS-6i 必红"
+  },
+  {
+    "id": "M47-zs6j-app-drop-activeturn",
+    "file": "src/renderer/App.tsx",
+    "find": "groupToolRuns(windowed, { enabled: groupTools, activeTurnId: activeTurnId ?? (sendInFlight ? optimisticRunningTurn(events) : undefined), runOf: (turnId) => runTurns.get(turnId) })",
+    "replace": "groupToolRuns(windowed, { enabled: groupTools, runOf: (turnId) => runTurns.get(turnId) })",
+    "count": 1,
+    "specs": [
+      "zb29-reading-surface.spec.ts"
+    ],
+    "pattern": "ZS-6j|ZS-6e",
+    "targets": [
+      "ZS-6j",
+      "ZS-6e"
+    ],
+    "desc": "App 不把运行回合交给分组（0.26.0 批 C 检修：调用形态加 runOf，锚点随接线更新）→ ZS-6j 与 ZS-6e（调用形态门）两处静态门必红"
+  },
+  {
+    "id": "M48-zs6j-view-old-autostate",
+    "file": "src/renderer/ChatStream.tsx",
+    "find": "const open = userOpen ?? groupAutoOpen(row)",
+    "replace": "const open = userOpen ?? row.running",
+    "count": 1,
+    "specs": [
+      "zb29-reading-surface.spec.ts"
+    ],
+    "pattern": "ZS-6j|ZS-6e",
+    "targets": [
+      "ZS-6j"
+    ],
+    "controls": [
+      "ZS-6e"
+    ],
+    "desc": "渲染层自动态绕开纯函数、回到「运行中才展开」→ ZS-6j 必红"
+  },
+  {
+    "id": "M49-zs7f-old-wording",
+    "file": "src/renderer/stream-thinking.ts",
+    "find": "return `思考 · ~${item.chars} 字 · ${item.blocks} 块 · 本轮耗时${dur}`",
+    "replace": "return `思考 · 本轮${dur} · ~${item.chars} 字 · ${item.blocks} 块`",
+    "count": 1,
+    "specs": [
+      "zb29-reading-surface.spec.ts"
+    ],
+    "pattern": "ZS-7f|ZS-7d",
+    "targets": [
+      "ZS-7f",
+      "ZS-7d"
+    ],
+    "desc": "折叠头回到旧措辞（时长挂在「思考 · 本轮」名下）→ ZS-7f（文案等值）与 ZS-7d（折叠头含「本轮耗时」）必红"
+  },
+  {
+    "id": "M50-zs7f-null-fabricates-0s",
+    "file": "src/renderer/stream-thinking.ts",
+    "find": "item.durationMs == null ? '不可得' :",
+    "replace": "item.durationMs == null ? ` ${formatDuration(0)}` :",
+    "count": 1,
+    "specs": [
+      "zb29-reading-surface.spec.ts"
+    ],
+    "pattern": "ZS-7f|ZS-7d",
+    "targets": [
+      "ZS-7f"
+    ],
+    "controls": [
+      "ZS-7d"
+    ],
+    "desc": "耗时不可得时编 0s → ZS-7f 必红"
+  }
+]

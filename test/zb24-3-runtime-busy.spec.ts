@@ -111,7 +111,7 @@ test('S-06 静态门：App.tsx 忙态唯一写权 = 运行时快照（turnEnd �
   // ④ 消费点全部改读快照（仅发送在途窗口允许乐观值——新消息的 user 事件可先于快照到达）
   assert.match(
     app,
-    /buildChatItems\(events, activeTurnId \?\? \(sendInFlight \? optimisticRunningTurn\(events\) : undefined\), showThinking\)/,
+    /buildChatItems\(events, activeTurnId \?\? \(sendInFlight \? optimisticRunningTurn\(events\) : undefined\), showThinking, runHeads\)/,
     '待执行徽标以快照运行回合为准（发送在途才取乐观值）',
   )
   assert.equal((app.match(/abortTurn\(selected\.id, openId, activeTurnId \?\? undefined\)/g) ?? []).length, 2, '停止入口（停止按钮 + 提问卡停止）均以快照回合锚定')

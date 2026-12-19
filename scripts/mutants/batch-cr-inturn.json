@@ -1,0 +1,227 @@
+[
+  {
+    "id": "N01 步前检查不先修剪、直接压缩",
+    "file": "src/host-core/session-handle.ts",
+    "find": "      if (this.pruneOversized(turnId)) return // 先修剪：下一步的用量报告才是修剪后的真实结果\r\n",
+    "replace": "",
+    "count": 1,
+    "specs": [
+      "zb35-in-turn-compaction.spec.ts"
+    ],
+    "pattern": "zb35-8|zb35-9",
+    "targets": [
+      "zb35-8"
+    ],
+    "desc": "先修剪后摘要（T22）"
+  },
+  {
+    "id": "N02 修剪成功不落叙事",
+    "file": "src/host-core/session-handle.ts",
+    "find": "    this.log.append('runtime', 'system', turnId, { type: 'context/compact', outcome: 'pruned', count: targets.length })\r\n",
+    "replace": "",
+    "count": 1,
+    "specs": [
+      "zb35-in-turn-compaction.spec.ts"
+    ],
+    "pattern": "zb35-8",
+    "targets": [
+      "zb35-8"
+    ],
+    "desc": "pruned 叙事"
+  },
+  {
+    "id": "N03 未过线也做步前检查",
+    "file": "src/host-core/session-handle.ts",
+    "find": "      if (usageSeq === null) return\r\n",
+    "replace": "",
+    "count": 1,
+    "specs": [
+      "zb35-in-turn-compaction.spec.ts"
+    ],
+    "pattern": "zb35-7|zb35-8",
+    "targets": [
+      "zb35-7"
+    ],
+    "desc": "未过线不动任何结果"
+  },
+  {
+    "id": "N04 跳过叙事不同因去重",
+    "file": "src/host-core/session-handle.ts",
+    "find": "      if (this.inTurnSkipped.get(turnId) === reason) return\r\n",
+    "replace": "",
+    "count": 1,
+    "specs": [
+      "zb35-in-turn-compaction.spec.ts"
+    ],
+    "pattern": "zb35-10",
+    "targets": [
+      "zb35-10"
+    ],
+    "desc": "同因同回合只记一条"
+  },
+  {
+    "id": "N05 超窗恢复不做强制压缩",
+    "file": "src/host-core/session-handle.ts",
+    "find": "const compacted = this.compactInTurn(turnId, 1, true)",
+    "replace": "const compacted = false",
+    "count": 1,
+    "specs": [
+      "zb35-in-turn-compaction.spec.ts"
+    ],
+    "pattern": "zb35-11",
+    "targets": [
+      "zb35-11"
+    ],
+    "desc": "无可缩小 → 不重试；更早回合可折叠 → 重试"
+  },
+  {
+    "id": "N06 超窗恢复的保护步数用缺省 8",
+    "file": "src/host-core/session-handle.ts",
+    "find": "this.compactInTurn(turnId, 1, true)",
+    "replace": "this.compactInTurn(turnId, 8, true)",
+    "count": 1,
+    "specs": [
+      "zb35-in-turn-compaction.spec.ts"
+    ],
+    "pattern": "zb35-11",
+    "targets": [
+      "zb35-11"
+    ],
+    "desc": "强制压缩只保留最近 1 步"
+  },
+  {
+    "id": "N07 步前保护步数 8 → 4",
+    "file": "src/host-core/turnCompact.ts",
+    "find": "export const IN_TURN_PROTECT_STEPS = 8",
+    "replace": "export const IN_TURN_PROTECT_STEPS = 4",
+    "count": 1,
+    "specs": [
+      "zb35-in-turn-compaction.spec.ts"
+    ],
+    "pattern": "zb35-9",
+    "targets": [
+      "zb35-9"
+    ],
+    "desc": "保留最近 8 步原文"
+  },
+  {
+    "id": "N08 步前压缩不用回合内模式",
+    "file": "src/host-core/session-handle.ts",
+    "find": "applyInTurnCompaction(this.log, { turnId: 'compaction', inTurn }) // NORANGE 上抛——调用方落跳过说明",
+    "replace": "applyCompaction(this.log, { turnId: 'compaction', protectLastTurns: 1 }) // NORANGE 上抛——调用方落跳过说明",
+    "count": 1,
+    "specs": [
+      "zb35-in-turn-compaction.spec.ts"
+    ],
+    "pattern": "zb35-9",
+    "targets": [
+      "zb35-9"
+    ],
+    "desc": "按步保护"
+  },
+  {
+    "id": "N09 摘要输入不剔除保留为原文的事件",
+    "file": "src/host-core/session-handle.ts",
+    "find": "const folded = plan.events.filter((e) => !kept.has(e.seq))",
+    "replace": "const folded = plan.events",
+    "count": 1,
+    "specs": [
+      "zb36-checkpoint-summary.spec.ts"
+    ],
+    "pattern": "zb36-11",
+    "targets": [
+      "zb36-11"
+    ],
+    "desc": "本回合用户原话已是活消息，不重复"
+  },
+  {
+    "id": "N10 用户停止后仍压缩",
+    "file": "src/host-core/session-handle.ts",
+    "find": "if (this.abort.aborted || this.closed) return false",
+    "replace": "if (this.closed) return false",
+    "count": 1,
+    "specs": [
+      "zb36-checkpoint-summary.spec.ts"
+    ],
+    "pattern": "zb36-9",
+    "targets": [
+      "zb36-9"
+    ],
+    "desc": "停止后不留半截事件"
+  },
+  {
+    "id": "N11 退回确定性摘要不留痕",
+    "file": "src/host-core/session-handle.ts",
+    "find": "      : { type: 'context/compact', outcome: 'checkpoint', source: 'deterministic', reason: why })",
+    "replace": "      : { type: 'context/compact', outcome: 'checkpoint', source: 'model', reason: why })",
+    "count": 1,
+    "specs": [
+      "zb36-checkpoint-summary.spec.ts"
+    ],
+    "pattern": "zb36-7",
+    "targets": [
+      "zb36-7"
+    ],
+    "desc": "退回原因上屏"
+  },
+  {
+    "id": "N12 摘要请求时限不生效",
+    "file": "src/host-core/session-handle.ts",
+    "find": "      const timer = setTimeout(() => {\r\n        timedOut = true\r\n        finish({ text: null, reason: 'timeout' })\r\n      }, self.checkpointTimeoutMs())\r\n",
+    "replace": "      const timer = setTimeout(() => {}, 2_147_483_647)\r\n",
+    "count": 1,
+    "specs": [
+      "zb36-checkpoint-summary.spec.ts"
+    ],
+    "pattern": "zb36-7",
+    "targets": [
+      "zb36-7"
+    ],
+    "desc": "超时退回确定性摘要"
+  },
+  {
+    "id": "N13 无摘要通道也走异步路径",
+    "file": "src/host-core/session-handle.ts",
+    "find": "if (!this.deps.checkpointRequest || !planFn) {",
+    "replace": "if (!planFn) {",
+    "count": 1,
+    "specs": [
+      "zb36-checkpoint-summary.spec.ts"
+    ],
+    "pattern": "zb36-8",
+    "targets": [
+      "zb36-8"
+    ],
+    "desc": "无通道 = 同步确定性摘要、无 checkpoint 留痕"
+  },
+  {
+    "id": "N14 摘要请求的用量不落链",
+    "file": "src/host-core/session-handle.ts",
+    "find": "chars: text.length, ...(usage ? { usage } : {})",
+    "replace": "chars: text.length",
+    "count": 1,
+    "specs": [
+      "zb36-checkpoint-summary.spec.ts"
+    ],
+    "pattern": "zb36-6",
+    "targets": [
+      "zb36-6"
+    ],
+    "desc": "计量事实在链"
+  },
+  {
+    "id": "N15 超窗恢复不走模型摘要",
+    "file": "src/host-core/session-handle.ts",
+    "find": "const compacted = this.compactInTurn(turnId, 1, true)",
+    "replace": "const compacted = (() => { applyInTurnCompaction(this.log, { turnId: 'compaction', inTurn: { turnId, protectLastSteps: 1 } }); return true })()",
+    "count": 1,
+    "specs": [
+      "zb36-checkpoint-summary.spec.ts"
+    ],
+    "pattern": "zb36-10",
+    "targets": [
+      "zb36-10"
+    ],
+    "desc": "强制压缩同样用检查点摘要"
+  }
+]

@@ -40,7 +40,17 @@ test('C1·readGitHead + staleBaseline：真 git 仓 HEAD 快捷判——前移 =
   g('init')
   g('add', '.')
   g('-c', 'user.email=t@t.local', '-c', 'user.name=t', 'commit', '-m', 'init')
-  const head = readGitHead(root)
+  // 全量并发下 Windows 偶发子进程 spawn 失败（readGitHead 契约 = git 不可用返 null——它不抛）：
+  // 读不到就短暂重试，避免把「环境抖动」误判成「HEAD 未变」（2026-12-17 实测：随机返 null → 本用例假红）
+  const readHeadRetry = (): string | null => {
+    for (let i = 0; i < 20; i++) {
+      const h = readGitHead(root)
+      if (h) return h
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100)
+    }
+    return null
+  }
+  const head = readHeadRetry()
   assert.ok(head, 'git 仓 HEAD 可读')
   const baseline = buildBaseline(root, ['doc.txt'])
   assert.equal(baseline.estimated, false)
@@ -56,8 +66,9 @@ test('C1·readGitHead + staleBaseline：真 git 仓 HEAD 快捷判——前移 =
   writeFileSync(join(root, 'doc2.txt'), 'new', 'utf8')
   g('add', '.')
   g('-c', 'user.email=t@t.local', '-c', 'user.name=t', 'commit', '-m', 'second')
-  const head2 = readGitHead(root)
+  const head2 = readHeadRetry()
   assert.notEqual(head2, head)
+  assert.ok(head2, '第二次提交后 HEAD 可读')
   const st = staleBaseline(baseline2, head2, root)
   assert.deepEqual(st.files, ['doc.txt'], 'HEAD 前移 = 全基线列变更（页级细化留 RW-1）')
   assert.equal(st.estimated, false)

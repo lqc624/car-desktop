@@ -6,7 +6,7 @@
  * （S2 含推送订阅——ipcRenderer.on 封装在 preload 内，渲染层零逃逸），
  * 无自由通道、无远端加载、无 Node 能力透出（sandbox: true 受限集）。
  */
-import { contextBridge, ipcRenderer } from 'electron'
+import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import { IpcChannel, IpcPushTopic, type CarBridge } from '../shared/ipc-contract.ts'
 
 function subscribe<T>(topic: string, cb: (p: T) => void): () => void {
@@ -68,6 +68,8 @@ const bridge: CarBridge = {
   commandSecurityReset: () => ipcRenderer.invoke(IpcChannel.CommandSecurityReset),
   securitySettingsGet: () => ipcRenderer.invoke(IpcChannel.SecuritySettingsGet),
   securitySettingsSet: (patch) => ipcRenderer.invoke(IpcChannel.SecuritySettingsSet, { patch }),
+  continuationSettingsGet: () => ipcRenderer.invoke(IpcChannel.ContinuationSettingsGet),
+  continuationSettingsSet: (patch) => ipcRenderer.invoke(IpcChannel.ContinuationSettingsSet, { patch }),
   setSessionPolicy: (workspaceId, sessionId, policy) =>
     ipcRenderer.invoke(IpcChannel.SessionSetPolicy, { workspaceId, sessionId, policy }),
   openBackupDir: () => ipcRenderer.invoke(IpcChannel.BackupOpenDir),
@@ -144,6 +146,14 @@ const bridge: CarBridge = {
   attachmentPick: () => ipcRenderer.invoke(IpcChannel.AttachmentPick),
   attachmentAdd: (workspaceId, sessionId, paths) => ipcRenderer.invoke(IpcChannel.AttachmentAdd, { workspaceId, sessionId, paths }),
   attachmentRemove: (workspaceId, sessionId, path) => ipcRenderer.invoke(IpcChannel.AttachmentRemove, { workspaceId, sessionId, path }),
+  // 0.26.0 批 C：拖拽 / 粘贴取磁盘路径——纯桥面（无 IPC 通道）；取不到 = 空串，由渲染层显式报跳过项
+  pathForFile: (file) => {
+    try {
+      return (webUtils.getPathForFile as (f: unknown) => string)(file)
+    } catch {
+      return ''
+    }
+  },
   // —— T-FV：文件查看器（预览/落链 = 宿主；shell 打开 = main 侧，可执行扩展拒绝面） ——
   filePreview: (workspaceId, sessionId, path) => ipcRenderer.invoke(IpcChannel.FilePreview, { workspaceId, sessionId, path }),
   fileOpen: (workspaceId, sessionId, path, how) => ipcRenderer.invoke(IpcChannel.FileOpen, { workspaceId, sessionId, path, how }),

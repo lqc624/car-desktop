@@ -735,10 +735,11 @@ test('ZS-6j 含用户批准卡的组保持展开到回合结束（2026-12-13 裁
   const other = groupToolRuns(items, { enabled: true, activeTurnId: 'T2' })[1]!
   if (other.kind !== 'group') return
   assert.equal(groupAutoOpen(other), false, '别的回合在跑不算')
-  // 对照：无人工批准卡的组——跑完即收（现行为不变）
+  // 对照（2026-12-17 自主 Agent 语义变更）：当前回合即使无人工批准卡也默认展开，
+  // 让执行过程可见；回合收口后仍收起（由上方 gc 判据守住）。
   const pg = groupToolRuns([userMsg(1, 'T1'), tool(2, 'fs_read'), auto(3), tool(4, 'fs_read'), auto(5), agentMsg(9)], { enabled: true, activeTurnId: 'T1' })[1]!
   if (pg.kind !== 'group') return
-  assert.deepEqual([pg.userApproved, pg.turnActive, groupAutoOpen(pg)], [false, true, false])
+  assert.deepEqual([pg.userApproved, pg.turnActive, groupAutoOpen(pg)], [false, true, true])
   // 运行中的组恒展开（与人工批准无关）
   const rg = groupToolRuns([userMsg(1, 'T1'), tool(2, 'fs_read'), tool(3, 'bash_run', { result: null, error: null, running: true })], { enabled: true, activeTurnId: 'T1' })[1]!
   if (rg.kind !== 'group') return
@@ -839,6 +840,7 @@ test('ZS-7d 静态门：OFF 计数行模板 / 实时掩蔽行不变；ON 折叠�
   const st = read('renderer', 'stream-thinking.ts')
   assert.match(st, /本轮耗时\$\{/, 'ON 折叠头给本轮耗时')
   assert.match(stream, /\{thinkHeadText\(item\)\}/, '折叠头走 thinkHeadText')
+  assert.match(stream, /function ThinkBlockBody[\s\S]{0,100}?useState\(true\)/, '自主 Agent 主面：思考块默认展开（2026-12-17；用户仍可收起）')
   assert.doesNotMatch(stream, /durationMs\) : 0/, '不可得时不编 0s')
 })
 
@@ -973,7 +975,7 @@ test('ZS-8c 新内容分隔线 + 阅读位：first-seen-after 锚定 seq（不�
 
 test('ZS-8d 静态门（App）：贴底才滚底 / 回到底部钮 / 显示更早 / 阅读位 / 流式节流接线', async () => {
   const app = read('renderer', 'App.tsx')
-  assert.match(app, /useMemo\(\(\) => buildChatItems\(events, activeTurnId \?\? \(sendInFlight \? optimisticRunningTurn\(events\) : undefined\), showThinking\)/, 'buildChatItems 走 useMemo（流式增量不再全量重建）')
+  assert.match(app, /useMemo\(\(\) => buildChatItems\(events, activeTurnId \?\? \(sendInFlight \? optimisticRunningTurn\(events\) : undefined\), showThinking, runHeads\)/, 'buildChatItems 走 useMemo（流式增量不再全量重建）')
   assert.match(app, /if \(!followRef\.current\.pinned\) return/, '自动滚底以贴底态为闸')
   assert.match(app, /followOnScroll\(/, '滚动事件走纯函数状态机')
   assert.match(app, /lastSeenSeqOf\(/, '留屏阅读位走纯函数')

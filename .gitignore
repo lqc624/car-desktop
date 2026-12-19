@@ -11,3 +11,6 @@ release-*/
 .verify-sbg/
 .verify-1109/
 .tmp-verify-si/
+# e2e 运行/证据目录（每次 run 独立 runId；只由 npm run e2e 生成，不入库）
+.e2e/
+.tmp-*-evidence/

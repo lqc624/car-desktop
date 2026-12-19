@@ -1,0 +1,170 @@
+// CAR Desktop e2e · 夹具构建（每次 run 全新 env 目录：ws / ws2 / userData）
+// 沿用批 C 终验夹具口径：真实哈希链会话（内核 SessionFileStore + SessionLog），桌面可直接打开。
+//   ws/S-main（30 回合 > CHAT_WINDOW_TURNS=20 → 前 10 回合在窗口外）
+//     - 回合 2 的 fs_read 结果含 NEEDLE-OLD-2（窗口外 → 查找必须先扩窗）
+//     - 回合 3 / 25 = 同回合 3 张连续工具卡（成组），第二张结果含 NEEDLE-GROUP-{t}
+//     - 回合 26 思考块含 NEEDLE-THINK-26（不在查找域）
+//     - 回合 1 user 文本 >24 字（问题地图摘要截断 …）
+//   ws/S-other（2 回合）· ws2/S-main（2 回合，同 sid 异工作区——草稿隔离）
+import { createHash } from 'node:crypto'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { SessionFileStore, SessionLog } from '@lqc123qwe/car-runtime'
+
+const filler = '这一行是填充文本，用来把工具结果撑过折叠阈值。'.repeat(24)
+const md = (t, tag) =>
+  `### 第 ${t} 回合小结（${tag}）\n\n已读取 \`src/mod${t}.ts\` 并核对 **导出面**：\n\n- 条目一\n- 条目二\n\n\`\`\`ts\nexport const value${t} = ${t}\n\`\`\`\n\n| 列 A | 列 B |\n|---|---|\n| ${t} | ok |\n\n结论 ${t}：一切正常。`
+
+function buildChain(dir, sid, title, o) {
+  const sdir = join(dir, '.car', 'sessions')
+  mkdirSync(sdir, { recursive: true })
+  const store = new SessionFileStore(join(sdir, `${sid}.jsonl`))
+  const log = new SessionLog(sid)
+  log.attachSink((line) => store.append(line))
+  log.append('runtime', 'system', 'session', { type: 'session-start', workspaceId: 'fixture' })
+  for (let t = 1; t <= o.turns; t++) {
+    const id = `T${t}`
+    log.append('user', 'user', id, o.userText(t))
+    log.append('runtime', 'system', id, { type: 'turn/dispatch', turnId: id })
+    log.append('runtime', 'usage', id, { model: 'mock', adapterId: 'openai', input: 800 + t, output: 120, cacheRead: 0, cacheCreation: 0, providerRaw: null })
+    log.append('model', 'thinking', id, o.thinkNeedleTurn === t ? `思考：NEEDLE-THINK-${t} 只在思考块里，不该被查找命中。` : `思考第一块：先确认文件路径与读取范围（回合 ${t}）。`, { blockIndex: 0 })
+    log.append('model', 'thinking', id, `思考第二块：读取后按导出面逐项核对。`, { blockIndex: 1 })
+    if ((o.groupTurns ?? []).includes(t)) {
+      for (const [i, f] of ['g1.txt', 'g2.txt', 'g3.txt'].entries()) {
+        const cid = `call_${t}_g${i}`
+        log.append('model', 'toolCall', id, { id: cid, tool: 'fs_read', args: { path: `src/group/${f}` } })
+        log.append('plugin', 'toolResult', id, { id: cid, result: { path: `src/group/${f}`, bytes: 2048, truncated: false, content: `${filler}${i === 1 ? `NEEDLE-GROUP-${t}` : ''}# ${t}` } })
+      }
+    } else if (o.policyAuthz) {
+      // 哨兵夹具（§7-1 盲区）：默认策略下逐卡落「授权决策 APPROVED（policy）」叙事行——真实会话的分组触发条件
+      for (const [i, f] of ['p1.txt', 'p2.txt', 'p3.txt'].entries()) {
+        const cid = `call_${t}_p${i}`
+        log.append('model', 'toolCall', id, { id: cid, tool: 'fs_read', args: { path: `src/policy/${f}` } })
+        log.append('plugin', 'toolResult', id, { id: cid, result: { path: `src/policy/${f}`, bytes: 1024, truncated: false, content: `${filler}# policy ${i}` } })
+        log.append('runtime', 'turnEnd', `authz:S-sentinel:tool:fs_read:${cid}`, { decision: 'APPROVED', decidedBy: 'policy' })
+      }
+    } else if (o.dock) {
+      // 布局哨兵夹具：todo_write 三态待办 + 已收口 bash 任务（待办/状态面板折叠头 + 展开明细用）
+      const cTodo = `call_${t}_todo`
+      log.append('model', 'toolCall', id, {
+        id: cTodo,
+        tool: 'todo_write',
+        args: {
+          todos: [
+            { content: '读取输入区布局与样式', status: 'done' },
+            { content: '核对附件条与待办/状态面板层级', status: 'in_progress' },
+            { content: '跑 e2e 与四门复核', status: 'pending' },
+          ],
+        },
+      })
+      log.append('plugin', 'toolResult', id, { id: cTodo, result: { ok: true } })
+      const cBash = `call_${t}_dbash`
+      log.append('model', 'toolCall', id, { id: cBash, tool: 'bash_run', args: { command: 'npm run e2e' } })
+      log.append('plugin', 'toolResult', id, { id: cBash, result: { ok: true, taskId: 'bash_dock_1', state: 'running', note: '后台任务已启动（bash/start 落链）' } })
+      log.append('runtime', 'system', id, { type: 'bash/start', taskId: 'bash_dock_1', command: 'npm run e2e' })
+      log.append('runtime', 'system', id, { type: 'bash/exit', taskId: 'bash_dock_1', exitCode: 0 })
+    } else {
+      const cidA = `call_${t}_a`
+      log.append('model', 'toolCall', id, { id: cidA, tool: 'fs_read', args: { path: `src/mod${t}.ts` } })
+      log.append('plugin', 'toolResult', id, { id: cidA, result: { path: `src/mod${t}.ts`, bytes: 1536 + t, truncated: false, content: `${filler}${o.needleOldTurn === t ? `NEEDLE-OLD-${t}` : ''}# ${t}` } })
+      const cidB = `call_${t}_b`
+      log.append('model', 'toolCall', id, { id: cidB, tool: 'bash_run', args: { command: `dir /b src\\mod${t}.ts` } })
+      log.append('plugin', 'toolResult', id, { id: cidB, result: { ok: true, taskId: `bash_${t}`, state: 'running', note: '后台任务已启动（bash/start 落链）' } })
+    }
+    log.append('runtime', 'usage', id, { model: 'mock', adapterId: 'openai', input: 900 + t, output: 240, cacheRead: 0, cacheCreation: 0, providerRaw: null })
+    log.append('model', 'assistant', id, md(t, o.tag))
+    log.append('runtime', 'turnEnd', id, null, { reason: 'completed', usage: { input: 900 + t, output: 240, cacheRead: 0, cacheCreation: 0 } })
+  }
+  store.close()
+  const idxPath = join(dir, '.car', 'session-index.json')
+  let idx = { version: 1, sessions: {} }
+  try { idx = JSON.parse(readFileSync(idxPath, 'utf8')) } catch { /* 首次建账 */ }
+  idx.sessions[sid] = { title }
+  writeFileSync(idxPath, JSON.stringify(idx, null, 2), 'utf8')
+  return { events: log.events.length, brokenAt: SessionLog.fromEvents(sid, log.events).verifyChain() }
+}
+
+/**
+ * 建 env（幂等重建）：ws / ws2 / userData + 夹具文件 + 链会话 + workspaces.json。
+ * @param {{ envDir: string, mockBaseUrl: string }} opts mockBaseUrl 形如 http://127.0.0.1:<port>/v1
+ */
+export function prepareEnv({ envDir, mockBaseUrl }) {
+  const ENV = resolve(envDir)
+  const ws = join(ENV, 'ws')
+  const ws2 = join(ENV, 'ws2')
+  const userData = join(ENV, 'userData')
+  for (const d of [ws, ws2, userData]) {
+    if (existsSync(d)) rmSync(d, { recursive: true, force: true })
+    mkdirSync(d, { recursive: true })
+  }
+  mkdirSync(join(ws, '.car', 'sessions'), { recursive: true })
+  mkdirSync(join(ws2, '.car', 'sessions'), { recursive: true })
+
+  const line = '这一行是填充文本，用来把工具结果撑过折叠阈值（600 字符 / 12 行）。\n'
+  for (const [name, n] of [['a.txt', 30], ['b.txt', 45], ['c.txt', 60], ['think.txt', 3]]) {
+    writeFileSync(join(ws, name), `${name}\n` + line.repeat(n), 'utf8')
+  }
+  const CFG = `export default { llm: { baseUrl: '${mockBaseUrl}', model: 'mock' } }\n`
+  writeFileSync(join(ws, 'car.config.ts'), CFG, 'utf8')
+  writeFileSync(join(ws2, 'car.config.ts'), CFG, 'utf8')
+
+  // 拖拽 / 粘贴夹具（附件必须落在工作区内）
+  writeFileSync(join(ws, 'drop-a.txt'), 'DROP-A：全文注入夹具（文本类 ≤200KB）。\n'.repeat(6), 'utf8')
+  writeFileSync(join(ws, 'drop-big.bin'), Buffer.alloc(300 * 1024, 7))
+
+  const info = (p) => {
+    const abs = resolve(p)
+    return { id: createHash('sha256').update(abs).digest('hex').slice(0, 8), name: posixBasename(abs), path: abs, configPath: join(abs, 'car.config.ts'), configError: null }
+  }
+  const w1 = info(ws)
+  const w2 = info(ws2)
+  writeFileSync(join(userData, 'workspaces.json'), JSON.stringify({ workspaces: [w1, w2] }, null, 2), 'utf8')
+  // browserEnabled:true = main 启动期对主窗口 appendSwitch(remote-debugging-port=CAR_CDP_PORT)——CDP 驱动缝
+  writeFileSync(join(userData, 'browser-settings.json'), JSON.stringify({ browserEnabled: true }, null, 2), 'utf8')
+
+  const out = {
+    ws,
+    ws2,
+    userData,
+    wsId: w1.id,
+    ws2Id: w2.id,
+    main: buildChain(ws, 'S-main', '批C主会话', {
+      turns: 30,
+      tag: 'MAIN',
+      userText: (t) => (t === 1 ? 'Q1：请读取 src/mod1.ts 并总结导出面与调用点（这条刻意写长，用来验问题地图摘要截断）' : `Q${t}：请读取 src/mod${t}.ts 并总结`),
+      needleOldTurn: 2,
+      groupTurns: [3, 25],
+      thinkNeedleTurn: 26,
+    }),
+    other: buildChain(ws, 'S-other', '批C另一会话', {
+      turns: 2,
+      tag: 'OTHER',
+      userText: (t) => `OTHER-Q${t}：另一会话的第 ${t} 问`,
+    }),
+    ws2main: buildChain(ws2, 'S-main', '第二工作区同sid', {
+      turns: 2,
+      tag: 'WS2',
+      userText: (t) => `WS2-Q${t}：第二工作区同 sid 的第 ${t} 问`,
+    }),
+    // 哨兵会话：1 回合 3 张工具卡，逐卡带「授权决策 APPROVED（policy）」叙事行（分组触发 + 真 DOM 消毒 + 可见性哨兵用）
+    sentinel: buildChain(ws, 'S-sentinel', '哨兵会话', {
+      turns: 1,
+      tag: 'SENTINEL',
+      userText: (t) => `SENTINEL-Q${t}`,
+      policyAuthz: true,
+    }),
+    // 布局哨兵会话：1 回合 todo_write（三态）+ bash/start→bash/exit（折叠头/展开明细/输入卡两行布局断言用）
+    dock: buildChain(ws, 'S-dock', '布局走查会话', {
+      turns: 1,
+      tag: 'DOCK',
+      userText: (t) => `DOCK-Q${t}：布局走查`,
+      dock: true,
+    }),
+  }
+  return out
+}
+
+function posixBasename(p) {
+  const parts = p.split(/[\\/]/).filter(Boolean)
+  return parts[parts.length - 1] ?? p
+}

@@ -330,6 +330,22 @@ body {
   flex-direction: column;
   gap: 12px;
 }
+/* 0.26.0 批 C（C3）：会话内查找条——单行工具条（原先缺样式，输入框独占一行按钮再掉一行，吃 59px） */
+.find-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  margin: 8px 12px 0;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+}
+.find-bar .mm-search { flex: 0 0 300px; width: auto; min-width: 120px; margin-bottom: 0; }
+.find-bar [data-testid="find-count"] { flex: none; min-width: 28px; text-align: center; }
+.find-bar .find-hit { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.find-bar .btn { padding: 2px 8px; font-size: 12px; flex-shrink: 0; }
 .msg {
   display: flex;
   gap: 10px;
@@ -357,6 +373,16 @@ body {
 }
 .msg.agent .who {
   background: var(--accent);
+}
+/* 0.26.0 批 C（C4）：气泡动作条——徽标 / ⎇ 分叉 / ✎ 改问法 / 复制从 28×28 头像盒里挪出（原样式把
+   按钮挤成竖排溢出头像），与头像同顶对齐；⎇ 分叉仍按 hover 显影 */
+.msg-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex-shrink: 0;
+  align-self: flex-start;
 }
 .msg .bubble {
   background: var(--bg);
@@ -465,12 +491,23 @@ button.sp-reclaim:hover {
   line-height: 1.5;
   word-break: break-all;
 }
+/* 布局优化：输入卡 = 上（附件 chips）/ 中（textarea 满宽）/ 下（工具条：左输入工具 · 右上下文/模型/发送）
+   position:relative → 斜杠菜单 .ctx-up 锚到输入卡上沿（此前锚 .chat 整卡导致弹出视口外） */
 .chat-input {
+  position: relative;
   display: flex;
-  gap: 8px;
-  padding: 10px 12px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  padding: 8px 12px 10px;
   border-top: 1px solid var(--border);
   flex-shrink: 0;
+}
+.chat-input.drag-over {
+  background: var(--accent-soft);
+  outline: 2px dashed var(--accent);
+  outline-offset: -4px;
+  border-radius: 8px;
 }
 .chat-input input {
   flex: 1;
@@ -482,6 +519,21 @@ button.sp-reclaim:hover {
 }
 .chat-input input:disabled {
   background: var(--bg);
+}
+/* 0.26.0 批 C（ZS-9）：多行输入框——行高显式给值，自动增高封顶（inputHeight 按 computed line-height
+   算 8 行）才与实际行高同口径；缺省 line-height: normal 会让封顶落到 10 行开外 */
+.chat-input textarea {
+  flex: none;
+  width: 100%;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 13px;
+  line-height: 20px;
+  font-family: inherit;
+  resize: none;
+  overflow-y: auto;
 }
 .item.sess {
   display: flex;
@@ -624,12 +676,33 @@ button.sp-reclaim:hover {
 
 /* ===== S5：左栏三段式 + 输入区右下聚类 + 模型菜单（原型 v0.5 同构） ===== */
 .sidebar { overflow: hidden; }
+/* 左侧菜单布局优化：导航 2 列紧凑网格（标题单行；副标题移入 title）——原 11 项两行列表占 ~560px，压得工作区/会话列表只剩 1 行多；
+   改后导航总高约 160px，高度还给工作区/会话列表；侧栏整体无溢出，仅工作区列表内滚 */
+.sidebar { padding: 10px 8px; }
+.sidebar .brand { padding: 2px 6px 8px; }
+.sidebar .sec { padding: 8px 8px 4px; font-size: 10.5px; letter-spacing: 0.06em; }
+.sidebar .sec .mini { padding: 1px 7px; font-size: 10.5px; }
+.side-nav { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px; padding: 0 2px; }
+.side-nav .item { min-width: 0; padding: 4px 6px; gap: 5px; border-radius: 6px; line-height: 17px; }
+.side-nav .item > span:last-child { min-width: 0; display: block; }
+.side-nav .item .ico { flex: none; width: 14px; text-align: center; font-size: 12px; line-height: 16px; }
+.side-nav .item b { font-size: 12px; line-height: 17px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.side-nav .item small { display: none; }
+.side-nav .item.sel { box-shadow: inset 2px 0 0 var(--accent); }
+.sidebar .manual input { padding: 4px 8px; font-size: 11.5px; }
+.sidebar .side-foot { padding-top: 6px; gap: 4px; }
+.sidebar .side-foot .foot { font-size: 10.5px; line-height: 1.35; }
+.list.grow { padding-right: 2px; }
+.list.grow::-webkit-scrollbar { width: 6px; }
+.list.grow::-webkit-scrollbar-thumb { background: rgba(127, 127, 127, 0.28); border-radius: 3px; }
+.list.grow::-webkit-scrollbar-track { background: transparent; }
 .brand { padding: 4px 6px 10px; border-bottom: 1px solid var(--border); }
 .list.grow { flex: 1; min-height: 80px; overflow-y: auto; }
 .side-foot { border-top: 1px solid var(--border); padding-top: 8px; display: flex; flex-direction: column; gap: 6px; flex-shrink: 0; }
 .side-foot .foot { margin-top: 0; border-top: 0; padding-top: 0; }
-.chat-input { align-items: center; }
-.input-cluster { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+.composer-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.input-tools { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
+.input-cluster { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: flex-end; flex-shrink: 0; margin-left: auto; }
 .cluster-item { display: flex; align-items: center; }
 /* 上下文用量片（圆环 + 读数一体——读数免点击可见；无窗口声明回退 token 真值，D-C5） */
 .ctx-chip { display: inline-flex; align-items: center; gap: 6px; }
@@ -642,6 +715,10 @@ button.sp-reclaim:hover {
 .model-chip-effort { flex: none; font-size: 10px; line-height: 14px; padding: 0 5px; border: 1px solid currentColor; border-radius: 99px; color: var(--accent, #5e6ad2); }
 .model-chip-caret { flex: none; opacity: 0.7; }
 .ctx-up { position: absolute; bottom: calc(100% + 8px); left: 0; z-index: 30; display: flex; flex-direction: column; gap: 4px; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; min-width: 320px; box-shadow: 0 12px 32px rgba(20, 20, 40, 0.16); font-size: 12px; color: var(--text-2); }
+.slash-menu { left: 12px; bottom: calc(100% + 6px); max-height: 300px; overflow-y: auto; padding: 8px; gap: 2px; }
+/* 0.26.0 批 D（P3）：/compact 不可压缩时菜单置灰（仍可执行——内核 fail-visible 兜底） */
+.mm-pick.slash-blocked { opacity: 0.55; }
+.mm-pick.slash-blocked .slash-blocked-tag { color: #b97d10; font-weight: 600; font-size: 11px; margin-left: 4px; }
 /* 上下文面板浮动位（锚 .chat 右下——输入区上方弹出） */
 .ctx-float { left: auto; right: 16px; bottom: 64px; max-height: 56vh; overflow-y: auto; min-width: 380px; }
 /* 上下文明细弹层：表头 + 分节 + 标签/数值对齐 */
@@ -703,7 +780,7 @@ button.sp-reclaim:hover {
 .cap-form input, .cap-form textarea, .cap-form select { background: var(--bg, #14171c); border: 1px solid var(--line, #2a2f3a); border-radius: 8px; padding: 7px 10px; color: inherit; font-family: inherit; font-size: 13px; }
 .cap-form-row { display: flex; align-items: center; gap: 8px; }
 .cap-form-row input, .cap-form-row select { flex: 1; }
-.ref-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 4px 8px; }
+.ref-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 0 2px; }
 .ref-chip { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; border: 1px solid rgba(94, 106, 210, 0.45); background: rgba(94, 106, 210, 0.1); border-radius: 999px; padding: 2px 4px 2px 9px; }
 .ref-chip small { color: var(--warn, #b97d10); }
 .ref-x { border: 0; background: transparent; color: inherit; cursor: pointer; font-size: 11px; padding: 1px 5px; border-radius: 999px; }
@@ -859,8 +936,17 @@ button.sp-reclaim:hover {
 /* v0.4（T-29/T-30）：子链跳转按钮 + 子 Agent 状态区（最小档） */
 .line .link-btn { margin-left: 8px; font-size: 11px; padding: 1px 7px; border-radius: 6px; border: 1px solid rgba(94, 106, 210, 0.45); background: transparent; color: var(--accent, #5e6ad2); cursor: pointer; }
 .line .link-btn:hover { background: rgba(94, 106, 210, 0.12); }
-.subagent-panel { margin: 4px 14px; border: 1px solid rgba(127, 127, 127, 0.25); border-radius: 10px; padding: 8px 10px; font-size: 12px; background: rgba(127, 127, 127, 0.05); }
-.subagent-panel .sp-head { display: flex; gap: 10px; align-items: baseline; margin-bottom: 6px; }
+/* 0.26.0 批 D（P2）：侧栏会话行草稿徽标（轻量小徽标——标题仍 ellipsis） */
+.sess-draft { display: inline-block; margin-left: 5px; padding: 0 4px; font-size: 10px; font-weight: 600; line-height: 15px; color: var(--accent, #5e6ad2); background: var(--accent-soft, rgba(94, 106, 210, 0.14)); border: 1px solid rgba(94, 106, 210, 0.3); border-radius: 4px; vertical-align: 1px; white-space: nowrap; }
+/* 0.26.0 批 D（P1）：历史压缩分隔条（同 .new-content-divider 家族——横贯消息流，可展开摘要） */
+.line.compact-divider { align-self: stretch; text-align: left; display: flex; flex-direction: column; gap: 5px; margin: 4px 0; padding: 6px 2px; border-top: 1px dashed rgba(127, 127, 127, 0.32); border-bottom: 1px dashed rgba(127, 127, 127, 0.32); flex-shrink: 0; }
+.compact-divider .compact-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.compact-divider .compact-label { font-size: 12px; font-weight: 600; color: var(--text-2, #8b93a7); }
+.compact-divider .compact-toggle { margin-left: 0; }
+.compact-divider .compact-summary { margin: 0; padding: 8px 10px; max-height: 220px; overflow-y: auto; background: rgba(127, 127, 127, 0.06); border: 1px solid rgba(127, 127, 127, 0.2); border-radius: 6px; font-family: Consolas, 'Cascadia Mono', monospace; font-size: 11.5px; line-height: 1.55; white-space: pre-wrap; word-break: break-word; color: var(--text-2, #8b93a7); }
+.compact-divider .compact-more { align-self: flex-start; margin-left: 0; }
+.subagent-panel { margin: 8px 12px 0; border: 1px solid rgba(127, 127, 127, 0.25); border-radius: 8px; padding: 6px 12px; font-size: 12px; background: rgba(127, 127, 127, 0.05); flex-shrink: 0; }
+.subagent-panel .sp-head { display: flex; gap: 8px; align-items: center; margin-bottom: 0; min-height: 22px; }
 .subagent-panel .sp-row { display: flex; gap: 8px; align-items: center; padding: 3px 0; border-top: 1px dashed rgba(127, 127, 127, 0.18); }
 .subagent-panel .sp-row:first-of-type { border-top: none; }
 .subagent-panel .sp-state { font-size: 11px; border-radius: 999px; padding: 1px 8px; }
@@ -1007,11 +1093,12 @@ button.sp-reclaim:hover {
 .subagent-panel .sp-badge { font-size: 11px; color: var(--accent, #5e6ad2); background: var(--accent-soft, #eeeefb); border-radius: 999px; padding: 1px 8px; font-weight: 600; }
 .subagent-panel .sp-badge.warn { color: #b97d10; background: #fdf3e0; }
 .subagent-panel .sp-flex { flex: 1; }
-.subagent-panel .sp-strategy { font-size: 11px; border: 1px solid rgba(127, 127, 127, 0.3); background: transparent; color: var(--text-3, #8a8a94); border-radius: 6px; padding: 1px 7px; cursor: pointer; }
-.subagent-panel .sp-strategy:hover { color: var(--accent, #5e6ad2); border-color: rgba(94, 106, 210, 0.5); }
+.subagent-panel .sp-strategy { font-size: 11px; border: 1px solid transparent; background: transparent; color: var(--text-3, #8a8a94); border-radius: 6px; padding: 0 4px; line-height: 18px; cursor: pointer; }
+.subagent-panel .sp-strategy:hover { color: var(--accent, #5e6ad2); border-color: rgba(94, 106, 210, 0.45); }
 .subagent-panel .sp-caret { color: var(--text-3, #8a8a94); transition: transform 0.15s; display: inline-block; }
 .subagent-panel .sp-caret.open { transform: rotate(180deg); }
-.subagent-panel .sp-body { display: flex; flex-direction: column; }
+.subagent-panel .sp-body { display: flex; flex-direction: column; margin-top: 6px; }
+.todo-panel .sp-body { max-height: 26vh; overflow-y: auto; padding-right: 4px; }
 .subagent-panel .sp-type { font-size: 10px; border-radius: 4px; padding: 1px 6px; font-weight: 600; white-space: nowrap; flex: none; }
 .subagent-panel .sp-type.bash { color: #b97d10; background: #fdf3e0; }
 .subagent-panel .sp-type.subagent { color: var(--accent, #5e6ad2); background: var(--accent-soft, #eeeefb); }
@@ -1115,7 +1202,7 @@ button.sp-reclaim:hover {
 .authz-sel input[type='checkbox'] { accent-color: #2f6fd6; }
 
 /* ── 0.13.0 Z-1 会话内分叉（D-Z13-3）：消息行 ⎇ 入口（hover 显影） ── */
-.msg .fork-btn { display: none; margin-left: 8px; }
+.msg .fork-btn { display: none; }
 .msg:hover .fork-btn, .msg .fork-btn:focus-visible { display: inline-flex; }
 
 /* ── 0.15.0 Z-1 延伸（D-Z15-1~4）：谱系抽屉面板 + 分叉点行 + 分支对比 ── */
@@ -1301,9 +1388,60 @@ button.tc-badge:hover { filter: brightness(0.95); text-decoration: underline; }
    min-height:auto 挡住收缩，但**设了 overflow 的项最小高度归零**——.tool-group 为圆角裁切设了
    overflow:hidden，内容一溢出整行被压成一道边框线（批 B 终验截图抓出：DOM 断言全绿而屏上不可见）。 */
 .tool-group, .new-content-divider, .chat-load-earlier { flex-shrink: 0; }
-/* ZS-5：授权卡 ↔ 工具卡互锚——目标行闪一下 */
-.row-flash { animation: row-flash 1.6s ease-out 1; }
+/* ZS-5：授权卡 ↔ 工具卡互锚——目标行闪一下（走 data 属性：命中行随后被 React 重渲（分组自动展开
+   改 className）时，手加的 class 会被整串覆写掉，定位成功却无高亮） */
+[data-flash='1'] { animation: row-flash 1.6s ease-out 1; }
 @keyframes row-flash {
   0%, 100% { box-shadow: none; }
   20%, 55% { box-shadow: 0 0 0 3px rgba(94, 106, 210, 0.5); }
 }
+
+/* CR-2 可读进度：执行段头（R1）/ 续轮细分隔线（R2）/ 检查点行（R3）/ 状态面板轮次·预算环·当前活动
+   （R5 / R6）/ 工具分组的轮次标（R8）。.chat-scroll 是列向 flex 容器——直接子元素显式不收缩 */
+.run-head {
+  align-self: stretch;
+  flex-shrink: 0;
+  margin: 10px 0 2px;
+  padding: 3px 10px;
+  border-left: 3px solid var(--accent);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--accent, #5e6ad2) 8%, transparent);
+  color: var(--text-2);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.run-head.live { color: var(--text); font-weight: 600; }
+.run-head.amber { border-left-color: #b97d10; background: rgba(185, 125, 16, 0.08); color: #b97d10; }
+.run-divider {
+  align-self: stretch;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 4px 0;
+  color: var(--text-3);
+  font-size: 11.5px;
+}
+.run-divider .rd-line { flex: 1; border-top: 1px dashed rgba(127, 127, 127, 0.35); }
+.run-divider .rd-text { white-space: nowrap; }
+.run-divider.retracted { opacity: 0.6; }
+.run-divider.retracted .rd-text { text-decoration: line-through; }
+.line.run-checkpoint {
+  align-self: stretch;
+  flex-shrink: 0;
+  margin: 4px 0;
+  padding: 3px 10px;
+  border-left: 3px solid var(--ok);
+  border-radius: 6px;
+  background: var(--ok-soft);
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+}
+.subagent-panel .sp-progress { font-size: 11.5px; color: var(--text-2); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.subagent-panel .run-ring { flex: none; transform: rotate(-90deg); }
+.run-ring .ring-track { fill: none; stroke: rgba(127, 127, 127, 0.28); stroke-width: 2.5; }
+.run-ring .ring-value { fill: none; stroke: var(--accent, #5e6ad2); stroke-width: 2.5; stroke-linecap: round; transition: stroke-dashoffset 0.3s ease; }
+.run-ring.amber .ring-value { stroke: #b97d10; }
+.subagent-panel .sp-activity { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.subagent-panel .sp-activity .mini { margin-left: 6px; font-size: 10px; padding: 1px 6px; }
+.tg-round { flex: none; padding: 0 6px; border: 1px solid var(--border); border-radius: 99px; color: var(--text-3); font-size: 10px; font-weight: 600; white-space: nowrap; }

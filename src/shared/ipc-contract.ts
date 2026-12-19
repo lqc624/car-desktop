@@ -198,6 +198,9 @@ export const IpcChannel = {
   SecuritySettingsGet: 'securitySettings:get',
   /** 安全中心设置部分更新（patch 合并；校验 fail-visible） */
   SecuritySettingsSet: 'securitySettings:set',
+  /** CR-1：连续执行设置读 / 部分更新（userData——端侧元数据不落链） */
+  ContinuationSettingsGet: 'continuationSettings:get',
+  ContinuationSettingsSet: 'continuationSettings:set',
   /** 会话策略切换（default/session/readonly；session/policy 事件落链——D-S2-3 口径） */
   SessionSetPolicy: 'session:set-policy',
   /** 打开备份目录（main 侧 shell 能力——同 workspace:pick 先例，不入宿主 dispatch） */
@@ -476,6 +479,43 @@ export interface QuestionResolvedPush {
 
 export type SessionRuntimePhase = 'idle' | 'running' | 'waiting-authz' | 'waiting-question' | 'faulted'
 
+// —— CR-2（0.26.0 / 设计 §6.10）：Run 进度投影 ——
+
+export type RunBudgetKey = 'rounds' | 'steps' | 'wallClock' | 'requests'
+
+export interface RunBudgetCell {
+  used: number
+  max: number
+}
+
+/**
+ * 连续执行（Run）的进度投影——运行时快照的可选项（旧宿主缺省无此键）。计数口径与检查点叙事
+ * `turn/continuation.progress` 同源（宿主同一套链上派生）：屏面数字 = 链上数字；重开会话后段头与
+ * 检查点行从链上回放得到同一组事实。activity 取自最近一条在途请求或运行中的工具卡，零新增模型调用。
+ */
+export interface RunProgressState {
+  runId: string
+  /** 当前轮号：执行中 = 本轮序号；两轮之间（续轮排队 / 退避等待）= 即将执行的轮号 */
+  round: number
+  /** 本轮第几步（实时；请求在途的那一步计入） */
+  step: number
+  /** Run 累计步数（已落链的请求——一次请求 = 一步） */
+  stepsTotal: number
+  /** Run 累计工具调用 */
+  toolCalls: number
+  /** Run 累计成功写操作 */
+  writes: number
+  /** 本 Run 最近一次 todo_write 的清单（没写过 = null） */
+  todo: { done: number; total: number; current: string } | null
+  /** 自 Run 起点起到快照时刻（毫秒） */
+  elapsedMs: number
+  budget: Record<RunBudgetKey, RunBudgetCell>
+  /** 当前活动：运行中的工具卡 / 在途模型请求（含回合内压缩的旁路摘要请求）；两者皆无 = null */
+  activity: { kind: 'thinking' | 'tool'; label: string; since: number } | null
+  /** 空闲时快照整体不带 progress（不设 idle 值） */
+  phase: 'thinking' | 'running-tool' | 'awaiting-authz' | 'awaiting-answer' | 'checkpoint'
+}
+
 /**
  * 会话运行时快照——回答「现在正在执行什么、排队什么、等待什么、是否故障」（哈希链回答的是
  * 「历史上发生过什么」，两者互补，不互为副本）。宿主注册表为权威：session:open 随返回，
@@ -510,6 +550,12 @@ export interface SessionRuntimeState {
   pendingQuestions: QuestionPendingPush[]
   /** 连 turnEnd 都无法落链的回合故障（内核可落链的 error 仍走 turnEnd，不进此处）；下回合开始清除 */
   lastFault?: { turnId?: string; code: string; message: string }
+  /**
+   * CR-2（设计 §6.10）：连续执行的进度投影——有 Run 在跑（含两轮之间的检查点）时才有；空闲 / 只读
+   * 回放无此键（旧宿主亦无——渲染层缺省即不显段头与预算面）。不落链不持久：链上事实本体是各检查点
+   * 叙事里的 progress，本项是同一套计数的实时值。
+   */
+  progress?: RunProgressState
   ts: number
 }
 
@@ -1043,6 +1089,29 @@ export interface SecuritySettingsPatch {
   }
 }
 
+/** CR-1（0.26.0）：连续执行设置——Run 预算四维 / 检查点间隔 / 无进展止损 / 拒绝熔断 / 自动重试（端侧元数据，不落链） */
+export interface ContinuationSettingsDTO {
+  mode: 'auto' | 'off'
+  budget: {
+    maxRounds: number
+    maxSteps: number
+    maxWallClockMs: number
+    maxRequests: number
+    checkpointEverySteps: number
+  }
+  stallCheckpoints: number
+  denyBudget: number
+  maxRetries: number
+}
+
+export interface ContinuationSettingsPatch {
+  mode?: 'auto' | 'off'
+  budget?: Partial<ContinuationSettingsDTO['budget']>
+  stallCheckpoints?: number
+  denyBudget?: number
+  maxRetries?: number
+}
+
 export interface SessionSetPolicyRequest {
   workspaceId: string
   sessionId: string
@@ -1299,6 +1368,8 @@ export interface IpcRequestMap {
   [IpcChannel.SessionStoragePick]: undefined
   [IpcChannel.SecuritySettingsGet]: undefined
   [IpcChannel.SecuritySettingsSet]: { patch: SecuritySettingsPatch }
+  [IpcChannel.ContinuationSettingsGet]: undefined
+  [IpcChannel.ContinuationSettingsSet]: { patch: ContinuationSettingsPatch }
   [IpcChannel.SessionSetPolicy]: SessionSetPolicyRequest
   [IpcChannel.BackupOpenDir]: undefined
   [IpcChannel.OpenExternalUrl]: { url: string }
@@ -1460,6 +1531,12 @@ export interface CarBridge {
   /** 附件登记（工作区外/拒绝规则路径 fail-visible） */
   attachmentAdd(workspaceId: string, sessionId: string, paths: string[]): Promise<AttachmentRowDTO[]>
   attachmentRemove(workspaceId: string, sessionId: string, path: string): Promise<void>
+  /**
+   * 0.26.0 批 C：拖拽 / 粘贴文件取磁盘路径（webUtils.getPathForFile——Electron 44 已移除 File.path）。
+   * 纯桥面、不经 IPC 通道（渲染层零 electron / require，gates.spec 红线）。取不到（非磁盘文件，如剪贴板
+   * 截图）= 空串，调用方须显式列出跳过项，禁静默丢。
+   */
+  pathForFile(file: unknown): string
   /** T-FV：文件查看器——受限预览读取（fs_read 同管线；alive 会话落 file/preview 叙事） */
   filePreview(workspaceId: string, sessionId: string, path: string): Promise<FilePreviewResultDTO>
   /** T-FV：打开动作落链（shell 成功后由渲染层调用——宿主只管叙事） */
@@ -1483,6 +1560,9 @@ export interface CarBridge {
   // —— S3：安全中心设置（默认策略 + 备份开关/上限） ——
   securitySettingsGet(): Promise<SecuritySettings>
   securitySettingsSet(patch: SecuritySettingsPatch): Promise<SecuritySettings>
+  // —— CR-1：连续执行设置 ——
+  continuationSettingsGet(): Promise<ContinuationSettingsDTO>
+  continuationSettingsSet(patch: ContinuationSettingsPatch): Promise<ContinuationSettingsDTO>
   setSessionPolicy(workspaceId: string, sessionId: string, policy: SessionPolicyDTO): Promise<{ ok: boolean; policy: SessionPolicyDTO }>
   openBackupDir(): Promise<{ ok: boolean; error?: string }>
   /** H-1：外链打开（main 侧 shell.openExternal——仅 http/https；主窗口导航全拦后的唯一出口） */

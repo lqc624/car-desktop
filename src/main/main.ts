@@ -420,6 +420,8 @@ function registerIpc(): void {
   ipcMain.handle(IpcChannel.CommandSecurityReset, () => callHost(IpcChannel.CommandSecurityReset))
   ipcMain.handle(IpcChannel.SecuritySettingsGet, () => callHost(IpcChannel.SecuritySettingsGet))
   ipcMain.handle(IpcChannel.SecuritySettingsSet, (_event, payload: unknown) => callHost(IpcChannel.SecuritySettingsSet, payload))
+  ipcMain.handle(IpcChannel.ContinuationSettingsGet, () => callHost(IpcChannel.ContinuationSettingsGet))
+  ipcMain.handle(IpcChannel.ContinuationSettingsSet, (_event, payload: unknown) => callHost(IpcChannel.ContinuationSettingsSet, payload))
   ipcMain.handle(IpcChannel.SessionSetPolicy, (_event, payload: unknown) => callHost(IpcChannel.SessionSetPolicy, payload))
   // 打开备份目录：main 侧 shell 能力（同 workspace:pick 先例——host-core 零 Electron）
   ipcMain.handle(IpcChannel.BackupOpenDir, async () => {

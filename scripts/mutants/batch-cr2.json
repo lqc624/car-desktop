@@ -1,0 +1,1843 @@
+[
+  {
+    "id": "R01 叙事无 progress 也成检查点事实",
+    "file": "src/renderer/run-progress.ts",
+    "find": "const progress = p['progress'] && typeof p['progress'] === 'object' ? (p['progress'] as Record<string, unknown>) : null",
+    "replace": "const progress = p['progress'] && typeof p['progress'] === 'object' ? (p['progress'] as Record<string, unknown>) : ({ stepsTotal: 0 } as Record<string, unknown>)",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-1 checkpointOf|zb37-12 静态门",
+    "targets": [
+      "zb37-1 checkpointOf"
+    ],
+    "controls": [
+      "zb37-12 静态门"
+    ],
+    "desc": "缺 progress 的叙事（不成 Run）被当成检查点 → zb37-1 必红"
+  },
+  {
+    "id": "R02 叙事无 runId 也成检查点事实",
+    "file": "src/renderer/run-progress.ts",
+    "find": "if (!runId || !progress || typeof progress['stepsTotal'] !== 'number') return null",
+    "replace": "if (!progress || typeof progress['stepsTotal'] !== 'number') return null",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-1 checkpointOf|zb37-12 静态门",
+    "targets": [
+      "zb37-1 checkpointOf"
+    ],
+    "controls": [
+      "zb37-12 静态门"
+    ],
+    "desc": "runId 不核 → zb37-1（有 progress 无 runId）必红"
+  },
+  {
+    "id": "R03 止损叙事也出检查点行",
+    "file": "src/renderer/run-progress.ts",
+    "find": "return fact && fact.outcome !== 'stopped' ? fact : null",
+    "replace": "return fact",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-1 checkpointOf|zb37-12 静态门",
+    "targets": [
+      "zb37-1 checkpointOf"
+    ],
+    "controls": [
+      "zb37-12 静态门"
+    ],
+    "desc": "stopped 不走止损文案 → zb37-1 必红"
+  },
+  {
+    "id": "R04 不认 finished 收口叙事",
+    "file": "src/renderer/run-progress.ts",
+    "find": "if (outcome !== 'scheduled' && outcome !== 'finished' && outcome !== 'stopped') return null",
+    "replace": "if (outcome !== 'scheduled' && outcome !== 'stopped') return null",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-1 checkpointOf|zb37-12 静态门",
+    "targets": [
+      "zb37-1 checkpointOf"
+    ],
+    "controls": [
+      "zb37-12 静态门"
+    ],
+    "desc": "末检查点叙事被丢 → zb37-1 必红"
+  },
+  {
+    "id": "R05 检查点行丢「第 N 步」",
+    "file": "src/renderer/run-progress.ts",
+    "find": "['✓ 检查点', `第 ${fact.stepsTotal} 步`]",
+    "replace": "['✓ 检查点']",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-4 检查点行|zb37-12 静态门",
+    "targets": [
+      "zb37-4 检查点行"
+    ],
+    "controls": [
+      "zb37-12 静态门"
+    ],
+    "desc": "步数不上屏 → zb37-4 必红"
+  },
+  {
+    "id": "R06 检查点行丢缓存读用量",
+    "file": "src/renderer/run-progress.ts",
+    "find": "parts.push(`用量 in ${formatTokens(num(usage['input']))} / out ${formatTokens(num(usage['output']))}${cache > 0 ? ` / 缓存读 ${formatTokens(cache)}` : ''}`)",
+    "replace": "parts.push(`用量 in ${formatTokens(num(usage['input']))} / out ${formatTokens(num(usage['output']))}`)",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-4 检查点行|zb37-12 静态门",
+    "targets": [
+      "zb37-4 检查点行"
+    ],
+    "controls": [
+      "zb37-12 静态门"
+    ],
+    "desc": "缓存读不显 → zb37-4 必红"
+  },
+  {
+    "id": "R07 收口行丢耗时",
+    "file": "src/renderer/run-progress.ts",
+    "find": "if (fact.elapsedMs > 0) parts.push(formatRunClock(fact.elapsedMs))",
+    "replace": "",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-4 检查点行|zb37-12 静态门",
+    "targets": [
+      "zb37-4 检查点行"
+    ],
+    "controls": [
+      "zb37-12 静态门"
+    ],
+    "desc": "收口行无耗时 → zb37-4 必红"
+  },
+  {
+    "id": "R08 源回合用量不分回合",
+    "file": "src/renderer/run-progress.ts",
+    "find": "if (e.turnId !== turnId || e.kind !== 'turnEnd' || e.turnId.startsWith('authz:')) continue",
+    "replace": "if (e.kind !== 'turnEnd' || e.turnId.startsWith('authz:')) continue",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-4 检查点行|zb37-12 静态门",
+    "targets": [
+      "zb37-4 检查点行"
+    ],
+    "controls": [
+      "zb37-12 静态门"
+    ],
+    "desc": "别的回合的收口用量被拿来用 → zb37-4（T9 = null）必红"
+  },
+  {
+    "id": "R09 链不完整也成 Run 段",
+    "file": "src/renderer/run-progress.ts",
+    "find": "if (d.rounds.length < 2) continue // 只有一条 scheduled 且没约到下一轮 = 链不完整，不成段",
+    "replace": "",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-2 runsOf|zb37-12 静态门",
+    "targets": [
+      "zb37-2 runsOf"
+    ],
+    "controls": [
+      "zb37-12 静态门"
+    ],
+    "desc": "没约到下一轮也登记 → zb37-2 必红"
+  },
+  {
+    "id": "R10 段头锚到末轮 user",
+    "file": "src/renderer/run-progress.ts",
+    "find": "const first = events.find((e) => e.kind === 'user' && e.turnId === d.rounds[0])",
+    "replace": "const first = events.find((e) => e.kind === 'user' && e.turnId === d.rounds[d.rounds.length - 1])",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-2 runsOf|zb37-12 静态门",
+    "targets": [
+      "zb37-2 runsOf"
+    ],
+    "controls": [
+      "zb37-12 静态门"
+    ],
+    "desc": "段头挂错行 → zb37-2 必红"
+  },
+  {
+    "id": "R11 Run 状态写反",
+    "file": "src/renderer/run-progress.ts",
+    "find": "d.state = fact.outcome === 'finished' ? 'finished' : 'stopped'",
+    "replace": "d.state = fact.outcome === 'finished' ? 'stopped' : 'finished'",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-2 runsOf|zb37-12 静态门",
+    "targets": [
+      "zb37-2 runsOf"
+    ],
+    "controls": [
+      "zb37-12 静态门"
+    ],
+    "desc": "已完成 / 已止损互换 → zb37-2 必红"
+  },
+  {
+    "id": "R12 断点改判不核同源",
+    "file": "src/renderer/run-progress.ts",
+    "find": "return payloadOf(n)['sourceTurnId'] === e.turnId && (outcome === 'wrapup' || (outcome === 'scheduled' && checkpointOf(n) !== null))",
+    "replace": "return (outcome === 'wrapup' || (outcome === 'scheduled' && checkpointOf(n) !== null))",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-3 断点改判|zb37-12 静态门",
+    "targets": [
+      "zb37-3 断点改判"
+    ],
+    "controls": [
+      "zb37-12 静态门"
+    ],
+    "desc": "别的回合的预约也改判 → zb37-3 必红"
+  },
+  {
+    "id": "R13 旧版预约也改判",
+    "file": "src/renderer/run-progress.ts",
+    "find": "(outcome === 'scheduled' && checkpointOf(n) !== null))",
+    "replace": "(outcome === 'scheduled'))",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-3 断点改判|zb37-12 静态门",
+    "targets": [
+      "zb37-3 断点改判"
+    ],
+    "controls": [
+      "zb37-12 静态门"
+    ],
+    "desc": "旧叙事（无检查点行承接）也不出失败块 → zb37-3 必红"
+  },
+  {
+    "id": "R14 夹着实质事件也算紧随",
+    "file": "src/renderer/run-progress.ts",
+    "find": "if (SUBSTANTIVE.has(n.kind)) return false",
+    "replace": "",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-3 断点改判|zb37-12 静态门",
+    "targets": [
+      "zb37-3 断点改判"
+    ],
+    "controls": [
+      "zb37-12 静态门"
+    ],
+    "desc": "其后夹着别的回合仍改判 → zb37-3 必红"
+  },
+  {
+    "id": "R15 改判不看收口细类",
+    "file": "src/renderer/run-progress.ts",
+    "find": "if (meta['reason'] !== 'error' || meta['detail'] !== 'max-steps') return false",
+    "replace": "if (meta['reason'] !== 'error') return false",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-3 断点改判|zb37-12 静态门",
+    "targets": [
+      "zb37-3 断点改判"
+    ],
+    "controls": [
+      "zb37-12 静态门"
+    ],
+    "desc": "别的 error 收口也改判 → zb37-3 必红"
+  },
+  {
+    "id": "R16 有 meta 就算续轮",
+    "file": "src/renderer/run-progress.ts",
+    "find": "if (!meta || meta['source'] !== 'continuation') return null",
+    "replace": "if (!meta) return null",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-5 续轮细分隔线|zb37-12 静态门",
+    "targets": [
+      "zb37-5 续轮细分隔线"
+    ],
+    "controls": [
+      "zb37-12 静态门"
+    ],
+    "desc": "别的来源的 user 事件也成分隔线 → zb37-5 必红"
+  },
+  {
+    "id": "R17 细分隔线不标待执行",
+    "file": "src/renderer/run-progress.ts",
+    "find": "return `${head} · ${cause}自动${retry ? '重试' : '续跑'}${state.pending ? ' · 待执行' : ''}`",
+    "replace": "return `${head} · ${cause}自动${retry ? '重试' : '续跑'}`",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-5 续轮细分隔线|zb37-12 静态门",
+    "targets": [
+      "zb37-5 续轮细分隔线"
+    ],
+    "controls": [
+      "zb37-12 静态门"
+    ],
+    "desc": "排队中的续轮不标 → zb37-5 必红"
+  },
+  {
+    "id": "R18 已让位仍写自动续跑",
+    "file": "src/renderer/run-progress.ts",
+    "find": "if (state.retracted) return",
+    "replace": "if (false) return",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-5 续轮细分隔线|zb37-12 静态门",
+    "targets": [
+      "zb37-5 续轮细分隔线"
+    ],
+    "controls": [
+      "zb37-12 静态门"
+    ],
+    "desc": "让位态不说让位 → zb37-5 必红"
+  },
+  {
+    "id": "R19 重试轮写成续跑",
+    "file": "src/renderer/run-progress.ts",
+    "find": "const retry = fact.reason !== null && RETRY_REASONS.has(fact.reason)",
+    "replace": "const retry = false",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-5 续轮细分隔线|zb37-12 静态门",
+    "targets": [
+      "zb37-5 续轮细分隔线"
+    ],
+    "controls": [
+      "zb37-12 静态门"
+    ],
+    "desc": "自动重试 → 自动续跑 → zb37-5 必红"
+  },
+  {
+    "id": "R20 细分隔线轮号 +1",
+    "file": "src/renderer/run-progress.ts",
+    "find": "const head = fact.round !== null ? `第 ${fact.round} 轮` : '自动续跑'",
+    "replace": "const head = fact.round !== null ? `第 ${fact.round + 1} 轮` : '自动续跑'",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-5 续轮细分隔线|zb37-12 静态门",
+    "targets": [
+      "zb37-5 续轮细分隔线"
+    ],
+    "controls": [
+      "zb37-12 静态门"
+    ],
+    "desc": "轮号错 → zb37-5 必红"
+  },
+  {
+    "id": "R21 成因标签 max-steps 走缺省",
+    "file": "src/renderer/run-progress.ts",
+    "find": "r === 'max-steps'\n      ? '达到单回合步数上限'",
+    "replace": "r === 'max-steps'\n      ? r",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-5 续轮细分隔线|zb37-12 静态门",
+    "targets": [
+      "zb37-5 续轮细分隔线"
+    ],
+    "controls": [
+      "zb37-12 静态门"
+    ],
+    "desc": "成因不说人话 → zb37-5 必红"
+  },
+  {
+    "id": "R22 预算占比取最松一维",
+    "file": "src/renderer/run-progress.ts",
+    "find": "if (top === null || r > top) top = r",
+    "replace": "if (top === null || r < top) top = r",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-7 预算占比|zb37-12 静态门",
+    "targets": [
+      "zb37-7 预算占比"
+    ],
+    "controls": [
+      "zb37-12 静态门"
+    ],
+    "desc": "取最小 → zb37-7 必红"
+  },
+  {
+    "id": "R23 预算百分比四舍五入",
+    "file": "src/renderer/run-progress.ts",
+    "find": "return r === null ? null : Math.floor(r * 100)",
+    "replace": "return r === null ? null : Math.round(r * 100)",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-7 预算占比|zb37-12 静态门",
+    "targets": [
+      "zb37-7 预算占比"
+    ],
+    "controls": [
+      "zb37-12 静态门"
+    ],
+    "desc": "79.88% 进位成 80 → zb37-7 必红"
+  },
+  {
+    "id": "R24 琥珀阈值不含恰 80%",
+    "file": "src/renderer/run-progress.ts",
+    "find": "return r !== null && r >= BUDGET_AMBER_RATIO",
+    "replace": "return r !== null && r > BUDGET_AMBER_RATIO",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-7 预算占比|zb37-12 静态门",
+    "targets": [
+      "zb37-7 预算占比"
+    ],
+    "controls": [
+      "zb37-12 静态门"
+    ],
+    "desc": "恰 80% 不转 → zb37-7 必红"
+  },
+  {
+    "id": "R25 上限为 0 也算占比",
+    "file": "src/renderer/run-progress.ts",
+    "find": "if (!c || !(c.max > 0) || !Number.isFinite(c.used)) continue",
+    "replace": "if (!c || !Number.isFinite(c.used)) continue",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-7 预算占比|zb37-12 静态门",
+    "targets": [
+      "zb37-7 预算占比"
+    ],
+    "controls": [
+      "zb37-12 静态门"
+    ],
+    "desc": "除零 → zb37-7 必红"
+  },
+  {
+    "id": "R26 时长不满一分不显秒",
+    "file": "src/renderer/run-progress.ts",
+    "find": "if (s < 60) return `${s} 秒`",
+    "replace": "return `${s} 秒`",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-8 时长|zb37-12 静态门",
+    "targets": [
+      "zb37-8 时长"
+    ],
+    "controls": [
+      "zb37-12 静态门"
+    ],
+    "desc": "5 分 11 秒 → 311 秒 → zb37-8 必红"
+  },
+  {
+    "id": "R27 段头把别的 Run 的快照当实时值",
+    "file": "src/renderer/run-progress.ts",
+    "find": "if (live && live.runId === head.runId) {",
+    "replace": "if (live) {",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-9 段头|zb37-12 静态门",
+    "targets": [
+      "zb37-9 段头"
+    ],
+    "controls": [
+      "zb37-12 静态门"
+    ],
+    "desc": "不核 runId → zb37-9 必红"
+  },
+  {
+    "id": "R28 段头时长不随 tick 续走",
+    "file": "src/renderer/run-progress.ts",
+    "find": "elapsedMs: live.elapsedMs + (runtimeTs === null ? 0 : Math.max(0, now - runtimeTs)),",
+    "replace": "elapsedMs: live.elapsedMs,",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-9 段头|zb37-12 静态门",
+    "targets": [
+      "zb37-9 段头"
+    ],
+    "controls": [
+      "zb37-12 静态门"
+    ],
+    "desc": "时长停在快照值 → zb37-9 必红"
+  },
+  {
+    "id": "R29 段头步数取本轮",
+    "file": "src/renderer/run-progress.ts",
+    "find": "steps: live.stepsTotal,",
+    "replace": "steps: live.step,",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-9 段头|zb37-12 静态门",
+    "targets": [
+      "zb37-9 段头"
+    ],
+    "controls": [
+      "zb37-12 静态门"
+    ],
+    "desc": "累计 → 本轮 → zb37-9 必红"
+  },
+  {
+    "id": "R30 段头不带预算",
+    "file": "src/renderer/run-progress.ts",
+    "find": "`${v.state} · 第 ${v.round} 轮 · ${v.steps} 步 · ${v.toolCalls} 次工具调用 · ${formatRunClock(v.elapsedMs)}${v.pct !== null ? ` · 预算 ${v.pct}%` : ''}`",
+    "replace": "`${v.state} · 第 ${v.round} 轮 · ${v.steps} 步 · ${v.toolCalls} 次工具调用 · ${formatRunClock(v.elapsedMs)}`",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-9 段头|zb37-12 静态门",
+    "targets": [
+      "zb37-9 段头"
+    ],
+    "controls": [
+      "zb37-12 静态门"
+    ],
+    "desc": "预算不上段头 → zb37-9 必红"
+  },
+  {
+    "id": "R31 已止损段头写成未收口",
+    "file": "src/renderer/run-progress.ts",
+    "find": "state: head.state === 'finished' ? '已完成' : head.state === 'stopped' ? '已止损' : '未收口',",
+    "replace": "state: head.state === 'finished' ? '已完成' : '未收口',",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-9 段头|zb37-12 静态门",
+    "targets": [
+      "zb37-9 段头"
+    ],
+    "controls": [
+      "zb37-12 静态门"
+    ],
+    "desc": "止损不说止损 → zb37-9 必红"
+  },
+  {
+    "id": "R32 可停止阈值含恰 60 秒",
+    "file": "src/renderer/run-progress.ts",
+    "find": "stoppable: activity.kind === 'tool' && now - activity.since > ACTIVITY_STOP_HINT_MS }",
+    "replace": "stoppable: activity.kind === 'tool' && now - activity.since >= ACTIVITY_STOP_HINT_MS }",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-10 当前活动|zb37-12 静态门",
+    "targets": [
+      "zb37-10 当前活动"
+    ],
+    "controls": [
+      "zb37-12 静态门"
+    ],
+    "desc": "恰 60 秒就提示 → zb37-10 必红"
+  },
+  {
+    "id": "R33 思考中也给可停止",
+    "file": "src/renderer/run-progress.ts",
+    "find": "stoppable: activity.kind === 'tool' && now - activity.since > ACTIVITY_STOP_HINT_MS }",
+    "replace": "stoppable: now - activity.since > ACTIVITY_STOP_HINT_MS }",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-10 当前活动|zb37-12 静态门",
+    "targets": [
+      "zb37-10 当前活动"
+    ],
+    "controls": [
+      "zb37-12 静态门"
+    ],
+    "desc": "非工具也给停止入口 → zb37-10 必红"
+  },
+  {
+    "id": "R34 当前活动不带时长",
+    "file": "src/renderer/run-progress.ts",
+    "find": "text: `${verb} · 已 ${formatRunClock(elapsed)}`,",
+    "replace": "text: `${verb}`,",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-10 当前活动|zb37-12 静态门",
+    "targets": [
+      "zb37-10 当前活动"
+    ],
+    "controls": [
+      "zb37-12 静态门"
+    ],
+    "desc": "无「已 N 秒」 → zb37-10 必红"
+  },
+  {
+    "id": "R35 摘要把本轮步数当累计",
+    "file": "src/renderer/run-progress.ts",
+    "find": "return `第 ${progress.round} 轮 · ${progress.stepsTotal} 步`",
+    "replace": "return `第 ${progress.round} 轮 · ${progress.step} 步`",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-11 状态面板摘要|zb37-12 静态门",
+    "targets": [
+      "zb37-11 状态面板摘要"
+    ],
+    "controls": [
+      "zb37-12 静态门"
+    ],
+    "desc": "累计 → 本轮 → zb37-11 必红"
+  },
+  {
+    "id": "R36 检查点相标签写成执行中",
+    "file": "src/renderer/run-progress.ts",
+    "find": "case 'checkpoint': return '续轮排队中'",
+    "replace": "case 'checkpoint': return '执行中'",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-11 状态面板摘要|zb37-12 静态门",
+    "targets": [
+      "zb37-11 状态面板摘要"
+    ],
+    "controls": [
+      "zb37-12 静态门"
+    ],
+    "desc": "两轮之间不说排队 → zb37-11 必红"
+  },
+  {
+    "id": "S01 续轮消息进问题地图",
+    "file": "src/renderer/chat-search.ts",
+    "find": "if (it.kind !== 'msg' || it.cont || it.role !== 'user' || it.retracted === true) continue",
+    "replace": "if (it.kind !== 'msg' || it.role !== 'user' || it.retracted === true) continue",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-6 续轮不进导航|zb37-4 检查点行",
+    "targets": [
+      "zb37-6 续轮不进导航"
+    ],
+    "controls": [
+      "zb37-4 检查点行"
+    ],
+    "desc": "T17：续轮进导航 → zb37-6 必红"
+  },
+  {
+    "id": "F01 分组不带 Run 维度",
+    "file": "src/renderer/chat-flow.ts",
+    "find": "rows.push(groupRow(run, opts.activeTurnId, opts.runOf?.(first.card.turnId)))",
+    "replace": "rows.push(groupRow(run, opts.activeTurnId))",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-11b 分组|zb37-4 检查点行",
+    "targets": [
+      "zb37-11b 分组"
+    ],
+    "controls": [
+      "zb37-4 检查点行"
+    ],
+    "desc": "组无 Run → zb37-11b 必红"
+  },
+  {
+    "id": "F02 分组 Run 维度不看回合",
+    "file": "src/renderer/chat-flow.ts",
+    "find": "rows.push(groupRow(run, opts.activeTurnId, opts.runOf?.(first.card.turnId)))",
+    "replace": "rows.push(groupRow(run, opts.activeTurnId, opts.runOf?.('')))",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-11b 分组|zb37-4 检查点行",
+    "targets": [
+      "zb37-11b 分组"
+    ],
+    "controls": [
+      "zb37-4 检查点行"
+    ],
+    "desc": "映射查空键 → zb37-11b 必红"
+  },
+  {
+    "id": "F03 行等值判据丢 Run 维度",
+    "file": "src/renderer/chat-flow.ts",
+    "find": "if (x.run?.runId !== y.run?.runId || x.run?.round !== y.run?.round) return false",
+    "replace": "",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-11b 分组|zb37-4 检查点行",
+    "targets": [
+      "zb37-11b 分组"
+    ],
+    "controls": [
+      "zb37-4 检查点行"
+    ],
+    "desc": "组头轮次标变化不重渲 → zb37-11b 必红"
+  },
+  {
+    "id": "F04 行等值判据丢续轮事实与段头",
+    "file": "src/renderer/chat-flow.ts",
+    "find": "&& sameCont(a.cont, c.cont) && sameRunHead(a.runHead, c.runHead)",
+    "replace": "",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-11b 分组|zb37-4 检查点行",
+    "targets": [
+      "zb37-11b 分组"
+    ],
+    "controls": [
+      "zb37-4 检查点行"
+    ],
+    "desc": "气泡 ⇄ 细分隔线不重渲 → zb37-11b 必红"
+  },
+  {
+    "id": "F05 行等值判据丢段头",
+    "file": "src/renderer/chat-flow.ts",
+    "find": "&& sameCont(a.cont, c.cont) && sameRunHead(a.runHead, c.runHead)",
+    "replace": "&& sameCont(a.cont, c.cont)",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-11b 分组|zb37-4 检查点行",
+    "targets": [
+      "zb37-11b 分组"
+    ],
+    "controls": [
+      "zb37-4 检查点行"
+    ],
+    "desc": "段头收口态变化不重渲 → zb37-11b 必红"
+  },
+  {
+    "id": "F06 行等值判据丢检查点事实",
+    "file": "src/renderer/chat-flow.ts",
+    "find": "&& sameCheckpoint(a.checkpoint, c.checkpoint)",
+    "replace": "",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-11b 分组|zb37-4 检查点行",
+    "targets": [
+      "zb37-11b 分组"
+    ],
+    "controls": [
+      "zb37-4 检查点行"
+    ],
+    "desc": "检查点行变化不重渲 → zb37-11b 必红"
+  },
+  {
+    "id": "F07 段头等值不看收口态",
+    "file": "src/renderer/chat-flow.ts",
+    "find": "a.startTs === b.startTs && a.state === b.state && sameCheckpoint(a.last, b.last)",
+    "replace": "a.startTs === b.startTs && sameCheckpoint(a.last, b.last)",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-11b 分组|zb37-4 检查点行",
+    "targets": [
+      "zb37-11b 分组"
+    ],
+    "controls": [
+      "zb37-4 检查点行"
+    ],
+    "desc": "收口态变化漏判 → zb37-11b 必红"
+  },
+  {
+    "id": "F08 检查点等值不看步数",
+    "file": "src/renderer/chat-flow.ts",
+    "find": "a.round === b.round && a.stepsTotal === b.stepsTotal && a.toolCalls === b.toolCalls",
+    "replace": "a.round === b.round && a.toolCalls === b.toolCalls",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-11b 分组|zb37-4 检查点行",
+    "targets": [
+      "zb37-11b 分组"
+    ],
+    "controls": [
+      "zb37-4 检查点行"
+    ],
+    "desc": "步数变化漏判 → zb37-11b 必红"
+  },
+  {
+    "id": "F09 检查点等值不看预算",
+    "file": "src/renderer/chat-flow.ts",
+    "find": "a.budget.steps.used === b.budget.steps.used && ",
+    "replace": "",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-11b 分组|zb37-4 检查点行",
+    "targets": [
+      "zb37-11b 分组"
+    ],
+    "controls": [
+      "zb37-4 检查点行"
+    ],
+    "desc": "预算变化漏判 → zb37-11b 必红"
+  },
+  {
+    "id": "F10 GroupRow 不带 run 键",
+    "file": "src/renderer/chat-flow.ts",
+    "find": "...(seg ? { run: seg } : {})",
+    "replace": "",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-11b 分组|zb37-4 检查点行",
+    "targets": [
+      "zb37-11b 分组"
+    ],
+    "controls": [
+      "zb37-4 检查点行"
+    ],
+    "desc": "组行模型丢 Run → zb37-11b 必红"
+  },
+  {
+    "id": "A01 投影不出断点改判",
+    "file": "src/renderer/App.tsx",
+    "find": "      if (resumedMaxSteps(events, i)) continue\n",
+    "replace": "",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-12 静态门|zb37-1 checkpointOf",
+    "targets": [
+      "zb37-12 静态门"
+    ],
+    "controls": [
+      "zb37-1 checkpointOf"
+    ],
+    "desc": "max-steps 又出失败块 → zb37-12 必红"
+  },
+  {
+    "id": "A02 投影不带续轮事实",
+    "file": "src/renderer/App.tsx",
+    "find": "        ...(cont ? { cont } : {}),\n",
+    "replace": "",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-12 静态门|zb37-1 checkpointOf",
+    "targets": [
+      "zb37-12 静态门"
+    ],
+    "controls": [
+      "zb37-1 checkpointOf"
+    ],
+    "desc": "续轮 user 事件照常出气泡 → zb37-12 必红"
+  },
+  {
+    "id": "A03 投影不带段头",
+    "file": "src/renderer/App.tsx",
+    "find": "        ...(runHead ? { runHead } : {}),\n",
+    "replace": "",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-12 静态门|zb37-1 checkpointOf",
+    "targets": [
+      "zb37-12 静态门"
+    ],
+    "controls": [
+      "zb37-1 checkpointOf"
+    ],
+    "desc": "无段头 → zb37-12 必红"
+  },
+  {
+    "id": "A04 段头锚偏一位",
+    "file": "src/renderer/App.tsx",
+    "find": "const runHead = runHeads.get(e.seq)",
+    "replace": "const runHead = runHeads.get(e.seq + 1)",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-12 静态门|zb37-1 checkpointOf",
+    "targets": [
+      "zb37-12 静态门"
+    ],
+    "controls": [
+      "zb37-1 checkpointOf"
+    ],
+    "desc": "段头挂到下一条 → zb37-12 必红"
+  },
+  {
+    "id": "A05 检查点行分支失效",
+    "file": "src/renderer/App.tsx",
+    "find": "else if (type === 'turn/continuation' && checkpointRowOf(e)) {",
+    "replace": "else if (type === 'turn/continuation' && checkpointRowOf(e) && false) {",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-12 静态门|zb37-1 checkpointOf",
+    "targets": [
+      "zb37-12 静态门"
+    ],
+    "controls": [
+      "zb37-1 checkpointOf"
+    ],
+    "desc": "回退旧文案 → zb37-12 必红"
+  },
+  {
+    "id": "A06 检查点行不带源回合用量",
+    "file": "src/renderer/App.tsx",
+    "find": "text: checkpointRowText(checkpoint, checkpoint.outcome === 'scheduled' ? sourceTurnUsage(events, i, checkpoint.sourceTurnId) : null) ?? '',",
+    "replace": "text: checkpointRowText(checkpoint, null) ?? '',",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-12 静态门|zb37-1 checkpointOf",
+    "targets": [
+      "zb37-12 静态门"
+    ],
+    "controls": [
+      "zb37-1 checkpointOf"
+    ],
+    "desc": "收口行不出失败块后用量丢失 → zb37-12 必红"
+  },
+  {
+    "id": "A07 分组不拿 Run 映射",
+    "file": "src/renderer/App.tsx",
+    "find": "runOf: (turnId) => runTurns.get(turnId) })",
+    "replace": "runOf: () => undefined })",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-12 静态门|zb37-1 checkpointOf",
+    "targets": [
+      "zb37-12 静态门"
+    ],
+    "controls": [
+      "zb37-1 checkpointOf"
+    ],
+    "desc": "组头无轮次标 → zb37-12 必红"
+  },
+  {
+    "id": "A08 进度上下文不传实时值",
+    "file": "src/renderer/App.tsx",
+    "find": "<RunProgressContext.Provider value={runProgressLive}>",
+    "replace": "<RunProgressContext.Provider value={{ progress: null, ts: null }}>",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-12 静态门|zb37-1 checkpointOf",
+    "targets": [
+      "zb37-12 静态门"
+    ],
+    "controls": [
+      "zb37-1 checkpointOf"
+    ],
+    "desc": "段头永远停在链上值 → zb37-12 必红"
+  },
+  {
+    "id": "A09 两轮之间状态面板收起",
+    "file": "src/renderer/App.tsx",
+    "find": "{(busy || taskRows.length > 0 || runProgress != null) && (",
+    "replace": "{(busy || taskRows.length > 0) && (",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-12 静态门|zb37-1 checkpointOf",
+    "targets": [
+      "zb37-12 静态门"
+    ],
+    "controls": [
+      "zb37-1 checkpointOf"
+    ],
+    "desc": "续轮排队瞬间面板消失 → zb37-12 必红"
+  },
+  {
+    "id": "A10 自动展开态在两轮之间翻回收起",
+    "file": "src/renderer/App.tsx",
+    "find": "taskPanelOpen ?? (busy || activeTaskCount > 0 || runProgress != null)",
+    "replace": "taskPanelOpen ?? (busy || activeTaskCount > 0)",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-12 静态门|zb37-1 checkpointOf",
+    "targets": [
+      "zb37-12 静态门"
+    ],
+    "controls": [
+      "zb37-1 checkpointOf"
+    ],
+    "desc": "面板闪收起 → zb37-12 必红"
+  },
+  {
+    "id": "A11 预算环偏移写反",
+    "file": "src/renderer/App.tsx",
+    "find": "strokeDashoffset={RING_CIRCUMFERENCE * (1 - ratio)}",
+    "replace": "strokeDashoffset={RING_CIRCUMFERENCE * ratio}",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-12 静态门|zb37-1 checkpointOf",
+    "targets": [
+      "zb37-12 静态门"
+    ],
+    "controls": [
+      "zb37-1 checkpointOf"
+    ],
+    "desc": "环的填充与占比相反 → zb37-12 必红"
+  },
+  {
+    "id": "A12 琥珀判定不传给预算环",
+    "file": "src/renderer/App.tsx",
+    "find": "<RunBudgetRing pct={runPct} amber={budgetAmber(runProgress.budget)} />",
+    "replace": "<RunBudgetRing pct={runPct} amber={false} />",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-12 静态门|zb37-1 checkpointOf",
+    "targets": [
+      "zb37-12 静态门"
+    ],
+    "controls": [
+      "zb37-1 checkpointOf"
+    ],
+    "desc": "≥80% 不变琥珀 → zb37-12 必红"
+  },
+  {
+    "id": "A13 可停止入口不走停止",
+    "file": "src/renderer/App.tsx",
+    "find": "                            e.stopPropagation()\n                            void stop()",
+    "replace": "                            e.stopPropagation()\n                            void 0",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-12 静态门|zb37-1 checkpointOf",
+    "targets": [
+      "zb37-12 静态门"
+    ],
+    "controls": [
+      "zb37-1 checkpointOf"
+    ],
+    "desc": "「可停止」点了没反应 → zb37-12 必红"
+  },
+  {
+    "id": "A14 当前活动不随秒表更新",
+    "file": "src/renderer/App.tsx",
+    "find": "const runActivity = runProgress ? activityView(runProgress.activity, nowTick) : null",
+    "replace": "const runActivity = runProgress ? activityView(runProgress.activity, 0) : null",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-12 静态门|zb37-1 checkpointOf",
+    "targets": [
+      "zb37-12 静态门"
+    ],
+    "controls": [
+      "zb37-1 checkpointOf"
+    ],
+    "desc": "「已 N 秒」不走 → zb37-12 必红"
+  },
+  {
+    "id": "A15 段头表不按事件 memo",
+    "file": "src/renderer/App.tsx",
+    "find": "const runHeads = useMemo(() => runsOf(events), [events])",
+    "replace": "const runHeads = useMemo(() => runsOf(events), [])",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-12 静态门|zb37-1 checkpointOf",
+    "targets": [
+      "zb37-12 静态门"
+    ],
+    "controls": [
+      "zb37-1 checkpointOf"
+    ],
+    "desc": "段头表永不更新 → zb37-12 必红"
+  },
+  {
+    "id": "A16 预算环的双重闸去掉",
+    "file": "src/renderer/App.tsx",
+    "find": "{runProgress && runPct !== null && (",
+    "replace": "{runProgress && (",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-12 静态门|zb37-1 checkpointOf",
+    "targets": [
+      "zb37-12 静态门"
+    ],
+    "controls": [
+      "zb37-1 checkpointOf"
+    ],
+    "desc": "无可用上限也画环 → zb37-12 必红"
+  },
+  {
+    "id": "A17 状态面板摘要不走纯函数",
+    "file": "src/renderer/App.tsx",
+    "find": "data-testid=\"run-progress\">{progressSummary(runProgress)}</span>",
+    "replace": "data-testid=\"run-progress\">{'第 '}{runProgress.round}{' 轮'}</span>",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-12 静态门|zb37-1 checkpointOf",
+    "targets": [
+      "zb37-12 静态门"
+    ],
+    "controls": [
+      "zb37-1 checkpointOf"
+    ],
+    "desc": "摘要口径分叉 → zb37-12 必红"
+  },
+  {
+    "id": "A18 两轮之间转圈停转",
+    "file": "src/renderer/App.tsx",
+    "find": "{(busy || activeTaskCount > 0 || runProgress != null) && <span className=\"sp-spin\" />}",
+    "replace": "{(busy || activeTaskCount > 0) && <span className=\"sp-spin\" />}",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-12 静态门|zb37-1 checkpointOf",
+    "targets": [
+      "zb37-12 静态门"
+    ],
+    "controls": [
+      "zb37-1 checkpointOf"
+    ],
+    "desc": "续轮排队瞬间 spinner 闪烁 → zb37-12 必红"
+  },
+  {
+    "id": "V01 续轮仍出气泡",
+    "file": "src/renderer/ChatStream.tsx",
+    "find": "if (item.cont) return <RunDivider item={item} cont={item.cont} />",
+    "replace": "if (item.cont === null) return <RunDivider item={item} cont={item.cont} />",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-12 静态门|zb37-1 checkpointOf",
+    "targets": [
+      "zb37-12 静态门"
+    ],
+    "controls": [
+      "zb37-1 checkpointOf"
+    ],
+    "desc": "细分隔线永不渲染 → zb37-12 必红"
+  },
+  {
+    "id": "V02 不渲染段头",
+    "file": "src/renderer/ChatStream.tsx",
+    "find": "{item.runHead && <RunHeadRow head={item.runHead} />}",
+    "replace": "{null}",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-12 静态门|zb37-1 checkpointOf",
+    "targets": [
+      "zb37-12 静态门"
+    ],
+    "controls": [
+      "zb37-1 checkpointOf"
+    ],
+    "desc": "无段头 → zb37-12 必红"
+  },
+  {
+    "id": "V03 检查点行退回普通行",
+    "file": "src/renderer/ChatStream.tsx",
+    "find": "if (item.checkpoint) return <CheckpointRow item={item} />",
+    "replace": "if (item.checkpoint === null) return <CheckpointRow item={item} />",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-12 静态门|zb37-1 checkpointOf",
+    "targets": [
+      "zb37-12 静态门"
+    ],
+    "controls": [
+      "zb37-1 checkpointOf"
+    ],
+    "desc": "检查点行组件永不渲染 → zb37-12 必红"
+  },
+  {
+    "id": "V04 段头把别的 Run 的快照当实时值",
+    "file": "src/renderer/ChatStream.tsx",
+    "find": "const view = runHeadView(head, isLive ? live.progress : null, now, live.ts)",
+    "replace": "const view = runHeadView(head, live.progress, now, live.ts)",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-12 静态门|zb37-1 checkpointOf",
+    "targets": [
+      "zb37-12 静态门"
+    ],
+    "controls": [
+      "zb37-1 checkpointOf"
+    ],
+    "desc": "不核 isLive → zb37-12 必红"
+  },
+  {
+    "id": "V05 段头实时判定不核 Run",
+    "file": "src/renderer/ChatStream.tsx",
+    "find": "const isLive = live.progress !== null && live.progress.runId === head.runId",
+    "replace": "const isLive = live.progress !== null",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-12 静态门|zb37-1 checkpointOf",
+    "targets": [
+      "zb37-12 静态门"
+    ],
+    "controls": [
+      "zb37-1 checkpointOf"
+    ],
+    "desc": "runId 不核 → zb37-12 必红"
+  },
+  {
+    "id": "V06 细分隔线不标待执行 / 已让位",
+    "file": "src/renderer/ChatStream.tsx",
+    "find": "runDividerText(cont, { pending: item.pending === true, retracted })",
+    "replace": "runDividerText(cont, {})",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-12 静态门|zb37-1 checkpointOf",
+    "targets": [
+      "zb37-12 静态门"
+    ],
+    "controls": [
+      "zb37-1 checkpointOf"
+    ],
+    "desc": "排队 / 让位态不传 → zb37-12 必红"
+  },
+  {
+    "id": "V07 组头不带轮次标",
+    "file": "src/renderer/ChatStream.tsx",
+    "find": "{row.run && <span className=\"tg-round\">第 {row.run.round} 轮</span>}",
+    "replace": "{null}",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-12 静态门|zb37-1 checkpointOf",
+    "targets": [
+      "zb37-12 静态门"
+    ],
+    "controls": [
+      "zb37-1 checkpointOf"
+    ],
+    "desc": "R8 轮次标不渲染 → zb37-12 必红"
+  },
+  {
+    "id": "V08 进度上下文缺省值带假实时值",
+    "file": "src/renderer/ChatStream.tsx",
+    "find": "export const RunProgressContext = createContext<RunProgressLive>({ progress: null, ts: null })",
+    "replace": "export const RunProgressContext = createContext<RunProgressLive>(null as never)",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-12 静态门|zb37-1 checkpointOf",
+    "targets": [
+      "zb37-12 静态门"
+    ],
+    "controls": [
+      "zb37-1 checkpointOf"
+    ],
+    "desc": "缺省值不是「无 Run」 → zb37-12 必红"
+  },
+  {
+    "id": "X01 段头可被列向 flex 压缩",
+    "file": "src/renderer/styles.css",
+    "find": ".run-head {\n  align-self: stretch;\n  flex-shrink: 0;",
+    "replace": ".run-head {\n  align-self: stretch;",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-12 静态门|zb37-1 checkpointOf",
+    "targets": [
+      "zb37-12 静态门"
+    ],
+    "controls": [
+      "zb37-1 checkpointOf"
+    ],
+    "desc": "段头被压成一道线 → zb37-12 必红"
+  },
+  {
+    "id": "X02 细分隔线可被压缩",
+    "file": "src/renderer/styles.css",
+    "find": ".run-divider {\n  align-self: stretch;\n  flex-shrink: 0;",
+    "replace": ".run-divider {\n  align-self: stretch;",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-12 静态门|zb37-1 checkpointOf",
+    "targets": [
+      "zb37-12 静态门"
+    ],
+    "controls": [
+      "zb37-1 checkpointOf"
+    ],
+    "desc": "细分隔线被压没 → zb37-12 必红"
+  },
+  {
+    "id": "X03 检查点行可被压缩",
+    "file": "src/renderer/styles.css",
+    "find": "  align-self: stretch;\n  flex-shrink: 0;\n  margin: 4px 0;\n  padding: 3px 10px;\n  border-left: 3px solid var(--ok);",
+    "replace": "  align-self: stretch;\n  margin: 4px 0;\n  padding: 3px 10px;\n  border-left: 3px solid var(--ok);",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-12 静态门|zb37-1 checkpointOf",
+    "targets": [
+      "zb37-12 静态门"
+    ],
+    "controls": [
+      "zb37-1 checkpointOf"
+    ],
+    "desc": "检查点行被压没 → zb37-12 必红"
+  },
+  {
+    "id": "X04 预算环琥珀色丢失",
+    "file": "src/renderer/styles.css",
+    "find": ".run-ring.amber .ring-value { stroke: #b97d10; }",
+    "replace": ".run-ring.amber .ring-value { stroke: var(--accent, #5e6ad2); }",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-12 静态门|zb37-1 checkpointOf",
+    "targets": [
+      "zb37-12 静态门"
+    ],
+    "controls": [
+      "zb37-1 checkpointOf"
+    ],
+    "desc": "≥80% 不变琥珀 → zb37-12 必红"
+  },
+  {
+    "id": "H01 本轮步数不计在途请求",
+    "file": "src/host-core/runProgress.ts",
+    "find": "step: turnStepsOf(i.events, i.activeTurnId) + (inFlight ? 1 : 0),",
+    "replace": "step: turnStepsOf(i.events, i.activeTurnId),",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-13 runProgressOf：|zb37-15 runClosing",
+    "targets": [
+      "zb37-13 runProgressOf："
+    ],
+    "controls": [
+      "zb37-15 runClosing"
+    ],
+    "desc": "请求在途不计步 → zb37-13 必红"
+  },
+  {
+    "id": "H02 请求在途不计入",
+    "file": "src/host-core/runProgress.ts",
+    "find": "const inFlight = i.requestSince !== null",
+    "replace": "const inFlight = false",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-13 runProgressOf：|zb37-15 runClosing",
+    "targets": [
+      "zb37-13 runProgressOf："
+    ],
+    "controls": [
+      "zb37-15 runClosing"
+    ],
+    "desc": "永远不算在途 → zb37-13 必红"
+  },
+  {
+    "id": "H03 等待作答不进相",
+    "file": "src/host-core/runProgress.ts",
+    "find": "i.pendingQuestions > 0 ? 'awaiting-answer' : i.pendingAuthz > 0 ? 'awaiting-authz' : tool ? 'running-tool' : 'thinking'",
+    "replace": "i.pendingAuthz > 0 ? 'awaiting-authz' : tool ? 'running-tool' : 'thinking'",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-13 runProgressOf：|zb37-15 runClosing",
+    "targets": [
+      "zb37-13 runProgressOf："
+    ],
+    "controls": [
+      "zb37-15 runClosing"
+    ],
+    "desc": "提问等待卡不体现 → zb37-13 必红"
+  },
+  {
+    "id": "H04 等授权不进相",
+    "file": "src/host-core/runProgress.ts",
+    "find": "i.pendingQuestions > 0 ? 'awaiting-answer' : i.pendingAuthz > 0 ? 'awaiting-authz' : tool ? 'running-tool' : 'thinking'",
+    "replace": "i.pendingQuestions > 0 ? 'awaiting-answer' : tool ? 'running-tool' : 'thinking'",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-13 runProgressOf：|zb37-15 runClosing",
+    "targets": [
+      "zb37-13 runProgressOf："
+    ],
+    "controls": [
+      "zb37-15 runClosing"
+    ],
+    "desc": "授权等待卡不体现 → zb37-13 必红"
+  },
+  {
+    "id": "H05 授权中间记录当成最终结果",
+    "file": "src/host-core/runProgress.ts",
+    "find": "if (p['error'] === 'authorization-denied' && p['granted'] === true) continue",
+    "replace": "",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-13 runProgressOf：|zb37-15 runClosing",
+    "targets": [
+      "zb37-13 runProgressOf："
+    ],
+    "controls": [
+      "zb37-15 runClosing"
+    ],
+    "desc": "刚批准的卡被当成已结束 → zb37-13 必红"
+  },
+  {
+    "id": "H06 运行中工具卡不分回合",
+    "file": "src/host-core/runProgress.ts",
+    "find": "if (e.turnId !== turnId) continue",
+    "replace": "",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-13 runProgressOf：|zb37-15 runClosing",
+    "targets": [
+      "zb37-13 runProgressOf："
+    ],
+    "controls": [
+      "zb37-15 runClosing"
+    ],
+    "desc": "别的回合的半截卡算本回合活动 → zb37-13 必红"
+  },
+  {
+    "id": "H07 并行调用先到结果清掉在途卡",
+    "file": "src/host-core/runProgress.ts",
+    "find": "      latest = null\n      for (const c of open.values()) if (latest === null || c.seq > latest.seq) latest = c",
+    "replace": "      latest = null",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-13 runProgressOf：|zb37-15 runClosing",
+    "targets": [
+      "zb37-13 runProgressOf："
+    ],
+    "controls": [
+      "zb37-15 runClosing"
+    ],
+    "desc": "并行里一张出结果 → 另一张不算在跑 → zb37-13 必红"
+  },
+  {
+    "id": "H08 两轮之间轮号取已执行轮",
+    "file": "src/host-core/runProgress.ts",
+    "find": "round: i.queued.upcomingRound,",
+    "replace": "round: run.round,",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-13 runProgressOf：|zb37-15 runClosing",
+    "targets": [
+      "zb37-13 runProgressOf："
+    ],
+    "controls": [
+      "zb37-15 runClosing"
+    ],
+    "desc": "即将执行的那一轮 → 已执行的 → zb37-13 必红"
+  },
+  {
+    "id": "H09 两轮之间相标签错",
+    "file": "src/host-core/runProgress.ts",
+    "find": "    activity: null,\n    phase: 'checkpoint',",
+    "replace": "    activity: null,\n    phase: 'thinking',",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-13 runProgressOf：|zb37-15 runClosing",
+    "targets": [
+      "zb37-13 runProgressOf："
+    ],
+    "controls": [
+      "zb37-15 runClosing"
+    ],
+    "desc": "续轮排队被写成执行中 → zb37-13 必红"
+  },
+  {
+    "id": "H10 两轮之间本轮步数不为 0",
+    "file": "src/host-core/runProgress.ts",
+    "find": "    step: 0,",
+    "replace": "    step: 1,",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-13 runProgressOf：|zb37-15 runClosing",
+    "targets": [
+      "zb37-13 runProgressOf："
+    ],
+    "controls": [
+      "zb37-15 runClosing"
+    ],
+    "desc": "未起跑就有步数 → zb37-13 必红"
+  },
+  {
+    "id": "H11 请求在途不出「思考中」",
+    "file": "src/host-core/runProgress.ts",
+    "find": "? { kind: 'thinking' as const, label: THINKING_LABEL, since: i.requestSince! }",
+    "replace": "? null",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-13 runProgressOf：|zb37-15 runClosing",
+    "targets": [
+      "zb37-13 runProgressOf："
+    ],
+    "controls": [
+      "zb37-15 runClosing"
+    ],
+    "desc": "思考中不上活动行 → zb37-13 必红"
+  },
+  {
+    "id": "H12 旁路摘要不出活动",
+    "file": "src/host-core/runProgress.ts",
+    "find": "        : i.sideWork\n          ? { kind: 'thinking' as const, label: i.sideWork.label, since: i.sideWork.since }\n          : null",
+    "replace": "          : null",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-13 runProgressOf：|zb37-15 runClosing",
+    "targets": [
+      "zb37-13 runProgressOf："
+    ],
+    "controls": [
+      "zb37-15 runClosing"
+    ],
+    "desc": "压缩上下文不上活动行 → zb37-13 必红"
+  },
+  {
+    "id": "H13 工具在跑时活动标签不带工具名",
+    "file": "src/host-core/runProgress.ts",
+    "find": "? { kind: 'tool' as const, label: tool.tool, since: tool.since }",
+    "replace": "? { kind: 'tool' as const, label: THINKING_LABEL, since: tool.since }",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-13 runProgressOf：|zb37-15 runClosing",
+    "targets": [
+      "zb37-13 runProgressOf："
+    ],
+    "controls": [
+      "zb37-15 runClosing"
+    ],
+    "desc": "「正在执行 X」丢了 X → zb37-13 必红"
+  },
+  {
+    "id": "H14 空闲也出投影",
+    "file": "src/host-core/runProgress.ts",
+    "find": "if (!i.queued) return undefined",
+    "replace": "if (!i.queued) i.queued = { sourceTurnId: i.events[0]!.turnId, upcomingRound: 1 }",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-13 runProgressOf：|zb37-15 runClosing",
+    "targets": [
+      "zb37-13 runProgressOf："
+    ],
+    "controls": [
+      "zb37-15 runClosing"
+    ],
+    "desc": "空闲快照带 progress → zb37-13 必红"
+  },
+  {
+    "id": "K01 Run 正常收口不落 finished 叙事",
+    "file": "src/host-core/session-handle.ts",
+    "find": "        } else if (verdict?.kind === 'finish' && close) {\r\n          this.finishRun(close.turnId, settings)\r\n        }",
+    "replace": "        }",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-16 进度事实|zb37-15 runClosing",
+    "targets": [
+      "zb37-16 进度事实"
+    ],
+    "controls": [
+      "zb37-15 runClosing"
+    ],
+    "desc": "末检查点无链上落点 → zb37-16 必红"
+  },
+  {
+    "id": "K02 落链不推进度",
+    "file": "src/host-core/session-handle.ts",
+    "find": "      this.onChainEvent(event)\r\n",
+    "replace": "",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-17 实时投影|zb37-12b 宿主接线静态门|zb37-15 runClosing",
+    "targets": [
+      "zb37-17 实时投影",
+      "zb37-12b 宿主接线静态门"
+    ],
+    "controls": [
+      "zb37-15 runClosing"
+    ],
+    "desc": "链事件落链不再是进度变更点 → zb37-17 与 zb37-12b 必红"
+  },
+  {
+    "id": "K03 请求起点不登记",
+    "file": "src/host-core/session-handle.ts",
+    "find": "      this.requestSince = Date.now()\r\n      this.requestProgressChange()\r\n      let pending: ReturnType<HostModelFn>",
+    "replace": "      this.requestProgressChange()\r\n      let pending: ReturnType<HostModelFn>",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-18 请求在途|zb37-12b 宿主接线静态门|zb37-15 runClosing",
+    "targets": [
+      "zb37-18 请求在途",
+      "zb37-12b 宿主接线静态门"
+    ],
+    "controls": [
+      "zb37-15 runClosing"
+    ],
+    "desc": "在途请求不可见 → zb37-18 与 zb37-12b 必红"
+  },
+  {
+    "id": "K04 退避等待中的重试轮不算两轮之间",
+    "file": "src/host-core/session-handle.ts",
+    "find": "    if (pending) return { sourceTurnId: pending.verdict.sourceTurnId, upcomingRound: pending.verdict.round }",
+    "replace": "    if (pending && false) return { sourceTurnId: pending.verdict.sourceTurnId, upcomingRound: pending.verdict.round }",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-19 两轮之间|zb37-15 runClosing",
+    "targets": [
+      "zb37-19 两轮之间"
+    ],
+    "controls": [
+      "zb37-15 runClosing"
+    ],
+    "desc": "退避期快照丢 progress → zb37-19 必红"
+  },
+  {
+    "id": "K05 排队的自动续段不算两轮之间",
+    "file": "src/host-core/session-handle.ts",
+    "find": "      if (auto) return { sourceTurnId: auto.sourceTurnId, upcomingRound: auto.round }",
+    "replace": "      if (auto && false) return { sourceTurnId: auto.sourceTurnId, upcomingRound: auto.round }",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-16 进度事实|zb37-15 runClosing",
+    "targets": [
+      "zb37-16 进度事实"
+    ],
+    "controls": [
+      "zb37-15 runClosing"
+    ],
+    "desc": "续轮排队瞬间的快照丢 checkpoint 相 → zb37-16 必红"
+  },
+  {
+    "id": "K06 进度推送不合并",
+    "file": "src/host-core/session-handle.ts",
+    "find": "    if (!this.deps.onProgressChange || this.progressPushQueued) return",
+    "replace": "    if (!this.deps.onProgressChange) return",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-17 实时投影|zb37-15 runClosing",
+    "targets": [
+      "zb37-17 实时投影"
+    ],
+    "controls": [
+      "zb37-15 runClosing"
+    ],
+    "desc": "逐事件推送 → zb37-17 必红"
+  },
+  {
+    "id": "K07 旁路摘要期间不登记活动",
+    "file": "src/host-core/session-handle.ts",
+    "find": "      this.sideWork = { label: SIDE_WORK_COMPACTION, since: Date.now() }",
+    "replace": "      this.sideWork = null",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-12b 宿主接线静态门|zb37-15 runClosing",
+    "targets": [
+      "zb37-12b 宿主接线静态门"
+    ],
+    "controls": [
+      "zb37-15 runClosing"
+    ],
+    "desc": "压缩上下文不上活动行（钉住态由静态门把守；行为门见覆盖态批 / zb37-21）"
+  },
+  {
+    "id": "K08 投影不吃两轮之间",
+    "file": "src/host-core/session-handle.ts",
+    "find": "      queued: this.busy ? null : this.queuedContinuation(),\r\n",
+    "replace": "      queued: null,\r\n",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-12b 宿主接线静态门|zb37-16 进度事实|zb37-19 两轮之间|zb37-15 runClosing",
+    "targets": [
+      "zb37-12b 宿主接线静态门",
+      "zb37-16 进度事实",
+      "zb37-19 两轮之间"
+    ],
+    "controls": [
+      "zb37-15 runClosing"
+    ],
+    "desc": "两轮之间无投影 → zb37-12b / 16 / 19 必红"
+  },
+  {
+    "id": "K09 快照恒不带 progress",
+    "file": "src/host-core/session-handle.ts",
+    "find": "      ...(progress ? { progress } : {}),\r\n",
+    "replace": "",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-12b 宿主接线静态门|zb37-17 实时投影|zb37-15 runClosing",
+    "targets": [
+      "zb37-12b 宿主接线静态门",
+      "zb37-17 实时投影"
+    ],
+    "controls": [
+      "zb37-15 runClosing"
+    ],
+    "desc": "进度永不上屏 → zb37-12b 与 zb37-17 必红"
+  },
+  {
+    "id": "K10 service 不接进度推送",
+    "file": "src/host-core/service.ts",
+    "find": "      onProgressChange: () => emitRuntimeFor(sessionId),\r\n",
+    "replace": "",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-12b 宿主接线静态门|zb37-15 runClosing",
+    "targets": [
+      "zb37-12b 宿主接线静态门"
+    ],
+    "controls": [
+      "zb37-15 runClosing"
+    ],
+    "desc": "生产装配缺进度推送 → zb37-12b 必红"
+  },
+  {
+    "id": "K11 单轮普通回合也落收口叙事",
+    "file": "src/host-core/continuation-run.ts",
+    "find": "  if (run.round < 2) return null",
+    "replace": "  if (run.round < 1) return null",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-15 runClosing|zb37-1 checkpointOf",
+    "targets": [
+      "zb37-15 runClosing"
+    ],
+    "controls": [
+      "zb37-1 checkpointOf"
+    ],
+    "desc": "普通回合链形态改变 → zb37-15 必红"
+  }
+]
