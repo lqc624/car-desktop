@@ -371,12 +371,15 @@ test('zb37-11b 分组带 Run 维度（R8）：同一 Run 各轮的工具组各�
 
 // ────────────── 静态门：接线核到调用行 ──────────────
 
+/** 读源并归一行尾：静态门只认源码内容、不认行尾——CI 的 Windows checkout 是 CRLF，本地工作树多为 LF（0.26.0 发版时 CI 抓出的假红） */
+const srcText = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8').replace(/\r\n/g, '\n')
+
 test('zb37-12 静态门：投影与渲染接线（buildChatItems 三处分支 / 问题地图过滤 / 聊天流三种新行 / 状态面板 / 上下文）', () => {
-  const app = readFileSync(new URL('../src/renderer/App.tsx', import.meta.url), 'utf8')
-  const stream = readFileSync(new URL('../src/renderer/ChatStream.tsx', import.meta.url), 'utf8')
-  const search = readFileSync(new URL('../src/renderer/chat-search.ts', import.meta.url), 'utf8')
-  const flow = readFileSync(new URL('../src/renderer/chat-flow.ts', import.meta.url), 'utf8')
-  const css = readFileSync(new URL('../src/renderer/styles.css', import.meta.url), 'utf8')
+  const app = srcText('../src/renderer/App.tsx')
+  const stream = srcText('../src/renderer/ChatStream.tsx')
+  const search = srcText('../src/renderer/chat-search.ts')
+  const flow = srcText('../src/renderer/chat-flow.ts')
+  const css = srcText('../src/renderer/styles.css')
   // 投影：续轮 user 事件带来源事实；Run 段头挂在首轮首条 user 行；段头表与事件同 memo、投影与分组共用
   assert.match(app, /const cont = contFactOf\(e\)/, 'user 分支派生续轮事实')
   assert.match(app, /runHeads\.get\(e\.seq\)/, 'Run 段头锚到链 seq')
@@ -436,7 +439,7 @@ test('zb37-12 静态门：投影与渲染接线（buildChatItems 三处分支 / 
 })
 
 test('zb37-12b 宿主接线静态门：service 给句柄接进度推送；链事件落链即进度变更点；请求起止与旁路摘要登记活动（旁路摘要的行为路径需内核 ≥ 1.29——见 zb37-21）', () => {
-  const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8')
+  const read = srcText
   const service = read('../src/host-core/service.ts')
   const handle = read('../src/host-core/session-handle.ts')
   assert.match(service, /onProgressChange: \(\) => emitRuntimeFor\(sessionId\),/, '进度推送与既有快照推送同一出口')
