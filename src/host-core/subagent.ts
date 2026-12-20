@@ -96,6 +96,9 @@ export interface SubagentManagerDeps {
   subagent?: SubagentConfig
   fileSecurity: FileSecurityEngine | null
   emitEvent: (sessionId: string, event: SessionEventDTO) => void
+  /** 0.31.0 批 F（ZS-17）：子链落盘后回调（列表侧车写路径同步维护；缺省 = 无侧车，最小测试形态）。
+   *  序 = store.append(fsync) 之后——此刻 stat 即盘面真相 */
+  onAppended?: (sessionId: string, file: string, line: string, event: SessionEventDTO) => void
   emitAuthzPending: (p: AuthzPendingPush) => void
   emitAuthzResolved: (p: AuthzResolvedPush) => void
   /** 0.12.0（D-V12-3）：附注随决策返回（对象形态——内核 1.25.1 落链）；0.23.0（S-02）：+'timeout' = 注册表镜像超时终结 */
@@ -399,7 +402,9 @@ export class SubagentManager {
     const store = new SessionFileStore(join(this.deps.sessionsDir, subagentId + '.jsonl'))
     log.attachSink((line) => {
       store.append(line)
-      this.deps.emitEvent(subagentId, parseEventLine(line))
+      const event = parseEventLine(line)
+      this.deps.emitEvent(subagentId, event)
+      this.deps.onAppended?.(subagentId, store.path, line, event)
     })
     log.append('runtime', 'system', 'session', {
       type: 'session-start',

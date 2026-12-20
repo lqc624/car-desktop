@@ -64,6 +64,7 @@ import { createBrowserGrantsStore } from './browserGrants.ts'
 import {
   assertSafeId,
   listSessions,
+  noteSessionAppended,
   parseSessionEvents,
   readSessionIndex,
   sessionInfo,
@@ -1156,6 +1157,8 @@ export function createHostService(opts: HostServiceOptions): HostService {
       // v0.20 批三：会话冻结目录——新会话 = primary（数据根改道后），续跑会话 = 原文件所在目录（链不断）
       sessionsDir: sessionPlanFor(workspaceId, workspaceRoot).dirFor(sessionId),
       emitEvent: (sessionId, event) => emit(IpcPushTopic.SessionEvent, { workspaceId, sessionId, event }),
+      // 0.31.0 批 F（ZS-17）：链落盘后同步维护列表侧车（stat 即盘面真相；基线不符即作废条目）
+      onAppended: (workspaceRoot, sid, file, line, event) => noteSessionAppended(workspaceRoot, sid, file, line, event),
       emitAuthzPending: (p) => {
         authzPendingMeta.set(p.requestId, p) // 批 B（S-03）：卡面登记（运行时快照 pendingAuthz 数据源）
         emit(IpcPushTopic.AuthzPending, p)
@@ -1429,6 +1432,7 @@ export function createHostService(opts: HostServiceOptions): HostService {
         subagent: subCfg ? { ...subCfg, model: overrideable ? subCfg.model : undefined } : undefined,
         fileSecurity,
         emitEvent: (sessionId, event) => emit(IpcPushTopic.SessionEvent, { workspaceId, sessionId, event }),
+        onAppended: (sid, file, line, event) => noteSessionAppended(root, sid, file, line, event),
         emitAuthzPending: (p) => {
           authzPendingMeta.set(p.requestId, p) // 批 B（S-03）：子链卡同登记（携父会话 id → 归入父快照）
           emit(IpcPushTopic.AuthzPending, p)

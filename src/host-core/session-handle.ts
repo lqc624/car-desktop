@@ -137,6 +137,9 @@ export interface SessionHandleDeps {
   /** 会话目录（service 侧由工作区根推导注入） */
   sessionsDir: string
   emitEvent: (sessionId: string, event: SessionEventDTO) => void
+  /** 0.31.0 批 F（ZS-17）：链落盘后回调（列表侧车写路径同步维护；缺省 = 无侧车，最小测试形态）。
+   *  序 = store.append(fsync) 之后——此刻 stat 即盘面真相 */
+  onAppended?: (workspaceRoot: string, sessionId: string, file: string, line: string, event: SessionEventDTO) => void
   emitAuthzPending: (p: AuthzPendingPush) => void
   emitAuthzResolved: (p: AuthzResolvedPush) => void
   /** v0.20.0 提问窗口推送（ask_user 挂起即推——渲染层内联卡数据源；缺省 = 提问通道未装配，调用 fail-visible） */
@@ -399,6 +402,7 @@ export class SessionHandle {
       const event = parseEventLine(line)
       this.deps.emitEvent(this.sessionId, event)
       this.onChainEvent(event)
+      this.deps.onAppended?.(this.workspaceRoot, this.sessionId, this.store.path, line, event)
     })
   }
 

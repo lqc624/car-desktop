@@ -10,7 +10,7 @@
  *  - 链上留痕（session/rename、session/delete）仅 resumable 句柄可落（D-S2-6），
  *    索引面恒为列表渲染权威。
  */
-import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync, type Stats } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 import type { SessionEventDTO, SessionInfo } from '../shared/ipc-contract.ts'
 import { parseEventLine } from './model.ts'
@@ -140,6 +140,266 @@ export function writeSessionIndex(workspaceRoot: string, idx: SessionIndexFile):
   writeFileSync(indexPath(workspaceRoot), JSON.stringify(idx, null, 2), 'utf8')
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// v0.31.0 批 F（ZS-17）· 列表侧车缓存——列表响应从 O(全部字节) 降到 O(文件数)
+//
+// 口径：
+//  - 侧车 = <workspace>/.car/session-list-cache.json：索引旁的**派生缓存**（可删可重建；损坏 /
+//    版本不符 / 条目残缺一律按空重建，永不阻塞会话面）。标题、删除态、置顶、归档的权威源仍是
+//    session-index.json，侧车只承载「要读完整 JSONL 才能派生」的量：eventCount / updatedAt /
+//    headSeq / lastKind / parentSessionId / 首条 user 自动标题基准；
+//  - 对拍基准 = JSONL 的 stat（size + mtimeMs）。读路径先 stat，两值相符 = 命中（不读内容）；
+//    任一漂移 = 重读该文件重建条目——外部写者（内核 CLI 续写等）与撕裂尾都经此被发现；
+//  - 写路径：句柄 sink 在 store.append(fsync) 之后调 noteSessionAppended，按行推进条目（O(1)，
+//    不读文件）。追加前盘面 size 与条目基线不符（外部先写过而钩子不知道）= 作废条目，下次列表
+//    重建——禁在陈旧基线上累加；
+//  - 冷启动：首次列表逐文件读内容建账（一次性，等于旧算法成本），其后每次列表只做 stat。
+// ─────────────────────────────────────────────────────────────────────────────
+
+export const SESSION_LIST_CACHE_FILE = 'session-list-cache.json'
+
+export interface SessionListCacheEntry {
+  /** 对拍基准：建账 / 推进时刻 JSONL 的字节数 */
+  size: number
+  /** 对拍基准：建账 / 推进时刻 JSONL 的 mtime（毫秒，浮点——JSON 往返无损） */
+  mtimeMs: number
+  /** 非空行数（含不可解析行——与旧算法 lines.length 同口径） */
+  eventCount: number
+  /** 链尾事件 ts（SessionInfo.lastEventAt 数据源） */
+  updatedAt: number | null
+  headSeq: number | null
+  /** 链尾可解析事件的种类（会话末态诊断位——列表面暂不消费） */
+  lastKind: string | null
+  /** 文件是否以换行结尾；false = 撕裂尾（下一次追加会与半行粘成一行，行数不增） */
+  tailNl: boolean
+  parentSessionId: string | null
+  /** 用户亲手写的首条消息是否存在（titleAuto 基准；驱动器代写续轮 / 收尾轮不算） */
+  firstUser: boolean
+  /** 自动标题（首条 user 消息派生，已截断）；null = 无可用文本 */
+  autoTitle: string | null
+}
+
+export interface SessionListCacheFile {
+  version: 1
+  sessions: Record<string, SessionListCacheEntry>
+}
+
+export function sessionListCachePath(workspaceRoot: string): string {
+  return join(workspaceRoot, '.car', SESSION_LIST_CACHE_FILE)
+}
+
+/** 写路径条目推进后的落盘去抖窗口（回合期间逐事件追加合并为一次写；读路径建账后立即落盘） */
+const LIST_CACHE_FLUSH_MS = 300
+
+interface ListCacheState {
+  file: SessionListCacheFile
+  dirty: boolean
+  timer: ReturnType<typeof setTimeout> | null
+  stats: { contentReads: number; hits: number }
+}
+
+/** 进程内副本（按工作区根分片；与 scanDirs 键同口径）——写路径 O(1) 推进的数据源 */
+const listCacheStates = new Map<string, ListCacheState>()
+
+function listCacheKey(workspaceRoot: string): string {
+  return resolve(workspaceRoot).toLowerCase()
+}
+
+function emptyListCache(): SessionListCacheFile {
+  return { version: 1, sessions: {} }
+}
+
+function isListCacheEntry(e: unknown): e is SessionListCacheEntry {
+  if (!e || typeof e !== 'object') return false
+  const o = e as Record<string, unknown>
+  return (
+    typeof o.size === 'number' && Number.isFinite(o.size) && o.size >= 0
+    && typeof o.mtimeMs === 'number' && Number.isFinite(o.mtimeMs)
+    && typeof o.eventCount === 'number' && Number.isInteger(o.eventCount) && o.eventCount >= 0
+    && typeof o.tailNl === 'boolean'
+    && typeof o.firstUser === 'boolean'
+    && (o.parentSessionId === null || typeof o.parentSessionId === 'string')
+    && (o.autoTitle === null || typeof o.autoTitle === 'string')
+  )
+}
+
+/** 侧车读盘（不走进程内副本）：损坏 / 版本不符 = 空侧车；残缺条目剔除（下次列表重建） */
+export function readSessionListCache(workspaceRoot: string): SessionListCacheFile {
+  const p = sessionListCachePath(workspaceRoot)
+  if (!existsSync(p)) return emptyListCache()
+  try {
+    const parsed = JSON.parse(readFileSync(p, 'utf8')) as SessionListCacheFile
+    if (parsed?.version !== 1 || !parsed.sessions || typeof parsed.sessions !== 'object' || Array.isArray(parsed.sessions)) return emptyListCache()
+    const sessions: Record<string, SessionListCacheEntry> = {}
+    for (const [sid, e] of Object.entries(parsed.sessions)) if (isListCacheEntry(e)) sessions[sid] = e
+    return { version: 1, sessions }
+  } catch {
+    // 派生缓存语义（与索引面同纪律）：损坏不阻塞会话面——按空侧车续跑，列表时重建
+    return emptyListCache()
+  }
+}
+
+function listCacheOf(workspaceRoot: string): ListCacheState {
+  const key = listCacheKey(workspaceRoot)
+  let st = listCacheStates.get(key)
+  if (!st) {
+    st = { file: readSessionListCache(workspaceRoot), dirty: false, timer: null, stats: { contentReads: 0, hits: 0 } }
+    listCacheStates.set(key, st)
+  }
+  return st
+}
+
+/** 诊断面（验收量化 + 测试）：本进程对该工作区读过几次 JSONL 内容、命中几次侧车 */
+export function sessionListCacheStats(workspaceRoot: string): { contentReads: number; hits: number } {
+  const s = listCacheOf(workspaceRoot).stats
+  return { contentReads: s.contentReads, hits: s.hits }
+}
+
+/** 进程内副本下线（先落盘再丢弃）——模拟冷启动（验收脚本 / 测试用；下次列表从侧车读盘） */
+export function resetSessionListCache(workspaceRoot: string): void {
+  const key = listCacheKey(workspaceRoot)
+  const st = listCacheStates.get(key)
+  if (!st) return
+  flushSessionListCache(workspaceRoot, st)
+  listCacheStates.delete(key)
+}
+
+function flushSessionListCache(workspaceRoot: string, st: ListCacheState): void {
+  if (st.timer !== null) {
+    clearTimeout(st.timer)
+    st.timer = null
+  }
+  if (!st.dirty) return
+  st.dirty = false
+  try {
+    const dir = join(workspaceRoot, '.car')
+    if (!existsSync(dir)) mkdirSync(dir, { recursive: true })
+    writeFileSync(sessionListCachePath(workspaceRoot), JSON.stringify(st.file), 'utf8')
+  } catch (err) {
+    // 落盘失败不影响列表正确性（内存副本仍准，下次冷启动重建）——可见但不阻塞
+    console.error(`[host] 会话列表侧车落盘失败（下次列表重建）：${err instanceof Error ? err.message : String(err)}`)
+  }
+}
+
+function markListCacheDirty(workspaceRoot: string, st: ListCacheState): void {
+  st.dirty = true
+  if (st.timer !== null) return
+  st.timer = setTimeout(() => {
+    st.timer = null
+    flushSessionListCache(workspaceRoot, st)
+  }, LIST_CACHE_FLUSH_MS)
+  st.timer.unref?.()
+}
+
+/** 逐行派生（旧算法原文语义——侧车建账的唯一读内容路径；撕裂半行计入行数但不参与 seq / ts / kind） */
+function scanSessionText(text: string): Omit<SessionListCacheEntry, 'size' | 'mtimeMs'> {
+  const lines = text.split('\n').filter((l) => l.trim().length > 0)
+  let parentSessionId: string | null = null
+  let firstUserText: string | null = null
+  let headSeq: number | null = null
+  let lastEventAt: number | null = null
+  let lastKind: string | null = null
+  for (const line of lines) {
+    let ev: { seq?: unknown; ts?: unknown; kind?: string; payload?: unknown; meta?: Record<string, unknown> | null } | null = null
+    try {
+      ev = JSON.parse(line) as { seq?: unknown; ts?: unknown; kind?: string; payload?: unknown; meta?: Record<string, unknown> | null }
+    } catch { /* 不可解析行（异常形态）= 该行不计入派生面 */ }
+    if (!ev) continue
+    if (typeof ev.seq === 'number') headSeq = ev.seq
+    if (typeof ev.ts === 'number') lastEventAt = ev.ts
+    if (typeof ev.kind === 'string') lastKind = ev.kind
+    if (parentSessionId === null && ev.kind === 'system') {
+      const first = ev.payload as Record<string, unknown> | null
+      if (first?.['type'] === 'session-start' && typeof first['parentSessionId'] === 'string') parentSessionId = first['parentSessionId']
+    }
+    // 自动标题只认用户亲手写的首条消息——驱动器代写的续轮 / 收尾轮（meta.source）不算
+    const driven = ev.meta?.['source'] === 'continuation' || ev.meta?.['source'] === 'wrapup'
+    if (firstUserText === null && ev.kind === 'user' && typeof ev.payload === 'string' && !driven) firstUserText = ev.payload
+  }
+  return {
+    eventCount: lines.length,
+    updatedAt: lastEventAt,
+    headSeq,
+    lastKind,
+    tailNl: text.length === 0 || text.endsWith('\n'),
+    parentSessionId,
+    firstUser: firstUserText !== null,
+    autoTitle: autoTitleOf(firstUserText),
+  }
+}
+
+/** 读路径：stat 对拍——命中即返回（不读内容）；漂移即重读该文件重建条目（基准 = 读前的 stat，读期间再变下次再重读） */
+function listCacheEntryFor(workspaceRoot: string, sessionId: string, file: string, st: Stats): SessionListCacheEntry {
+  const state = listCacheOf(workspaceRoot)
+  const hit = state.file.sessions[sessionId]
+  if (hit && hit.size === st.size && hit.mtimeMs === st.mtimeMs) {
+    state.stats.hits++
+    return hit
+  }
+  state.stats.contentReads++
+  const entry: SessionListCacheEntry = { ...scanSessionText(readFileSync(file, 'utf8')), size: st.size, mtimeMs: st.mtimeMs }
+  state.file.sessions[sessionId] = entry
+  markListCacheDirty(workspaceRoot, state)
+  return entry
+}
+
+/**
+ * 写路径同步维护（句柄 sink：store.append(fsync) 之后调用——此刻 stat 即盘面真相）。按行推进
+ * 条目，不读文件；追加前盘面 size 与条目基线不符（外部先写过而钩子不知道）= 作废条目，下次列表
+ * 重建（禁在陈旧基线上累加）。无条目（冷启动未建账）= 不建——下次列表冷建。
+ */
+export function noteSessionAppended(workspaceRoot: string, sessionId: string, file: string, line: string, event: SessionEventDTO): void {
+  const state = listCacheOf(workspaceRoot)
+  const e = state.file.sessions[sessionId]
+  if (!e) return
+  let st: Stats
+  try {
+    st = statSync(file)
+  } catch {
+    delete state.file.sessions[sessionId]
+    markListCacheDirty(workspaceRoot, state)
+    return
+  }
+  // store 写入 = line（已带换行则原样，否则补 '\n'）
+  const lineBytes = Buffer.byteLength(line, 'utf8') + (line.endsWith('\n') ? 0 : 1)
+  if (st.size !== e.size + lineBytes) {
+    delete state.file.sessions[sessionId]
+    markListCacheDirty(workspaceRoot, state)
+    return
+  }
+  const next: SessionListCacheEntry = { ...e, size: st.size, mtimeMs: st.mtimeMs, tailNl: true }
+  if (e.tailNl) {
+    next.eventCount = e.eventCount + 1
+    next.headSeq = event.seq
+    next.updatedAt = event.ts
+    next.lastKind = event.kind
+    if (e.parentSessionId === null && event.kind === 'system') {
+      const first = event.payload as Record<string, unknown> | null
+      if (first?.['type'] === 'session-start' && typeof first['parentSessionId'] === 'string') next.parentSessionId = first['parentSessionId']
+    }
+    const driven = event.meta?.['source'] === 'continuation' || event.meta?.['source'] === 'wrapup'
+    if (!e.firstUser && event.kind === 'user' && typeof event.payload === 'string' && !driven) {
+      next.firstUser = true
+      next.autoTitle = autoTitleOf(event.payload)
+    }
+  }
+  // else：撕裂尾粘行——与半行并成一行，行数不增、seq / ts / kind 不推进（与重读口径一致）
+  state.file.sessions[sessionId] = next
+  markListCacheDirty(workspaceRoot, state)
+}
+
+/** 列表收尾：剪去文件已消失的条目（侧车不无限增长；索引删除态但文件仍在的条目保留——无害）并落盘 */
+function pruneListCache(workspaceRoot: string, present: ReadonlySet<string>): void {
+  const state = listCacheOf(workspaceRoot)
+  for (const sid of Object.keys(state.file.sessions)) {
+    if (!present.has(sid)) {
+      delete state.file.sessions[sid]
+      markListCacheDirty(workspaceRoot, state)
+    }
+  }
+  flushSessionListCache(workspaceRoot, state)
+}
+
 export function assertSafeId(kind: '会话' | '工作区', id: string): void {
   const re = kind === '会话' ? SESSION_ID_RE : WORKSPACE_ID_RE
   if (!re.test(id)) {
@@ -159,22 +419,26 @@ export function parseSessionEvents(sessionId: string, plan: SessionStoragePlan):
     .map((l) => parseEventLine(l))
 }
 
-/** 会话列表聚合（scanDirs 全扫 + 主档优先去重——冻结原地语义的列表面；索引面仍在工作区 .car/） */
+/** 会话列表聚合（scanDirs 全扫 + 主档优先去重——冻结原地语义的列表面；索引面仍在工作区 .car/）。
+ *  0.31.0 批 F（ZS-17）：逐会话元信息走侧车 stat 对拍（命中不读内容）；收尾剪枝 + 落盘。 */
 export function listSessions(workspaceRoot: string, workspaceId: string, plan: SessionStoragePlan): SessionInfo[] {
   assertSafeId('工作区', workspaceId)
   const idx = readSessionIndex(workspaceRoot)
   const seen = new Set<string>()
+  const present = new Set<string>()
   const out: SessionInfo[] = []
   for (const dir of plan.scanDirs) {
     if (!existsSync(dir)) continue
     for (const f of readdirSync(dir)) {
       if (!f.endsWith('.jsonl')) continue
       const sid = f.slice(0, -'.jsonl'.length)
+      present.add(sid)
       if (seen.has(sid) || idx.sessions[sid]?.deleted) continue
       seen.add(sid)
       out.push(sessionInfo(workspaceRoot, workspaceId, sid, plan, idx))
     }
   }
+  pruneListCache(workspaceRoot, present)
   return out.sort((a, b) => b.createdAt - a.createdAt)
 }
 
@@ -201,42 +465,23 @@ export function sessionInfo(workspaceRoot: string, workspaceId: string, sessionI
   const p = plan.fileFor(sessionId)
   if (!existsSync(p)) throw new Error(`CAR-E-DESKTOP: 会话不存在（${sessionId}）`)
   const idx = idxIn ?? readSessionIndex(workspaceRoot)
-  const lines = readFileSync(p, 'utf8').split('\n').filter((l) => l.trim().length > 0)
-  // K2：子链 parentSessionId（首事件 session-start 载荷——列表面徽标数据源；解析失败不阻塞计数面）
-  let parentSessionId: string | null = null
-  let firstUserText: string | null = null
-  let headSeq: number | null = null
-  let lastEventAt: number | null = null
-  for (const line of lines) {
-    let ev: { seq?: unknown; ts?: unknown; kind?: string; payload?: unknown; meta?: Record<string, unknown> | null } | null = null
-    try {
-      ev = JSON.parse(line) as { seq?: unknown; ts?: unknown; kind?: string; payload?: unknown; meta?: Record<string, unknown> | null }
-    } catch { /* 不可解析行（异常形态）= 该行不计入派生面 */ }
-    if (!ev) continue
-    if (typeof ev.seq === 'number') headSeq = ev.seq
-    if (typeof ev.ts === 'number') lastEventAt = ev.ts
-    if (parentSessionId === null && ev.kind === 'system') {
-      const first = ev.payload as Record<string, unknown> | null
-      if (first?.['type'] === 'session-start' && typeof first['parentSessionId'] === 'string') parentSessionId = first['parentSessionId']
-    }
-    // 自动标题只认用户亲手写的首条消息——驱动器代写的续轮 / 收尾轮（meta.source）不算
-    const driven = ev.meta?.['source'] === 'continuation' || ev.meta?.['source'] === 'wrapup'
-    if (firstUserText === null && ev.kind === 'user' && typeof ev.payload === 'string' && !driven) firstUserText = ev.payload
-  }
+  const st = statSync(p)
+  // 0.31.0 批 F（ZS-17）：整文件读盘数行 → 侧车 stat 对拍（命中不读内容；漂移重读该文件）
+  const meta = listCacheEntryFor(workspaceRoot, sessionId, p, st)
   const entry = idx.sessions[sessionId]
-  const titleAuto = entry?.title === undefined && firstUserText !== null
+  const titleAuto = entry?.title === undefined && meta.firstUser
   return {
     sessionId,
     workspaceId,
-    createdAt: statSync(p).birthtimeMs,
-    eventCount: lines.length,
-    title: entry?.title ?? (autoTitleOf(firstUserText) ?? '未命名会话'),
+    createdAt: st.birthtimeMs,
+    eventCount: meta.eventCount,
+    title: entry?.title ?? (meta.autoTitle ?? '未命名会话'),
     ...(titleAuto ? { titleAuto: true } : {}),
     ...(entry?.pinned ? { pinned: true } : {}),
     ...(entry?.archived ? { archived: true } : {}),
-    headSeq,
-    lastEventAt,
-    ...(parentSessionId ? { parentSessionId } : {}),
+    headSeq: meta.headSeq,
+    lastEventAt: meta.updatedAt,
+    ...(meta.parentSessionId ? { parentSessionId: meta.parentSessionId } : {}),
     // Z-1 延伸（0.15.0 / D-Z15-2）：分叉谱系透传（索引镜像——谱系面板构树数据源；无 = 缺省）
     ...(entry?.forkedFrom ? { forkedFrom: entry.forkedFrom } : {}),
   }
