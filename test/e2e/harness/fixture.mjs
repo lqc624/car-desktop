@@ -21,7 +21,9 @@ function buildChain(dir, sid, title, o) {
   const store = new SessionFileStore(join(sdir, `${sid}.jsonl`))
   const log = new SessionLog(sid)
   log.attachSink((line) => store.append(line))
-  log.append('runtime', 'system', 'session', { type: 'session-start', workspaceId: 'fixture' })
+  log.append('runtime', 'system', 'session', o.parentSessionId
+    ? { type: 'session-start', workspaceId: 'fixture', parentSessionId: o.parentSessionId }
+    : { type: 'session-start', workspaceId: 'fixture' })
   for (let t = 1; t <= o.turns; t++) {
     const id = `T${t}`
     log.append('user', 'user', id, o.userText(t))
@@ -96,7 +98,8 @@ function buildChain(dir, sid, title, o) {
   const idxPath = join(dir, '.car', 'session-index.json')
   let idx = { version: 1, sessions: {} }
   try { idx = JSON.parse(readFileSync(idxPath, 'utf8')) } catch { /* 首次建账 */ }
-  idx.sessions[sid] = { title }
+  // noTitle = 索引无标题（批 D 自动标题夹具：标题由首条 user 消息派生）
+  if (!o.noTitle) idx.sessions[sid] = { title }
   writeFileSync(idxPath, JSON.stringify(idx, null, 2), 'utf8')
   return { events: log.events.length, brokenAt: SessionLog.fromEvents(sid, log.events).verifyChain() }
 }
@@ -189,6 +192,20 @@ export function prepareEnv({ envDir, mockBaseUrl }) {
       tag: 'PROD',
       userText: (t) => `PROD-Q${t}：产出走查`,
       produced: true,
+    }),
+    // 批 D 夹具：子链（父 = S-main；索引标题由派生时写入）——父行「N 子链」入口 + 只读对话视图断言用
+    child: buildChain(ws, 'S-child', '子 Agent · 批D子链', {
+      turns: 1,
+      tag: 'CHILD',
+      userText: (t) => `CHILD-Q${t}：子链的首条消息`,
+      parentSessionId: 'S-main',
+    }),
+    // 批 D 夹具：无索引标题会话——自动标题 = 首条 user 消息前 24 字（titleAuto）断言用
+    auto: buildChain(ws, 'S-auto', '(不写索引)', {
+      turns: 1,
+      tag: 'AUTO',
+      userText: (t) => `这是批D自动标题夹具的首条消息，长度明显超过二十四个字，用来验证截断与省略号`,
+      noTitle: true,
     }),
   }
   return out

@@ -12,7 +12,7 @@
  * S2：请求/响应（ipcMain.handle ↔ reqId 映射）+ 推送转发（宿主 push → 全部窗口
  * webContents.send，主题白名单 = IpcPushTopic）。
  */
-import { app, BrowserWindow, dialog, ipcMain, shell, session, utilityProcess } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Notification, shell, session, utilityProcess } from 'electron'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { randomUUID } from 'node:crypto'
@@ -20,7 +20,7 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { activateEndpoint, clearEndpoint, listEndpoints, loadEndpointMeta, removeEndpoint, revealEndpointKey, saveEndpoint } from './credentials.ts'
 import { checkForUpdates, downloadUpdate, initUpdater, installUpdate, openReleases } from './updater.ts'
-import { IpcChannel, IpcPushTopic, type HostStatusPush, type IpcChannelName, type ViewerStateDTO, type WorkspaceInfo, type CapabilityImportPickResult } from '../shared/ipc-contract.ts'
+import { IpcChannel, IpcPushTopic, type HostStatusPush, type IpcChannelName, type NavigateSessionPush, type NotifyShowRequest, type ViewerStateDTO, type WorkspaceInfo, type CapabilityImportPickResult } from '../shared/ipc-contract.ts'
 import { createHostSupervisor, type HostProcessLike } from './host-supervisor.ts'
 import { isOpenableInBrowser, isExecutableOpenBlocked } from '../shared/file-preview.ts'
 import { fetchReleases } from './deployInfo.ts'
@@ -376,6 +376,39 @@ function registerIpc(): void {
   ipcMain.handle(IpcChannel.SessionDelete, (_event, payload: { workspaceId: string; sessionId: string }) =>
     callHost(IpcChannel.SessionDelete, payload),
   )
+  // 0.29.0 批 D（ZS-13）：会话 UI 元数据（置顶 / 归档）+ 撤销删除——纯宿主通道（索引面）
+  ipcMain.handle(IpcChannel.SessionSetMeta, (_event, payload: unknown) => callHost(IpcChannel.SessionSetMeta, payload))
+  ipcMain.handle(IpcChannel.SessionRestore, (_event, payload: unknown) => callHost(IpcChannel.SessionRestore, payload))
+  // 0.29.0 批 D（ZS-12）：系统通知——main 侧 Electron 能力（渲染层零 Electron）。渲染层已裁决
+  // 「窗口失焦 / 非当前会话 + 去重限频」，main 只校验载荷形状、创建 Notification；点击 → 聚焦主窗口
+  // + push:navigate-session 回渲染层（与会话列表点开同一入口）
+  ipcMain.handle(IpcChannel.NotifyShow, async (_event, payload: unknown): Promise<{ ok: boolean; error?: string }> => {
+    const p = (payload ?? {}) as Partial<NotifyShowRequest>
+    if (typeof p.title !== 'string' || !p.title.trim()) return { ok: false, error: 'CAR-E-DESKTOP: notify:show 缺少 title' }
+    if (typeof p.workspaceId !== 'string' || !p.workspaceId || typeof p.sessionId !== 'string' || !p.sessionId) {
+      return { ok: false, error: 'CAR-E-DESKTOP: notify:show 缺少 workspaceId / sessionId' }
+    }
+    if (!Notification.isSupported) return { ok: false, error: 'CAR-E-DESKTOP: 当前系统不支持系统通知' }
+    try {
+      const n = new Notification({
+        title: p.title.trim().slice(0, 80),
+        body: typeof p.body === 'string' ? p.body.trim().slice(0, 200) : '',
+      })
+      const target: NavigateSessionPush = { workspaceId: p.workspaceId, sessionId: p.sessionId, reason: 'notification-click', ts: Date.now() }
+      n.on('click', () => {
+        const win = BrowserWindow.getAllWindows().find((w) => w.title !== 'CAR 受控浏览器') ?? null
+        if (win) {
+          if (win.isMinimized()) win.restore()
+          win.focus()
+        }
+        broadcastToMainWindows(IpcPushTopic.NavigateSession, target)
+      })
+      n.show()
+      return { ok: true }
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) }
+    }
+  })
   ipcMain.handle(IpcChannel.SessionSetModel, (_event, payload: { workspaceId: string; sessionId: string; model: string }) =>
     callHost(IpcChannel.SessionSetModel, payload),
   )

@@ -54,6 +54,18 @@ export const IpcChannel = {
   SessionFork: 'session:fork',
   /** 会话删除（delete 事件落链留痕；JSONL 文件保留不销毁——审计红线） */
   SessionDelete: 'session:delete',
+  /**
+   * 0.29.0 批 D（ZS-13）：会话 UI 元数据——置顶 / 归档（索引面权威，不落链：纯端侧列表态，不是会话事实）。
+   * 运行中的会话禁止归档（宿主按活句柄 busy 裁决，渲染层不得绕过）
+   */
+  SessionSetMeta: 'session:set-meta',
+  /** 0.29.0 批 D（ZS-13）：撤销删除——翻回索引 deleted 标志（含级联子链）+ session/restore 叙事落链 */
+  SessionRestore: 'session:restore',
+  /**
+   * 0.29.0 批 D（ZS-12）：系统通知（main 侧 Notification——渲染层裁决「窗口失焦 / 非当前会话」后调用；
+   * 点击通知 → push:navigate-session 回渲染层打开对应会话）
+   */
+  NotifyShow: 'notify:show',
   /** 会话级模型切换（model/set 事件落链——D-S2-3） */
   SessionSetModel: 'session:set-model',
   /** S5（D-S5-2）：立即压缩（内核 applyCompaction——append-only compact 事件；fail-visible CAR-E-COMPACT-*） */
@@ -309,6 +321,11 @@ export const IpcPushTopic = {
    * 渲染层无订阅者（纯 main 侧动作主题——推过中继即被 main 拦截执行）
    */
   BrowserNeedWindow: 'push:browser-need-window',
+  /**
+   * 0.29.0 批 D（ZS-12）：系统通知点击 → 回渲染层打开对应会话（main 侧产生，不经宿主）。
+   * 载荷 = NavigateSessionPush；渲染层按 workspaceId 找工作区后走 openSessionById（同一入口）
+   */
+  NavigateSession: 'push:navigate-session',
 } as const
 
 export type IpcPushTopicName = (typeof IpcPushTopic)[keyof typeof IpcPushTopic]
@@ -345,6 +362,19 @@ export interface SessionInfo {
   eventCount: number
   /** 展示标题 = 最近一次 session/rename 事件；无 = 「未命名会话」 */
   title: string
+  /**
+   * 0.29.0 批 D（ZS-13）：自动标题标记——标题由首条 user 消息派生（前 ~24 字）且未被手动改名。
+   * 手动重命名后恒缺省/false（自动派生不得覆盖用户改的标题）
+   */
+  titleAuto?: boolean;
+  /** 0.29.0 批 D（ZS-13）：置顶（索引面端侧元数据，不落链） */
+  pinned?: boolean;
+  /** 0.29.0 批 D（ZS-13）：归档（索引面端侧元数据，不落链；列表缺省隐藏，归档区可见） */
+  archived?: boolean;
+  /** 0.29.0 批 D（ZS-13）：链头 seq（空链 = null）——未读徽标（lastSeenSeq < headSeq）数据源 */
+  headSeq?: number | null;
+  /** 0.29.0 批 D（ZS-13）：最近事件时刻（ms；空链 = null）——「按最近更新」排序数据源 */
+  lastEventAt?: number | null;
   /** K2（1.16 子 Agent）：子链的父会话 id（session-start 载荷；普通会话 = null——列表面「子 Agent」徽标数据源） */
   parentSessionId?: string | null
   /**
@@ -569,6 +599,39 @@ export interface HostStatusPush {
   /** exited：utilityProcess 退出码（不可得 = null） */
   exitCode: number | null
   ts: number
+}
+
+/**
+ * 0.29.0 批 D（ZS-12）：系统通知点击 → 渲染层打开对应会话（main 侧 Notification 的 click 事件转成
+ * 本主题广播；渲染层经 workspaceId 找工作区后走 openSessionById——与会话列表点开同一入口）
+ */
+export interface NavigateSessionPush {
+  workspaceId: string
+  sessionId: string
+  reason: 'notification-click'
+  ts: number
+}
+
+/** 0.29.0 批 D（ZS-12）：系统通知请求（渲染层裁决后发 main；main 只负责创建 Notification 与点击回传） */
+export interface NotifyShowRequest {
+  /** 通知标题（≤80 字符，main 侧截断） */
+  title: string
+  /** 通知正文（≤200 字符，main 侧截断；路径值不打印） */
+  body: string
+  workspaceId: string
+  sessionId: string
+}
+
+/** 0.29.0 批 D（ZS-13）：会话 UI 元数据补丁（置顶 / 归档；缺省键 = 不改） */
+export interface SessionMetaPatch {
+  pinned?: boolean
+  archived?: boolean
+}
+
+/** 0.29.0 批 D（ZS-13）：撤销删除回包——restored = 翻回 deleted 标志的会话 id（自身在前，级联子链在后） */
+export interface SessionRestoreResult {
+  ok: true
+  restored: string[]
 }
 
 /** 逐问作答（QuestionRespond 通道载荷——selected 命中选项 label；other = 自由输入；note = 附注） */
@@ -1313,6 +1376,9 @@ export interface IpcRequestMap {
   [IpcChannel.SessionRename]: { workspaceId: string; sessionId: string; title: string }
   [IpcChannel.SessionFork]: { workspaceId: string; sessionId: string; upToSeq?: number }
   [IpcChannel.SessionDelete]: { workspaceId: string; sessionId: string }
+  [IpcChannel.SessionSetMeta]: { workspaceId: string; sessionId: string; patch: SessionMetaPatch }
+  [IpcChannel.SessionRestore]: { workspaceId: string; sessionId: string }
+  [IpcChannel.NotifyShow]: NotifyShowRequest
   [IpcChannel.SessionSetModel]: { workspaceId: string; sessionId: string; model: string; contextWindow?: number; reasoningEffort?: 'off' | 'low' | 'medium' | 'high' }
   [IpcChannel.SessionCompact]: { workspaceId: string; sessionId: string }
   [IpcChannel.MemoryList]: { workspaceId: string }
@@ -1451,6 +1517,12 @@ export interface CarBridge {
   /** Z-1（0.13.0 / D-Z13-1~3）：会话内分叉——upToSeq 缺省 = 整链（会话头入口）；成功后子会话已落盘 + 索引登记（标题 ⎇ 后缀 + forkedFrom） */
   sessionFork(workspaceId: string, sessionId: string, upToSeq?: number): Promise<{ childSessionId: string; migrated: number }>
   deleteSession(workspaceId: string, sessionId: string): Promise<void>
+  /** 0.29.0 批 D（ZS-13）：置顶 / 归档（索引面；运行中归档宿主拒绝 fail-visible） */
+  setSessionMeta(workspaceId: string, sessionId: string, patch: SessionMetaPatch): Promise<SessionInfo>
+  /** 0.29.0 批 D（ZS-13）：撤销删除（翻回 deleted 标志含级联子链 + session/restore 叙事） */
+  restoreSession(workspaceId: string, sessionId: string): Promise<SessionRestoreResult>
+  /** 0.29.0 批 D（ZS-12）：系统通知（main 侧 Notification；点击回 push:navigate-session） */
+  notifyShow(req: NotifyShowRequest): Promise<{ ok: boolean; error?: string }>
   setSessionModel(workspaceId: string, sessionId: string, model: string, contextWindow?: number, reasoningEffort?: 'off' | 'low' | 'medium' | 'high'): Promise<void>
   /** S5（D-S5-2）：立即压缩（append-only compact 事件；无区间 = CAR-E-COMPACT-NORANGE fail-visible） */
   compactNow(workspaceId: string, sessionId: string): Promise<{ seq: number; compactedUpTo: number; compactedEvents: number }>
@@ -1620,4 +1692,6 @@ export interface CarBridge {
   installUpdate(): Promise<void>
   openReleases(): Promise<void>
   onUpdateStatus(cb: (p: UpdateStatusPush) => void): () => void
+  /** 0.29.0 批 D（ZS-12）：系统通知点击 → 打开对应会话（与会话列表点开同一入口 openSessionById） */
+  onNavigateSession(cb: (p: NavigateSessionPush) => void): () => void
 }

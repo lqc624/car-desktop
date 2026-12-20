@@ -25,6 +25,10 @@ export interface SessionIndexEntry {
   deletedWithParent?: string
   /** 0.13.0（Z-1 / D-Z13-4）：分叉谱系（值 = 源会话 id——fork-in/out 标记的索引侧镜像） */
   forkedFrom?: string
+  /** 0.29.0 批 D（ZS-13）：置顶（端侧列表态；不落链） */
+  pinned?: boolean
+  /** 0.29.0 批 D（ZS-13）：归档（端侧列表态；不落链。运行中禁归档由 service 裁决） */
+  archived?: boolean
 }
 
 export interface SessionIndexFile {
@@ -168,35 +172,72 @@ export function listSessions(workspaceRoot: string, workspaceId: string, plan: S
       const sid = f.slice(0, -'.jsonl'.length)
       if (seen.has(sid) || idx.sessions[sid]?.deleted) continue
       seen.add(sid)
-      out.push(sessionInfo(workspaceRoot, workspaceId, sid, plan))
+      out.push(sessionInfo(workspaceRoot, workspaceId, sid, plan, idx))
     }
   }
   return out.sort((a, b) => b.createdAt - a.createdAt)
 }
 
-export function sessionInfo(workspaceRoot: string, workspaceId: string, sessionId: string, plan: SessionStoragePlan): SessionInfo {
+/** 自动标题长度上限（0.29.0 批 D / ZS-13：首条 user 消息前 ~24 字；空白折成单空格） */
+export const AUTO_TITLE_MAX = 24
+
+/**
+ * 自动标题派生（0.29.0 批 D / ZS-13）：首条 user 消息文本去首尾空白、空白折叠后截前 ~24 字
+ * （ surrogate 对不劈开）；无可用文本 = null（仍显示「未命名会话」）。
+ */
+export function autoTitleOf(firstUserText: string | null | undefined): string | null {
+  const squashed = String(firstUserText ?? '').replace(/\s+/g, ' ').trim()
+  if (!squashed) return null
+  const chars = Array.from(squashed)
+  return chars.length <= AUTO_TITLE_MAX ? squashed : chars.slice(0, AUTO_TITLE_MAX).join('') + '…'
+}
+
+/**
+ * 会话元信息（列表行数据源）。idx 可选传入（列表路径已读——避免逐会话重读索引文件）。
+ * 0.29.0 批 D（ZS-13）：+headSeq / lastEventAt（链尾行）/ pinned / archived（索引）/ 自动标题
+ * （索引无标题时由首条 user 消息派生，titleAuto=true；手动重命名写索引标题后不再派生）。
+ */
+export function sessionInfo(workspaceRoot: string, workspaceId: string, sessionId: string, plan: SessionStoragePlan, idxIn?: SessionIndexFile): SessionInfo {
   const p = plan.fileFor(sessionId)
   if (!existsSync(p)) throw new Error(`CAR-E-DESKTOP: 会话不存在（${sessionId}）`)
-  const idx = readSessionIndex(workspaceRoot)
+  const idx = idxIn ?? readSessionIndex(workspaceRoot)
   const lines = readFileSync(p, 'utf8').split('\n').filter((l) => l.trim().length > 0)
   // K2：子链 parentSessionId（首事件 session-start 载荷——列表面徽标数据源；解析失败不阻塞计数面）
   let parentSessionId: string | null = null
-  if (lines[0]) {
+  let firstUserText: string | null = null
+  let headSeq: number | null = null
+  let lastEventAt: number | null = null
+  for (const line of lines) {
+    let ev: { seq?: unknown; ts?: unknown; kind?: string; payload?: unknown; meta?: Record<string, unknown> | null } | null = null
     try {
-      const first = JSON.parse(lines[0]) as { kind?: string; payload?: Record<string, unknown> | null }
-      if (first.kind === 'system' && first.payload?.['type'] === 'session-start' && typeof first.payload['parentSessionId'] === 'string') {
-        parentSessionId = first.payload['parentSessionId']
-      }
-    } catch { /* 首行不可解析（异常形态）= 普通会话口径，计数面不阻塞 */ }
+      ev = JSON.parse(line) as { seq?: unknown; ts?: unknown; kind?: string; payload?: unknown; meta?: Record<string, unknown> | null }
+    } catch { /* 不可解析行（异常形态）= 该行不计入派生面 */ }
+    if (!ev) continue
+    if (typeof ev.seq === 'number') headSeq = ev.seq
+    if (typeof ev.ts === 'number') lastEventAt = ev.ts
+    if (parentSessionId === null && ev.kind === 'system') {
+      const first = ev.payload as Record<string, unknown> | null
+      if (first?.['type'] === 'session-start' && typeof first['parentSessionId'] === 'string') parentSessionId = first['parentSessionId']
+    }
+    // 自动标题只认用户亲手写的首条消息——驱动器代写的续轮 / 收尾轮（meta.source）不算
+    const driven = ev.meta?.['source'] === 'continuation' || ev.meta?.['source'] === 'wrapup'
+    if (firstUserText === null && ev.kind === 'user' && typeof ev.payload === 'string' && !driven) firstUserText = ev.payload
   }
+  const entry = idx.sessions[sessionId]
+  const titleAuto = entry?.title === undefined && firstUserText !== null
   return {
     sessionId,
     workspaceId,
     createdAt: statSync(p).birthtimeMs,
     eventCount: lines.length,
-    title: idx.sessions[sessionId]?.title ?? '未命名会话',
+    title: entry?.title ?? (autoTitleOf(firstUserText) ?? '未命名会话'),
+    ...(titleAuto ? { titleAuto: true } : {}),
+    ...(entry?.pinned ? { pinned: true } : {}),
+    ...(entry?.archived ? { archived: true } : {}),
+    headSeq,
+    lastEventAt,
     ...(parentSessionId ? { parentSessionId } : {}),
     // Z-1 延伸（0.15.0 / D-Z15-2）：分叉谱系透传（索引镜像——谱系面板构树数据源；无 = 缺省）
-    ...(idx.sessions[sessionId]?.forkedFrom ? { forkedFrom: idx.sessions[sessionId]!.forkedFrom } : {}),
+    ...(entry?.forkedFrom ? { forkedFrom: entry.forkedFrom } : {}),
   }
 }

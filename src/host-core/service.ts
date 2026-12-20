@@ -25,6 +25,7 @@ import {
   type SessionInfo,
   type SessionEventDTO,
   type SessionOpenResult,
+  type SessionRestoreResult,
   type SessionRuntimeState,
   type SessionUsageResult,
   type ToolSourceHotStateDTO,
@@ -66,6 +67,7 @@ import {
   sessionInfo,
   sessionStoragePlan,
   writeSessionIndex,
+  type SessionIndexEntry,
   type SessionStoragePlan,
 } from './sessions.ts'
 import { createSessionStorageStore } from './sessionStorageStore.ts'
@@ -1893,6 +1895,61 @@ export function createHostService(opts: HostServiceOptions): HostService {
         }
         writeSessionIndex(root, idx)
         return { ok: true }
+      }
+      case IpcChannel.SessionSetMeta: {
+        // 0.29.0 批 D（ZS-13）：置顶 / 归档 = 索引面端侧元数据（不落链——不是会话事实）；运行中禁归档
+        const workspaceId = requireString(p.workspaceId, 'workspaceId')
+        const sessionId = requireString(p.sessionId, 'sessionId')
+        assertSafeId('会话', sessionId)
+        const patch = (p.patch ?? {}) as Record<string, unknown>
+        const root = registry.pathOf(workspaceId)
+        const idx = readSessionIndex(root)
+        const next: SessionIndexEntry = { ...idx.sessions[sessionId] }
+        if (patch['pinned'] !== undefined) {
+          if (typeof patch['pinned'] !== 'boolean') throw new Error('CAR-E-DESKTOP: session:set-meta pinned 须为 boolean')
+          next.pinned = patch['pinned']
+        }
+        if (patch['archived'] !== undefined) {
+          if (typeof patch['archived'] !== 'boolean') throw new Error('CAR-E-DESKTOP: session:set-meta archived 须为 boolean')
+          if (patch['archived']) {
+            const alive = handles.get(key(workspaceId, sessionId))
+            if (alive?.busy) throw new Error('CAR-E-DESKTOP: turn 进行中——先停止再归档会话')
+          }
+          next.archived = patch['archived']
+        }
+        idx.sessions[sessionId] = next
+        writeSessionIndex(root, idx)
+        return sessionInfo(root, workspaceId, sessionId, sessionPlanFor(workspaceId, root), idx)
+      }
+      case IpcChannel.SessionRestore: {
+        // 0.29.0 批 D（ZS-13）：撤销删除——翻回 deleted 标志（自身 + 级联子链），链完整则重建可续写句柄
+        // 并落 session/restore 叙事（可审计「删了又恢复」）；断链 = 只读回放口径，索引照常翻回、叙事不伪造
+        const workspaceId = requireString(p.workspaceId, 'workspaceId')
+        const sessionId = requireString(p.sessionId, 'sessionId')
+        assertSafeId('会话', sessionId)
+        const root = registry.pathOf(workspaceId)
+        const idx = readSessionIndex(root)
+        if (idx.sessions[sessionId]?.deleted !== true) throw new Error('CAR-E-DESKTOP: 会话未处于删除态——无可撤销')
+        const restored: string[] = [sessionId]
+        const self = { ...idx.sessions[sessionId]!, deleted: false }
+        delete self.deletedWithParent
+        idx.sessions[sessionId] = self
+        for (const cid of Object.keys(idx.sessions)) {
+          const e = idx.sessions[cid]!
+          if (cid !== sessionId && e.deleted === true && e.deletedWithParent === sessionId) {
+            const child = { ...e, deleted: false }
+            delete child.deletedWithParent
+            idx.sessions[cid] = child
+            restored.push(cid)
+          }
+        }
+        writeSessionIndex(root, idx)
+        const file = sessionPlanFor(workspaceId, root).fileFor(sessionId)
+        if (existsSync(file) && loadSessionLog(file).brokenAt === null) {
+          const handle = await buildResumedHandle(workspaceId, sessionId, self.title ?? '未命名会话')
+          handle.appendNarrative('session/restore', restored.length > 1 ? { cascaded: restored.length - 1 } : undefined)
+        }
+        return { ok: true, restored } satisfies SessionRestoreResult
       }
       case IpcChannel.SessionSetModel: {
         const handle = requireAliveHandle(requireString(p.workspaceId, 'workspaceId'), requireString(p.sessionId, 'sessionId'))

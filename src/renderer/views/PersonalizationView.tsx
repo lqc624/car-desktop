@@ -58,6 +58,8 @@ export function PersonalizationView({
   onShowTodoPanelChange,
   groupToolRuns,
   onGroupToolRunsChange,
+  notifyEnabled,
+  onNotifyEnabledChange,
   onStatus,
   onFail,
 }: {
@@ -69,6 +71,9 @@ export function PersonalizationView({
   onShowTodoPanelChange: (next: boolean) => void
   groupToolRuns: boolean
   onGroupToolRunsChange: (next: boolean) => void
+  /** 0.29.0 批 D（ZS-12）：系统通知总开关（缺省开；端侧偏好不落链） */
+  notifyEnabled: boolean
+  onNotifyEnabledChange: (next: boolean) => void
   onStatus: (s: string) => void
   onFail: (e: unknown) => void
 }) {
@@ -342,6 +347,19 @@ export function PersonalizationView({
           <span>
             连续工具段分组摘要
             <small>同一回合里连续的工具调用并成一行摘要（按类别计数，点击展开）；失败 / 被拒 / 结果不明的卡在收起时照常可见；关闭 = 每张工具卡逐张展开（端侧偏好不落链，即时生效）</small>
+          </span>
+        </label>
+        {/* 0.29.0 批 D（ZS-12）：系统通知总开关——等待授权 / 等待作答 / 回合失败；仅窗口失焦或非当前会话才发 */}
+        <label className="ps-toggle">
+          <input
+            type="checkbox"
+            data-testid="pref-notify"
+            checked={notifyEnabled}
+            onChange={(e) => onNotifyEnabledChange(e.target.checked)}
+          />
+          <span>
+            系统通知
+            <small>别的会话在等你授权 / 等你作答，或后台回合失败时弹系统通知（点击通知直达该会话）；只在窗口失焦或事件不在当前会话时发，回合正常完成只打未读徽标；关闭 = 不弹（端侧偏好不落链）</small>
           </span>
         </label>
       </div>

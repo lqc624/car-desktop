@@ -59,6 +59,11 @@ const bridge: CarBridge = {
   renameSession: (workspaceId, sessionId, title) =>
     ipcRenderer.invoke(IpcChannel.SessionRename, { workspaceId, sessionId, title }),
   deleteSession: (workspaceId, sessionId) => ipcRenderer.invoke(IpcChannel.SessionDelete, { workspaceId, sessionId }),
+  /** 0.29.0 批 D（ZS-13）：置顶 / 归档（索引面；运行中归档宿主拒绝）+ 撤销删除 */
+  setSessionMeta: (workspaceId, sessionId, patch) => ipcRenderer.invoke(IpcChannel.SessionSetMeta, { workspaceId, sessionId, patch }),
+  restoreSession: (workspaceId, sessionId) => ipcRenderer.invoke(IpcChannel.SessionRestore, { workspaceId, sessionId }),
+  /** 0.29.0 批 D（ZS-12）：系统通知（main 侧 Notification；点击回 push:navigate-session） */
+  notifyShow: (req) => ipcRenderer.invoke(IpcChannel.NotifyShow, req),
   // —— S3：文件安全 / WB-5 命令安全 / 安全中心设置 / 会话策略 / 备份 / 审计 / 计量 ——
   fileSecurityGet: () => ipcRenderer.invoke(IpcChannel.FileSecurityGet),
   fileSecuritySet: (payload) => ipcRenderer.invoke(IpcChannel.FileSecuritySet, payload),
@@ -207,6 +212,8 @@ const bridge: CarBridge = {
   installUpdate: () => ipcRenderer.invoke(IpcChannel.UpdateInstall),
   openReleases: () => ipcRenderer.invoke(IpcChannel.UpdateOpenReleases),
   onUpdateStatus: (cb) => subscribe(IpcPushTopic.UpdateStatus, cb),
+  /** 0.29.0 批 D（ZS-12）：系统通知点击 → 打开对应会话 */
+  onNavigateSession: (cb) => subscribe(IpcPushTopic.NavigateSession, cb),
 }
 
 // H-1 纵深（安全复核 2026-11-29 P0）：桥只注入自家 file: 文档——webContents 导航到远端页面后

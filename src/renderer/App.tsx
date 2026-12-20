@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactElement } from 'react'
 import type {
   AuthzPendingPush,
   AuthzResolvedPush,
@@ -139,6 +139,12 @@ import { todoRowsFrom, type TodoState } from './todo-rows'
 import { taskPanelExpandedOf } from './panel-expand.ts'
 import { generatedFilesOf, sortForDisplay } from './generated-files.ts'
 import { ProducedPane } from './ProducedPane'
+// 0.29.0 批 D：会话列表派生 / 阅读位持久化 / 系统通知裁决 / 子链只读视图
+import { archivedSessions, BADGE_LABEL, childChainLabel, childrenOf, sessionBadges, topLevelSessions, wsHeadSummary, type SessionBadge, type SessionSort } from './session-list.ts'
+import { isUnread, loadSeen, SEEN_KEY_PREFIX, seenKey, writeSeen, type KVEnumerable } from './session-seen.ts'
+import { createNotifyMemory, notifyTextOf, readNotifyEnabled, shouldNotify, writeNotifyEnabled, type NotifyKind, type NotifyMemory } from './notifications.ts'
+import { ChainView, type ChainViewState } from './ChainView'
+import type { NavigateSessionPush } from '../shared/ipc-contract'
 
 /** T-FV：内置文件三工具（toolcard 目标路径可点开查看器的工具面） */
 const FS_TOOLS = new Set(['fs_read', 'fs_write', 'fs_delete'])
@@ -693,6 +699,28 @@ function writeGroupToolRuns(on: boolean): void {
   try { localStorage.setItem(GROUP_TOOL_RUNS_KEY, on ? '1' : '0') } catch { /* 存储不可用 = 端侧偏好降级，不阻塞 */ }
 }
 
+/** 0.29.0 批 D（ZS-13）：会话列表排序偏好（created 按创建 / updated 按最近更新；缺省 created；端侧不落链） */
+const SESSION_SORT_KEY = 'car-desktop.sessionSort'
+function readSessionSort(): SessionSort {
+  try { return localStorage.getItem(SESSION_SORT_KEY) === 'updated' ? 'updated' : 'created' } catch { return 'created' }
+}
+function writeSessionSort(sort: SessionSort): void {
+  try { localStorage.setItem(SESSION_SORT_KEY, sort) } catch { /* 存储不可用 = 端侧偏好降级，不阻塞 */ }
+}
+/** 批 D（ZS-13）：删除撤销窗口（毫秒）——到期撤销条消失，索引 deleted 标志定型（JSONL 仍保留） */
+const UNDO_DELETE_MS = 10_000
+/** 批 D（ZS-11）：徽标优先级（父行聚合子链徽标时按此序去重排列） */
+const BADGE_ORDER: readonly SessionBadge[] = ['authz', 'question', 'faulted', 'running', 'paused', 'unread']
+/** 批 D（ZS-11）：徽标释义（title）——数据源口径如实（运行时快照 / 阅读位） */
+const BADGE_TITLE: Record<SessionBadge, string> = {
+  authz: '待批：有工具调用在等待你的授权（运行时快照 pendingAuthz）',
+  question: '待答：模型在等待你的作答（运行时快照 pendingQuestions）',
+  faulted: '失败：上一回合故障（连 turnEnd 都未能落链；审计页可查）',
+  running: '运行中：有回合正在执行（运行时快照 activeTurnId）',
+  paused: '暂停：回合在跑但排队已暂停（【继续队列】解除）',
+  unread: '未读：离开后链上有新内容（端侧阅读位 < 链头 seq）',
+}
+
 /** 0.26.0 批 C：端侧偏好存储句柄（隐私模式 / 配额满 = null 或抛——降级不阻塞输入与快捷键） */
 function kvStore(): KV | null {
   try {
@@ -824,6 +852,22 @@ export function App() {
     setProducedBlocks([])
     setProducedActive(null)
   }, [openId])
+  // ── 0.29.0 批 D（ZS-11 / ZS-13）：会话列表——搜索 / 排序 / 归档区 / 子链展开 / 删除确认与撤销 ──
+  const [sessionQuery, setSessionQuery] = useState('')
+  const [sessionSort, setSessionSortState] = useState<SessionSort>(() => readSessionSort())
+  const [showArchived, setShowArchived] = useState(false)
+  /** 子链列表展开的父会话 id（`wsId::sid`；null = 全收起） */
+  const [childrenOpenKey, setChildrenOpenKey] = useState<string | null>(null)
+  /** 删除确认条目标（✕ 先弹确认——事件数 / 级联子链数 / JSONL 保留明示） */
+  const [confirmDelete, setConfirmDelete] = useState<{ wsId: string; sessionId: string } | null>(null)
+  /** 撤销条（删除后 10 秒可撤销；到期自动消失） */
+  const [undoDelete, setUndoDelete] = useState<{ wsId: string; sessionId: string; title: string } | null>(null)
+  const undoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  useEffect(() => () => { if (undoTimerRef.current) clearTimeout(undoTimerRef.current) }, [])
+  const setSessionSort = useCallback((next: SessionSort): void => {
+    setSessionSortState(next)
+    writeSessionSort(next)
+  }, [])
   // T-FV-2：任务进程条（展开策略三态 + auto 态手动覆盖 + bash 输出行单开态）
   const [taskPanelPolicy, setTaskPanelPolicy] = useState<TaskPanelPolicy>(() => readTaskPanelPolicy())
   // C7（AD-2）：后台完成自动唤醒开关（宿主 userData store——缺省关 deny-by-default；null = 未加载）
@@ -871,6 +915,36 @@ export function App() {
   }, [])
   // 会话级阅读位（ws::sid → 离开时读到的链 seq；贴底 = 链头）。进程内保持——持久化是批 D 的接缝
   const readPosRef = useRef<Map<string, number | null>>(new Map())
+  // 0.29.0 批 D（ZS-13）：阅读位持久——启动即从 localStorage 装载（key = seenKey(ws::sid)），离开会话 /
+  // 贴底读到链头时写回；未读徽标 = isUnread(seen, headSeq)。会话删除随会话作废键
+  useEffect(() => {
+    const store = kvStore() as KVEnumerable | null
+    // 存储键 = seenKey(`car-desktop.seen::ws::sid`)；内存 Map 键 = `ws::sid`（openSessionById 的 cacheKey 口径）
+    const strip = (SEEN_KEY_PREFIX + '::').length
+    for (const [k, v] of loadSeen(store)) readPosRef.current.set(k.slice(strip), v)
+  }, [])
+  // 0.29.0 批 D（ZS-11）：全会话运行时映射（`ws::sid` → 宿主快照）——侧栏徽标 / 组头聚合 / 通知裁决
+  // 的数据源；宿主对每个活句柄都推快照（后台会话在跑也会推），此前渲染层只收当前会话的那份。
+  // 代次规则：快照 hostEpoch < 已见代次丢弃（旧代次残留）；hostEpoch 变更时整表清空（宿主重启 = 全部作废）
+  const runtimeMapRef = useRef<Map<string, SessionRuntimeState>>(new Map())
+  const [runtimeMap, setRuntimeMapState] = useState<Map<string, SessionRuntimeState>>(() => new Map())
+  const setRuntimeMap = useCallback((next: Map<string, SessionRuntimeState>): void => {
+    runtimeMapRef.current = next
+    setRuntimeMapState(next)
+  }, [])
+  const runtimeKeyOf = (workspaceId: string, sessionId: string): string => workspaceId + '::' + sessionId
+  // 0.29.0 批 D（ZS-12）：系统通知裁决内存（去重 / 限频）+ 开关（端侧偏好缺省开）
+  const notifyMemRef = useRef<NotifyMemory>(createNotifyMemory())
+  const [notifyEnabled, setNotifyEnabledState] = useState<boolean>(() => readNotifyEnabled(kvStore()))
+  const notifyEnabledRef = useRef(notifyEnabled)
+  notifyEnabledRef.current = notifyEnabled
+  const sessionsByWsRef = useRef(sessionsByWs)
+  sessionsByWsRef.current = sessionsByWs
+  const workspacesRef = useRef(workspaces)
+  workspacesRef.current = workspaces
+  // 0.29.0 批 D（ZS-14）：子链只读对话视图（打开 = session:open 回放快照；不订阅增量）
+  const [chainView, setChainView] = useState<ChainViewState | null>(null)
+  const chainViewNonceRef = useRef(0)
   // 恢复到未读位时分隔线滚到视口上沿（首帧绘制前——不闪链头）
   const scrollToDividerRef = useRef(false)
   const prevHeightRef = useRef(0)
@@ -919,6 +993,18 @@ export function App() {
     writeDraft(kvStore(), draftKey(selected.id, openId), input)
     markDraft(selected.id, openId, input)
   }, [input, openId, selected?.id, markDraft])
+  /** 批 D（ZS-13）：当前会话贴底时读到链头即记阅读位（内存 + localStorage）——未读徽标、重启后的阅读位
+   *  与「离开时记位」同源同值（否则关掉应用时正在看的会话下次会被误标未读） */
+  useEffect(() => {
+    if (!selected || !openId || !follow.pinned) return
+    const cacheKey = selected.id + '::' + openId
+    const head = projection().get(cacheKey)?.at(-1)?.seq ?? null
+    if (head === null) return
+    if (readPosRef.current.get(cacheKey) === head) return
+    readPosRef.current.set(cacheKey, head)
+    writeSeen(kvStore(), seenKey(selected.id, openId), head)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 投影以函数取最新（ref 语义），不进依赖
+  }, [events, follow.pinned, openId, selected?.id])
   /** 多行自动增高（上限约 8 行，超出转滚动——输入区不吃掉消息流）；未到封顶时关滚动条
       （border-box 下 height 按 line-height 计，比含 padding 的 scrollHeight 恒差 2px——不关会永远露滚动条） */
   useLayoutEffect(() => {
@@ -954,6 +1040,29 @@ export function App() {
     setPendings(r.pendingAuthz)
     setAskCards(r.pendingQuestions)
     setRuntime(r)
+  }, [])
+
+  /**
+   * 0.29.0 批 D（ZS-12）：系统通知裁决 + 发出。只认三类（等待授权 / 等待作答 / 回合失败）；裁决纯函数
+   * （窗口失焦或非当前会话才发、同卡去重、同类限频、全局限频）；文案不打印路径 / 命令内容。
+   */
+  const maybeNotify = useCallback((kind: NotifyKind, workspaceId: string, sessionId: string, cardKey: string, detail: { tool?: string; questions?: number; code?: string }): void => {
+    const cur = openRef.current
+    const isCurrent = !!cur && cur.wsId === workspaceId && cur.sessionId === sessionId
+    const ok = shouldNotify(notifyMemRef.current, {
+      kind,
+      sessionKey: runtimeKeyOf(workspaceId, sessionId),
+      cardKey,
+      now: Date.now(),
+      windowFocused: typeof document !== 'undefined' && document.hasFocus(),
+      isCurrent,
+    }, notifyEnabledRef.current)
+    if (!ok) return
+    const title = (sessionsByWsRef.current[workspaceId] ?? []).find((s) => s.sessionId === sessionId)?.title ?? '未命名会话'
+    void window.car
+      .notifyShow({ ...notifyTextOf(kind, title, detail), workspaceId, sessionId })
+      .then((r) => { if (!r.ok) setStatus(`系统通知未发出：${r.error ?? '未知原因'}`) })
+      .catch(() => { /* 通知是提醒面非功能面——失败不阻塞 */ })
   }, [])
 
   const setDefaultModel = useCallback((m: string | null) => {
@@ -1053,6 +1162,15 @@ export function App() {
       const isCurrent = !!cur && p.workspaceId === cur.wsId && p.sessionId === cur.sessionId
       const ck = p.workspaceId + '::' + p.sessionId
       if (openLifecycle().isDeleted(ck)) return // 已删会话的残留推送不得重建投影
+      // 批 D（ZS-12）：后台会话回合失败 → 系统通知（裁决在 maybeNotify：失焦 / 非当前才发、去重限频）；
+      // 后台回合正常收口不发通知——只打未读徽标（快照 → idle 迁移时刷新清单，headSeq 推进）
+      if (!isCurrent && p.event.kind === 'turnEnd' && !p.event.turnId.startsWith('authz:')) {
+        const meta = (p.event.meta ?? {}) as Record<string, unknown>
+        if (String(meta['reason'] ?? '') === 'error') {
+          const cause = turnFailureView(meta).cause
+          maybeNotify('fail', p.workspaceId, p.sessionId, p.event.turnId, { code: cause !== null ? cause.slice(0, 120) : undefined })
+        }
+      }
       // 批 D（S-07）：现场推送 = 往该会话的投影里合并（seq 去重保序、hash 冲突 fail-visible）——
       // 当前会话 / 打开在途目标 / 已有缓存的非当前会话（切回去时再对齐宿主 head）都并；
       // 无缓存的非当前会话丢弃（既有口径）。当前视图直接取投影（不再 prev + append）
@@ -1151,6 +1269,7 @@ export function App() {
     })
     const offPending = window.car.onAuthzPending((p: AuthzPendingPush) => {
       flightRecord(runtimeFlightRef, p, { kind: 'authz-add', card: p }) // 批 B（S-03）：在途日志
+      maybeNotify('authz', p.workspaceId, p.sessionId, p.requestId, { tool: p.tool }) // 批 D（ZS-12）：失焦 / 非当前会话才发
       const cur = openRef.current
       if (!cur || p.workspaceId !== cur.wsId || p.sessionId !== cur.sessionId) return
       // R-K2-1：队列化（requestId 幂等去重——多子 Agent/父请求并发在途各自成卡）
@@ -1159,6 +1278,7 @@ export function App() {
     // v0.20.0 提问窗口卡订阅（ask_user 挂起即推——当前会话过滤；收口 = question-resolved 显式推送）
     const offQuestion = window.car.onQuestionPending((p: QuestionPendingPush) => {
       flightRecord(runtimeFlightRef, p, { kind: 'question-add', card: p }) // 批 B（S-03）：在途日志
+      maybeNotify('question', p.workspaceId, p.sessionId, p.requestId, { questions: p.questions.length }) // 批 D（ZS-12）
       const cur = openRef.current
       if (!cur || p.workspaceId !== cur.wsId || p.sessionId !== cur.sessionId) return
       setAskCards((prev) => addPendingCard(prev, p))
@@ -1172,14 +1292,39 @@ export function App() {
     // 旧代次 / 旧修订一律丢弃
     const offRuntime = window.car.onSessionRuntime((r: SessionRuntimeState) => {
       flightRecord(runtimeFlightRef, r, { kind: 'snapshot', runtime: r })
+      // 批 D（ZS-11）：全会话映射——宿主对任何活句柄都推快照（后台会话在跑 / 等待 / 收口）；
+      // 旧代次快照丢弃，(hostEpoch, rev) 新者胜；非当前会话在收口（→ idle / faulted）时刷新其
+      // 工作区会话清单（headSeq / lastEventAt——未读徽标与「按更新」排序的数据源，T-33 的后台面）
+      if (r.hostEpoch >= hostEpochSeenRef.current) {
+        const ck = runtimeKeyOf(r.workspaceId, r.sessionId)
+        const prev = runtimeMapRef.current.get(ck)
+        if (!prev || runtimeIsNewer({ hostEpoch: prev.hostEpoch, rev: prev.rev }, r)) {
+          const next = new Map(runtimeMapRef.current)
+          next.set(ck, r)
+          setRuntimeMap(next)
+          const cur = openRef.current
+          const isCurrent = !!cur && cur.wsId === r.workspaceId && cur.sessionId === r.sessionId
+          if (!isCurrent && prev && prev.phase !== r.phase && (r.phase === 'idle' || r.phase === 'faulted')) void refreshSessions(r.workspaceId)
+        }
+      }
       const cur = openRef.current
       if (!cur || r.workspaceId !== cur.wsId || r.sessionId !== cur.sessionId) return
       applyRuntime(r)
+    })
+    // 批 D（ZS-12）：系统通知点击 → 打开对应会话（与会话列表点开同一入口；未注册工作区如实提示不猜）
+    const offNavigate = window.car.onNavigateSession((p: NavigateSessionPush) => {
+      const ws = workspacesRef.current.find((w) => w.id === p.workspaceId)
+      if (!ws) {
+        setStatus(`通知指向未注册的工作区（${p.workspaceId}）——请先注册该工作区`)
+        return
+      }
+      void openSessionById(ws, p.sessionId)
     })
     // 批 B（S-04）：宿主进程状态——exited = 阻塞性故障条 + 清临时态（在途回合与等待卡随进程消失；
     // 恢复走 session:open 的 recoverInterrupted，不伪造 completed、不自动重放副作用）
     const offHost = window.car.onHostStatus((p: HostStatusPush) => {
       if (p.hostEpoch < hostEpochSeenRef.current) return // 旧代次状态丢弃
+      if (p.hostEpoch > hostEpochSeenRef.current) setRuntimeMap(new Map()) // 批 D（ZS-11）：代次变更 = 全会话快照作废
       hostEpochSeenRef.current = p.hostEpoch
       setHostStatus(p)
       if (p.status !== 'exited') return
@@ -1220,6 +1365,7 @@ export function App() {
       offQuestion() // S-11：v0.20.0 起创建未退订——同处补齐（重挂载/热更新后重复收卡防线）
       offQuestionResolved()
       offRuntime()
+      offNavigate()
       offHost()
       offResolved()
       offHitl()
@@ -1373,6 +1519,7 @@ export function App() {
       if (prev) {
         const prevKey = prev.wsId + '::' + prev.sessionId
         readPosRef.current.set(prevKey, lastSeenSeqOf(followRef.current, projection().get(prevKey)?.at(-1)?.seq ?? null))
+        writeSeen(kvStore(), seenKey(prev.wsId, prev.sessionId), readPosRef.current.get(prevKey) ?? null) // 批 D（ZS-13）：阅读位持久
         // 0.26.0 批 C（ZS-9）：离开前把当前输入存成该会话草稿（端侧元数据，不落链）
         writeDraft(kvStore(), draftKey(prev.wsId, prev.sessionId), inputRef.current)
         markDraft(prev.wsId, prev.sessionId, inputRef.current)
@@ -1406,6 +1553,12 @@ export function App() {
       setPendings(settled.cards.pendings)
       setAskCards(settled.cards.askCards)
       setRuntime(settled.runtime) // 批 C（S-06）：运行中回合 / 起点 / 队列自此直读快照
+      if (settled.runtime) {
+        // 批 D（ZS-11）：打开响应的快照同样入全会话映射（侧栏徽标 / 组头聚合与当前会话同一份真值）
+        const next = new Map(runtimeMapRef.current)
+        next.set(runtimeKeyOf(ws.id, sessionId), settled.runtime)
+        setRuntimeMap(next)
+      }
       setSendInFlight(false) // 换会话：上一会话的发送在途保持作废
       openRef.current = { wsId: ws.id, sessionId }
       setView('chat')
@@ -1532,6 +1685,7 @@ export function App() {
         clearStream()
         setFollow(followInitialState()) // 0.25.0（ZS-8）：阅读位随会话作废
         readPosRef.current.delete(deletedKey)
+        writeSeen(kvStore(), seenKey(ws.id, sessionId), null) // 批 D（ZS-13）：阅读位随会话作废
         setWindowTurns(CHAT_WINDOW_TURNS)
         setRuntime(null) // 批 C（S-06）：会话已删 = 运行时快照作废
         setSendInFlight(false)
@@ -1541,6 +1695,83 @@ export function App() {
     } catch (e) {
       fail(e)
     }
+  }
+
+  // ── 0.29.0 批 D（ZS-13 / ZS-14）：会话管理动作 + 子链只读视图 ────────────────
+  /** 删除确认条确认 → 执行删除 + 10 秒撤销条（撤销 = session:restore 翻回索引 deleted 标志含级联子链） */
+  const confirmDeleteSession = async (): Promise<void> => {
+    const target = confirmDelete
+    if (!target) return
+    setConfirmDelete(null)
+    const ws = workspaces.find((w) => w.id === target.wsId)
+    if (!ws) return
+    const title = (sessionsByWs[target.wsId] ?? []).find((s) => s.sessionId === target.sessionId)?.title ?? '未命名会话'
+    await removeSession(ws, target.sessionId)
+    if (undoTimerRef.current) clearTimeout(undoTimerRef.current)
+    setUndoDelete({ wsId: target.wsId, sessionId: target.sessionId, title })
+    undoTimerRef.current = setTimeout(() => {
+      undoTimerRef.current = null
+      setUndoDelete(null)
+    }, UNDO_DELETE_MS)
+  }
+  const cancelConfirmDelete = (): void => setConfirmDelete(null)
+  /** 撤销删除（10 秒窗口内）：索引标志翻回 + session/restore 叙事（链完整时） */
+  const undoDeleteSession = async (): Promise<void> => {
+    const target = undoDelete
+    if (!target) return
+    if (undoTimerRef.current) {
+      clearTimeout(undoTimerRef.current)
+      undoTimerRef.current = null
+    }
+    setUndoDelete(null)
+    setError(null)
+    try {
+      const r = await window.car.restoreSession(target.wsId, target.sessionId)
+      await refreshSessions(target.wsId)
+      setStatus(`已撤销删除「${target.title}」${r.restored.length > 1 ? `（${r.restored.length} 个会话恢复，含级联子链）` : ''}——session/restore 叙事落链`)
+    } catch (e) {
+      fail(e)
+    }
+  }
+  /** 置顶切换（索引面端侧元数据，不落链；置顶行恒排前） */
+  const togglePinSession = async (ws: WorkspaceInfo, s: SessionInfo): Promise<void> => {
+    setError(null)
+    try {
+      await window.car.setSessionMeta(ws.id, s.sessionId, { pinned: s.pinned !== true })
+      await refreshSessions(ws.id)
+      setStatus(s.pinned === true ? '已取消置顶（端侧列表态，不落链）' : '已置顶（端侧列表态，不落链）')
+    } catch (e) {
+      fail(e)
+    }
+  }
+  /** 归档 / 取消归档（运行中归档由宿主按活句柄 busy 拒绝——fail-visible） */
+  const setSessionArchived = async (ws: WorkspaceInfo, s: SessionInfo, archived: boolean): Promise<void> => {
+    setError(null)
+    try {
+      await window.car.setSessionMeta(ws.id, s.sessionId, { archived })
+      await refreshSessions(ws.id)
+      setStatus(archived ? '已归档（主列表隐藏，归档区可见；端侧列表态，不落链）' : '已取消归档')
+    } catch (e) {
+      fail(e)
+    }
+  }
+  /** 子链只读对话视图：打开 = session:open 回放快照（零新 IPC；不订阅增量；刷新 = 重新拉取） */
+  const openChainView = async (workspaceId: string, parentSessionId: string, childId: string): Promise<void> => {
+    const nonce = ++chainViewNonceRef.current
+    const target = { workspaceId, parentSessionId, childId }
+    setChainView({ target, items: [], loadedAt: null, loading: true, error: null })
+    try {
+      const r = await window.car.openSession(workspaceId, childId)
+      if (chainViewNonceRef.current !== nonce) return
+      setChainView({ target, items: buildChatItems(r.events, undefined, true).items, loadedAt: Date.now(), loading: false, error: null })
+    } catch (e) {
+      if (chainViewNonceRef.current !== nonce) return
+      setChainView({ target, items: [], loadedAt: null, loading: false, error: e instanceof Error ? e.message : String(e) })
+    }
+  }
+  const closeChainView = (): void => {
+    chainViewNonceRef.current++
+    setChainView(null)
   }
 
   // ── turn / 授权 / 模型 ────────────────────────────────────────────────
@@ -2129,11 +2360,13 @@ export function App() {
     }
     return false
   }
-  /** ZS-10：Ctrl+↑ / Ctrl+↓ 在当前工作区会话列表里上 / 下一条（不循环） */
+  /** ZS-10：Ctrl+↑ / Ctrl+↓ 在当前工作区会话列表里上 / 下一条（不循环）。
+   *  批 D：步进序 = 侧栏可见序（置顶优先 + 排序偏好，不含子链 / 归档区；搜索串是临时过滤，步进不按它收窄） */
   const stepSession = (dir: -1 | 1): void => {
     if (!selected || sessions.length === 0) return
-    const i = sessions.findIndex((s) => s.sessionId === openId)
-    const target = i < 0 ? (dir > 0 ? sessions[0] : sessions.at(-1)) : sessions[i + dir]
+    const visible = topLevelSessions(sessions, { query: '', sort: sessionSort })
+    const i = visible.findIndex((s) => s.sessionId === openId)
+    const target = i < 0 ? (dir > 0 ? visible[0] : visible.at(-1)) : visible[i + dir]
     if (!target) return
     void openSessionById(selected, target.sessionId)
   }
@@ -2552,6 +2785,151 @@ export function App() {
     return () => document.removeEventListener('mousedown', onDocMouseDown)
   }, [showCtx, showModelMenu, showCapMenu, showPolicy, showQMap, showSwitcher])
 
+  /** 批 D（ZS-13）：归档总数（工作区组头的「归档 N」按钮文案——所有工作区合计） */
+  const archivedTotal = Object.values(sessionsByWs).reduce((n, list) => n + list.filter((s) => !s.parentSessionId && s.archived === true).length, 0)
+  /**
+   * 批 D（ZS-13 / ZS-14）：会话行（主列表 / 归档区共用）——徽标（状态 + 未读）· 置顶 · 归档 · 删除确认条 ·
+   * 子链入口（子链不单独成行；展开后每条可开只读对话视图 / 审计）。
+   */
+  const renderSessionRow = (w: WorkspaceInfo, s: SessionInfo, archived: boolean, badgeOf: (s: SessionInfo) => SessionBadge[], parentBadgeOf: (s: SessionInfo) => SessionBadge[]): ReactElement => {
+    const children = childrenOf(sessionsByWs[w.id] ?? [], s.sessionId)
+    const badges = children.length > 0 ? parentBadgeOf(s) : badgeOf(s)
+    const isCurrent = selected?.id === w.id && openId === s.sessionId
+    const childKey = runtimeKeyOf(w.id, s.sessionId)
+    const confirming = confirmDelete !== null && confirmDelete.wsId === w.id && confirmDelete.sessionId === s.sessionId
+    const renderBadges = (list: SessionBadge[]) =>
+      list.length > 0 ? (
+        <span className="sess-badges" data-testid="sess-badges">
+          {list.map((b) => (
+            <span key={b} className={`sess-badge b-${b}`} data-testid={`sess-badge-${b}`} title={BADGE_TITLE[b]}>{BADGE_LABEL[b]}</span>
+          ))}
+        </span>
+      ) : null
+    return (
+      <div key={s.sessionId} className={`sess-wrap${archived ? ' archived' : ''}`}>
+        <div className={`item sess${isCurrent ? ' sel' : ''}${s.pinned === true ? ' pinned' : ''}`} data-session-id={s.sessionId} data-testid="sess-row">
+          {editingId === s.sessionId ? (
+            <input
+              className="rename"
+              value={editTitle}
+              autoFocus
+              onChange={(e) => setEditTitle(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') void commitRename(w, s.sessionId)
+                if (e.key === 'Escape') setEditingId(null)
+              }}
+            />
+          ) : (
+            <button className="item-main" onClick={() => void openSessionById(w, s.sessionId)}>
+              <span className="ico">{s.pinned === true ? '📌' : '◇'}</span>
+              <span>
+                <b>
+                  {s.title}
+                  {s.titleAuto === true ? <span className="sess-auto" data-testid="sess-auto" title="自动标题：取自首条消息前 ~24 字（重命名后不再自动派生）">自动</span> : null}
+                  {draftKeys.has(draftKey(w.id, s.sessionId)) ? <span className="sess-draft" data-testid="sess-draft" title="有未发送的草稿（端侧保存，不落链）">✎ 草稿</span> : null}
+                </b>
+                <small>
+                  {s.sessionId} · {s.eventCount} 事件
+                </small>
+              </span>
+            </button>
+          )}
+          {renderBadges(badges)}
+          {children.length > 0 && (
+            <button
+              className={`mini sess-kids${childrenOpenKey === childKey ? ' open' : ''}`}
+              data-testid="sess-kids"
+              title={`${childrenOpenKey === childKey ? '收起' : '展开'} ${children.length} 条子链（归父展示；每条可开只读对话视图 / 审计）`}
+              onClick={() => setChildrenOpenKey(childrenOpenKey === childKey ? null : childKey)}
+            >
+              {childChainLabel(children, badgeOf)}
+            </button>
+          )}
+          <span className="sess-ops">
+            {!archived && (
+              <button className="mini" data-testid="sess-pin" title={s.pinned === true ? '取消置顶（端侧列表态，不落链）' : '置顶（置顶行恒排前；端侧列表态，不落链）'} onClick={() => void togglePinSession(w, s)}>
+                {s.pinned === true ? '★' : '☆'}
+              </button>
+            )}
+            <button className="mini" data-testid="sess-archive" title={archived ? '取消归档（回到主列表）' : '归档（主列表隐藏，归档区可见；运行中的会话不可归档）'} onClick={() => void setSessionArchived(w, s, !archived)}>
+              {archived ? '↩' : '🗄'}
+            </button>
+            {!archived && (
+              <button
+                className="mini"
+                title="重命名"
+                onClick={() => {
+                  setEditingId(s.sessionId)
+                  setEditTitle(s.title)
+                }}
+              >
+                ✎
+              </button>
+            )}
+            <button className="mini danger" data-testid="sess-delete" title="删除（留痕，JSONL 保留；10 秒内可撤销）" onClick={() => setConfirmDelete({ wsId: w.id, sessionId: s.sessionId })}>
+              ✕
+            </button>
+          </span>
+        </div>
+        {confirming && (
+          <div className="sess-confirm" data-testid="sess-confirm" role="alert">
+            <span>
+              删除「{s.title}」？{s.eventCount} 事件{children.length > 0 ? ` · 级联子链 ${children.length} 条` : ''} · JSONL 保留（审计留痕）· {UNDO_DELETE_MS / 1000} 秒内可撤销
+            </span>
+            <button className="mini danger" data-testid="sess-confirm-ok" onClick={() => void confirmDeleteSession()}>
+              删除
+            </button>
+            <button className="mini" data-testid="sess-confirm-cancel" onClick={cancelConfirmDelete}>
+              取消
+            </button>
+          </div>
+        )}
+        {children.length > 0 && childrenOpenKey === childKey && (
+          <div className="sess-children" data-testid="sess-children">
+            {children.map((c) => (
+              <div key={c.sessionId} className="item sess child" data-session-id={c.sessionId} data-testid="sess-child-row">
+                <button className="item-main" title="子链（独立哈希链，授权卡在父会话处理）——点【对话】看只读对话视图" onClick={() => void openChainView(w.id, s.sessionId, c.sessionId)}>
+                  <span className="ico">⑂</span>
+                  <span>
+                    <b>{c.title}</b>
+                    <small>
+                      {c.sessionId} · {c.eventCount} 事件
+                    </small>
+                  </span>
+                </button>
+                {renderBadges(badgeOf(c))}
+                <span className="sess-ops always">
+                  <button className="link-btn" data-testid="sess-child-chat" onClick={() => void openChainView(w.id, s.sessionId, c.sessionId)}>
+                    对话 ↗
+                  </button>
+                  <button
+                    className="link-btn"
+                    data-testid="sess-child-audit"
+                    onClick={() => {
+                      setAuditFocus(c.sessionId)
+                      setView('audit')
+                    }}
+                  >
+                    审计 ↗
+                  </button>
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    )
+  }
+
+  /** 批 D（ZS-14）：子链只读视图的状态行——父快照有在途授权且子链在跑 = 等待授权（在父会话）；子链自身提问卡 = 等待提问 */
+  const chainStatusLine = (v: ChainViewState): string | null => {
+    const childRt = runtimeMap.get(runtimeKeyOf(v.target.workspaceId, v.target.childId))
+    const parentRt = runtimeMap.get(runtimeKeyOf(v.target.workspaceId, v.target.parentSessionId))
+    if (parentRt && parentRt.pendingAuthz.length > 0 && childRt && (childRt.phase === 'running' || childRt.activeTurnId !== null)) return '等待授权（在父会话）'
+    if (childRt && childRt.pendingQuestions.length > 0) return '等待提问'
+    return null
+  }
+
   return (
     <div className="app">
       <aside className="sidebar">
@@ -2635,10 +3013,61 @@ export function App() {
           </button>
         </div>
         <div className="list grow">
+          {/* 批 D（ZS-13）：列表工具条——搜索（标题 / id 子串）· 排序（创建 / 更新）· 归档区开关 · 撤销条 */}
+          <div className="sess-tools">
+            <input
+              className="sess-search"
+              data-testid="sess-search"
+              placeholder="搜索会话…"
+              title="搜索会话（标题 / id 子串，Esc 清空）"
+              value={sessionQuery}
+              onChange={(e) => setSessionQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') setSessionQuery('')
+              }}
+            />
+            <button
+              className="mini"
+              data-testid="sess-sort"
+              title={`排序：${sessionSort === 'created' ? '按创建时间（新在前）' : '按最近更新（新在前）'}——点击切换`}
+              onClick={() => setSessionSort(sessionSort === 'created' ? 'updated' : 'created')}
+            >
+              {sessionSort === 'created' ? '按创建' : '按更新'}
+            </button>
+            <button
+              className={`mini${showArchived ? ' on' : ''}`}
+              data-testid="sess-archived-toggle"
+              title="显示 / 隐藏已归档会话（归档 = 主列表隐藏，端侧列表态不落链）"
+              onClick={() => setShowArchived(!showArchived)}
+            >
+              归档 {archivedTotal}
+            </button>
+          </div>
+          {undoDelete && (
+            <div className="sess-undo" data-testid="sess-undo" role="status">
+              <span>已删除「{undoDelete.title}」（JSONL 保留）</span>
+              <button className="mini" data-testid="sess-undo-btn" title={`撤销删除（${UNDO_DELETE_MS / 1000} 秒内）——翻回删除标志（含级联子链）`} onClick={() => void undoDeleteSession()}>
+                撤销
+              </button>
+            </div>
+          )}
           {workspaces.length === 0 && <div className="empty">尚未注册工作区</div>}
           {workspaces.map((w) => {
             const wsSessions = sessionsByWs[w.id] ?? []
             const isOpen = expandedSet.has(w.id)
+            const listOpts = { query: sessionQuery, sort: sessionSort }
+            const topSessions = topLevelSessions(wsSessions, listOpts)
+            const archivedList = archivedSessions(wsSessions, listOpts)
+            const badgeOf = (s: SessionInfo): SessionBadge[] => {
+              const ck = runtimeKeyOf(w.id, s.sessionId)
+              const isCurrent = selected?.id === w.id && openId === s.sessionId
+              return sessionBadges(runtimeMap.get(ck), !isCurrent && isUnread(readPosRef.current.get(ck), s.headSeq))
+            }
+            const parentBadgeOf = (s: SessionInfo): SessionBadge[] => {
+              const own = badgeOf(s)
+              const kids = childrenOf(wsSessions, s.sessionId).flatMap(badgeOf)
+              return [...new Set([...own, ...kids])].sort((a, b) => BADGE_ORDER.indexOf(a) - BADGE_ORDER.indexOf(b))
+            }
             return (
               <div key={w.id} className="ws-group">
                 <div className={`item ws-head ${selected?.id === w.id ? 'sel' : ''}`} title={w.path}>
@@ -2653,7 +3082,7 @@ export function App() {
                     <span className="ico">◆</span>
                     <span>
                       <b>{w.name}</b>
-                      <small>{w.configPath ? 'config 已装载' : '无 car.config'} · {wsSessions.length} 会话</small>
+                      <small data-testid="ws-head-summary">{w.configPath ? 'config 已装载' : '无 car.config'} · {wsHeadSummary([...topSessions, ...archivedList], parentBadgeOf)}</small>
                     </span>
                   </button>
                   <span className="ws-ops">
@@ -2675,47 +3104,14 @@ export function App() {
                 {isOpen && (
                   <div className="ws-sessions">
                     {wsSessions.length === 0 && <div className="empty">此工作区暂无会话</div>}
-                    {wsSessions.map((s) => (
-                      <div key={s.sessionId} className={`item sess ${openId === s.sessionId ? 'sel' : ''}`}>
-                        {editingId === s.sessionId ? (
-                          <input
-                            className="rename"
-                            value={editTitle}
-                            autoFocus
-                            onChange={(e) => setEditTitle(e.target.value)}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter') void commitRename(w, s.sessionId)
-                              if (e.key === 'Escape') setEditingId(null)
-                            }}
-                          />
-                        ) : (
-                          <button className="item-main" onClick={() => void openSessionById(w, s.sessionId)}>
-                            <span className="ico">◇</span>
-                            <span>
-                              <b>{s.title}{draftKeys.has(draftKey(w.id, s.sessionId)) ? <span className="sess-draft" data-testid="sess-draft" title="有未发送的草稿（端侧保存，不落链）">✎ 草稿</span> : null}{s.parentSessionId ? <span className="subagent-badge" title={`子 Agent（父会话 ${s.parentSessionId}——独立链，授权门经父弹窗）`}>子 Agent</span> : null}</b>
-                              <small>
-                                {s.sessionId} · {s.eventCount} 事件
-                              </small>
-                            </span>
-                          </button>
-                        )}
-                        <span className="sess-ops">
-                          <button
-                            className="mini"
-                            title="重命名"
-                            onClick={() => {
-                              setEditingId(s.sessionId)
-                              setEditTitle(s.title)
-                            }}
-                          >
-                            ✎
-                          </button>
-                          <button className="mini danger" title="删除（留痕，JSONL 保留）" onClick={() => void removeSession(w, s.sessionId)}>
-                            ✕
-                          </button>
-                        </span>
-                      </div>
-                    ))}
+                    {wsSessions.length > 0 && topSessions.length === 0 && <div className="empty">{sessionQuery.trim() ? '没有匹配的会话' : '会话都在归档区'}</div>}
+                    {topSessions.map((s) => renderSessionRow(w, s, false, badgeOf, parentBadgeOf))}
+                    {showArchived && archivedList.length > 0 && (
+                      <>
+                        <div className="sess-archived-head" data-testid="sess-archived-head">已归档 {archivedList.length}</div>
+                        {archivedList.map((s) => renderSessionRow(w, s, true, badgeOf, parentBadgeOf))}
+                      </>
+                    )}
                   </div>
                 )}
               </div>
@@ -2831,6 +3227,11 @@ export function App() {
       }}
       groupToolRuns={groupTools}
       onGroupToolRunsChange={setGroupTools}
+      notifyEnabled={notifyEnabled}
+      onNotifyEnabledChange={(next) => {
+        setNotifyEnabledState(next)
+        writeNotifyEnabled(kvStore(), next)
+      }}
       onStatus={setStatus}
       onFail={fail}
     />
@@ -3455,7 +3856,21 @@ export function App() {
                           </button>
                         )}
                         {r.kind === 'subagent' && (
-                          <button className="link-btn" onClick={() => { setAuditFocus(r.id); setView('audit') }}>子链 ↗</button>
+                          <>
+                            {/* 批 D（ZS-14）：「子链 ↗」拆两入口——对话（只读对话视图）/ 审计（原文） */}
+                            <button
+                              className="link-btn"
+                              data-testid="sp-chain-chat"
+                              title="子链只读对话视图（session:open 回放快照；授权卡在父会话处理）"
+                              onClick={() => {
+                                if (!selected || !openId) return
+                                void openChainView(selected.id, openId, r.id)
+                              }}
+                            >
+                              对话 ↗
+                            </button>
+                            <button className="link-btn" data-testid="sp-chain-audit" onClick={() => { setAuditFocus(r.id); setView('audit') }}>审计 ↗</button>
+                          </>
                         )}
                         {r.kind === 'bash' && (
                           <button className="link-btn" onClick={() => void toggleBashOut(r.id)}>
@@ -3956,6 +4371,19 @@ export function App() {
       </main>
       {/* T-FV：文件查看器弹层（全屏遮罩——Esc/遮罩点击/✕ 关闭） */}
       {viewer && <FileViewer target={viewer} onClose={() => setViewer(null)} />}
+      {chainView && (
+        <ChainView
+          state={chainView}
+          statusLine={chainStatusLine(chainView)}
+          onClose={closeChainView}
+          onRefresh={() => void openChainView(chainView.target.workspaceId, chainView.target.parentSessionId, chainView.target.childId)}
+          onOpenAudit={() => {
+            setAuditFocus(chainView.target.childId)
+            setView('audit')
+            closeChainView()
+          }}
+        />
+      )}
     </div>
   )
 }
