@@ -32,6 +32,7 @@ import {
 import type { HostModelFn, HostToolDef } from './types.ts'
 import type { SessionEventDTO } from '../shared/ipc-contract.ts'
 import { resolveRequestLimits } from '../shared/request-limits.ts'
+import { effectiveMaxTokens } from '../shared/reasoning-limits.ts'
 
 /** 供桌面装配的内核运行时件（打开会话时构建一次，随句柄生命周期） */
 export interface HostRuntime {
@@ -173,6 +174,9 @@ export function createChatModelFn(opts: {
   return () => {
     // 会话级思考档位——每次请求实时读（model/set 即时生效）
     const r = opts.currentReasoning?.() ?? null
+    // 思考档位 × max_tokens（2026-12-20）：显式 llm.maxTokens 原样透传；键缺席时 anthropic 按档位给缺省
+    //（medium/high；low/off 与非 anthropic = 不下发——请求字节面零变化，见 shared/reasoning-limits.ts）
+    const maxTokens = effectiveMaxTokens(opts.runtime.llm, r)
     // 1.19.0：turnId 请求级锚定（onDelta 与 chatStep 同源——推送归组不串 turn）
     const turnId = opts.currentTurnId()
     return chatStep({
@@ -186,7 +190,7 @@ export function createChatModelFn(opts: {
         ...(t.parameters !== undefined ? { parameters: t.parameters } : {}),
         declaredSideEffect: t.declaredSideEffect,
       })),
-      ...(opts.runtime.llm.maxTokens !== undefined ? { maxTokens: opts.runtime.llm.maxTokens } : {}),
+      ...(maxTokens !== undefined ? { maxTokens } : {}),
       ...(opts.runtime.llm.adapterId ? { adapterId: opts.runtime.llm.adapterId } : {}),
       // S5（D-S5-3）：reasoning 透传（off/缺席 = 字节面零痕迹）
       ...(r && r !== 'off' ? { reasoning: { effort: r } } : {}),

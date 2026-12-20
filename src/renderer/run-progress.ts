@@ -65,6 +65,8 @@ export interface ClosingSummaryFact {
   files: number
   retries: number
   verified: number
+  /** 子 Agent 用量（2026-12-20 起的叙事带；旧叙事 / 叙事无此键 = null） */
+  subagent?: { joined: number; requests: number; input: number; output: number } | null
 }
 
 /** 一条检查点叙事（CR-1 形态：带 runId + progress）的屏面事实 */
@@ -121,7 +123,11 @@ const summaryOf = (v: unknown): ClosingSummaryFact | null => {
   if (!byTool || !f || !failedByTool || !isNum(f['total'])) return null
   const { denied, files, retries, verified } = s
   if (!isNum(denied) || !isNum(files) || !isNum(retries) || !isNum(verified)) return null
-  return { byTool, failed: { total: f['total'], byTool: failedByTool }, denied, files, retries, verified }
+  const sa = obj(s['subagent'])
+  const subagent = sa && isNum(sa['joined']) && isNum(sa['requests']) && isNum(sa['input']) && isNum(sa['output'])
+    ? { joined: sa['joined'], requests: sa['requests'], input: sa['input'], output: sa['output'] }
+    : null
+  return { byTool, failed: { total: f['total'], byTool: failedByTool }, denied, files, retries, verified, subagent }
 }
 
 const usageOf = (v: unknown): RunUsage | null => {
@@ -448,7 +454,11 @@ export function closingSummaryLines(fact: CheckpointFact): string[] {
   if (fact.usage) {
     const u = fact.usage
     const cache = `${u.cacheRead > 0 ? ` / 缓存读 ${formatTokens(u.cacheRead)}` : ''}${u.cacheCreation > 0 ? ` / 缓存写 ${formatTokens(u.cacheCreation)}` : ''}`
-    lines.push(`用量 in ${formatTokens(u.input)} / out ${formatTokens(u.output)}${cache}（${u.requests} 次请求）`)
+    lines.push(`用量${s.subagent && s.subagent.joined > 0 ? '（含子 Agent）' : ''} in ${formatTokens(u.input)} / out ${formatTokens(u.output)}${cache}（${u.requests} 次请求）`)
+  }
+  // 2026-12-20 长任务实战缺口二：子 Agent 的消耗单列（合计已并入上一行——此前汇总是盲区）
+  if (s.subagent && s.subagent.joined > 0) {
+    lines.push(`其中子 Agent：${s.subagent.joined} 次汇合 · ${s.subagent.requests} 次请求 · in ${formatTokens(s.subagent.input)} / out ${formatTokens(s.subagent.output)}`)
   }
   if (s.failed.total === 0 && s.denied === 0) lines.push('失败汇总：无工具失败、无授权被拒')
   else {

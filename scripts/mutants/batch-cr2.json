@@ -1008,24 +1008,6 @@
     "desc": "续轮排队瞬间面板消失 → zb37-12 必红"
   },
   {
-    "id": "A10 自动展开态在两轮之间翻回收起",
-    "file": "src/renderer/App.tsx",
-    "find": "taskPanelOpen ?? (busy || activeTaskCount > 0 || runProgress != null)",
-    "replace": "taskPanelOpen ?? (busy || activeTaskCount > 0)",
-    "count": 1,
-    "specs": [
-      "zb37-run-progress.spec.ts"
-    ],
-    "pattern": "zb37-12 静态门|zb37-1 checkpointOf",
-    "targets": [
-      "zb37-12 静态门"
-    ],
-    "controls": [
-      "zb37-1 checkpointOf"
-    ],
-    "desc": "面板闪收起 → zb37-12 必红"
-  },
-  {
     "id": "A11 预算环偏移写反",
     "file": "src/renderer/App.tsx",
     "find": "strokeDashoffset={RING_CIRCUMFERENCE * (1 - ratio)}",

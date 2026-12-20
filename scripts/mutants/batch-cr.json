@@ -150,21 +150,6 @@
     "desc": "本 Run 首次出现的签名 = 有进展"
   },
   {
-    "id": "M11 todo_write 签名含参数（改措辞算进展）",
-    "file": "src/host-core/continuation-run.ts",
-    "find": "if (tool === 'todo_write') return tool",
-    "replace": "if (tool === 'todo_write' && false) return tool",
-    "count": 1,
-    "specs": [
-      "zb34-continuation-run.spec.ts"
-    ],
-    "pattern": "zb34-5",
-    "targets": [
-      "zb34-5"
-    ],
-    "desc": "todo_write 只改措辞 = 无进展"
-  },
-  {
     "id": "M12 子代理完成不算进展",
     "file": "src/host-core/continuation-run.ts",
     "find": "    if (e.kind === 'system' && payloadOf(e)['type'] === 'subagent/join' && payloadOf(e)['reason'] === 'completed') {\n      out.successCalls.push({ seq: e.seq, progress: true })",

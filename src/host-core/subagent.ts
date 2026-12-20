@@ -53,8 +53,16 @@ import type { AuthzPendingPush, AuthzResolvedPush, SessionEventDTO } from '../sh
 /** Q-A3 定案护栏参数 */
 export const SUBAGENT_MAX_CONCURRENT = 3
 export const SUBAGENT_MAX_CUMULATIVE = 10
-/** join 摘要回父上限（超限显性标注 truncated——工具结果面可见，非静默截断） */
-export const SUBAGENT_SUMMARY_MAX_CHARS = 4000
+/**
+ * join 摘要回父上限（字符）。2026-12-20 长任务实战缺口二：4000 → 12000——旧值取**头部** 4000 字符，
+ * 子 Agent 的结论在末尾，正文被整段截掉；内核对 toolResult 无另行上限（K-3 修剪只在压缩时发生）。
+ * 超限 = 尾优先保留（见 assembleSummary）+ 显性标注，全文可经 subagent_read 分页读取。
+ */
+export const SUBAGENT_SUMMARY_MAX_CHARS = 12_000
+/** subagent_read 单次读取上限（缺省 / 上限，字符）与 filesRead 列表上限 */
+export const SUBAGENT_READ_CHARS = 12_000
+export const SUBAGENT_READ_MAX_CHARS = 20_000
+const SUBAGENT_FILES_READ_MAX = 100
 
 /** 首版子面白名单 = 只读类（编排/凭据/写类一律不进子面——CI 反证断言见 test/k2-subagent.spec.ts） */
 export const SUBAGENT_TOOL_WHITELIST: readonly string[] = ['fs_read']
@@ -99,17 +107,155 @@ export interface SubagentManagerDeps {
   registerChildSession: (sessionId: string, title: string) => void
 }
 
-export interface SubagentJoinResult {
+/** 子 Agent 用量（子链 usage 汇总——计量事实本体在子链 subagent/usage；此处只是汇合面上的快照） */
+export interface SubagentUsage {
+  requests: number
+  input: number
+  output: number
+  cacheRead: number
+  cacheCreation: number
+}
+
+/**
+ * 汇合结果（2026-12-20 长任务实战缺口二）：**如实两态**——ok=true 仅限子 Agent 正常收口且有输出文本；
+ * 非正常收口（max-tokens / aborted / blocked / error）或正常收口但零输出 = ok=false + note（以值返回，
+ * 不抛错——抛错会被内核计为工具失败并触发重复失败熔断，而「子任务没完成」是结论不是工具故障）。
+ */
+export type SubagentJoinResult =
+  | {
+      ok: true
+      subagentId: string
+      reason: string
+      steps: number
+      summary: string
+      summaryTruncated?: boolean
+      usage: SubagentUsage
+      /** B-3（D-VB3-1 / §4.8）：visual 判定档——verdict 即视觉门结果（主面禁复判）；判定 fail ≠ 工具执行 fail */
+      verdict?: VisualVerdict
+      /** visual 型末条 assistant 未按契约解析（fail-visible 呈现——叙事 warn + 本键标注，禁静默吞） */
+      verdictUnparsed?: true
+    }
+  | {
+      ok: false
+      subagentId: string
+      reason: string
+      steps: number
+      /** 已有输出的尾部（可能为空串） */
+      summary: string
+      summaryTruncated?: boolean
+      usage: SubagentUsage
+      /** 给父模型的处置提示（成因 + 下一步） */
+      note: string
+      /** 正常收口但零输出（常见于响应被 max-tokens 截断） */
+      emptySummary?: true
+      verdict?: VisualVerdict
+      verdictUnparsed?: true
+    }
+
+export interface SummaryAssembly {
+  summary: string
+  truncated: boolean
+  /** 全部输出文本的字符总量（不含拼接分隔符） */
+  totalChars: number
+  /** 被省略的头部输出条数 */
+  droppedMessages: number
+}
+
+/** 省略标注的预算预留（标注文本长度上界——保证截断态的 summary 总长不超上限） */
+const SUMMARY_MARKER_RESERVE = 120
+
+/**
+ * 汇合摘要的组装：**尾优先**——末条输出（结论所在）必留，其前的过程输出自尾向前尽量保留；装不下的头部
+ * 输出显性省略（标注条数与字符量，全文可经 subagent_read 分页读）；末条单条超限 = 只留尾部并标注。
+ * 旧实现取头部 N 字符——子 Agent 的结论在末尾，正文被整段截掉（长任务实战缺口二的直接成因）。
+ */
+export function assembleSummary(messages: readonly string[], maxChars = SUBAGENT_SUMMARY_MAX_CHARS): SummaryAssembly {
+  const keptFrom = (budget: number): string[] => {
+    const kept: string[] = []
+    let used = 0
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const m = messages[i]!
+      if (kept.length > 0 && used + m.length > budget) break
+      kept.unshift(m)
+      used += m.length
+    }
+    return kept
+  }
+  const total = sumLen(messages)
+  if (total + 2 * Math.max(0, messages.length - 1) <= maxChars) {
+    return { summary: messages.join('\n\n'), truncated: false, totalChars: total, droppedMessages: 0 }
+  }
+  const kept = keptFrom(Math.max(1, maxChars - SUMMARY_MARKER_RESERVE))
+  const dropped = messages.length - kept.length
+  const marker = dropped > 0 ? `…（前 ${dropped} 条过程输出已省略，共 ${sumLen(messages.slice(0, dropped))} 字符——全文可用 subagent_read 分页读取）\n\n` : ''
+  let body = kept.join('\n\n')
+  const room = Math.max(1, maxChars - marker.length)
+  if (body.length > room) {
+    // 末条单条超限（或保留条数的拼接恰超上限）= 只留尾部
+    const tailMarker = '…（前面的内容已省略，仅保留尾部——全文可用 subagent_read 分页读取）\n\n'
+    body = tailMarker + body.slice(-Math.max(0, room - tailMarker.length))
+  }
+  return { summary: marker + body, truncated: true, totalChars: total, droppedMessages: dropped }
+}
+
+const sumLen = (xs: readonly string[]): number => xs.reduce((n, s) => n + s.length, 0)
+
+/** subagent_read 的返回面 */
+export interface SubagentReadResult {
   ok: true
   subagentId: string
-  reason: string
-  steps: number
-  summary: string
-  summaryTruncated?: boolean
-  /** B-3（D-VB3-1 / §4.8）：visual 判定档——verdict 即视觉门结果（主面禁复判）；判定 fail ≠ 工具执行 fail */
-  verdict?: VisualVerdict
-  /** visual 型末条 assistant 未按契约解析（fail-visible 呈现——叙事 warn + 本键标注，禁静默吞） */
-  verdictUnparsed?: true
+  running: boolean
+  /** 跨运行回读时子链断链（只读回放——内容可能不完整） */
+  broken: boolean
+  totalChars: number
+  offsetChars: number
+  /** 下一页起始偏移（null = 已到末尾） */
+  nextOffset: number | null
+  text: string
+  /** 子 Agent 读过的文件路径（去重，链序；上限 SUBAGENT_FILES_READ_MAX） */
+  filesRead: string[]
+  note: string
+}
+
+/** 链事件的最小结构面（内核 SessionEvent 与 DTO 皆可满足——本文件只读 kind / payload / meta） */
+interface ChainEvent {
+  kind: string
+  payload: unknown
+  meta?: unknown
+}
+
+/** 子链全部 assistant 文本（链序；非字符串 payload 不计） */
+function childTexts(events: readonly ChainEvent[]): string[] {
+  return events.filter((e) => e.kind === 'assistant' && typeof e.payload === 'string').map((e) => e.payload as string)
+}
+
+/** 子链末次 turnEnd 的 detail（如 max-steps；无 = null）——汇合失败提示的成因面 */
+function lastTurnEndDetail(events: readonly ChainEvent[]): string | null {
+  for (let i = events.length - 1; i >= 0; i--) {
+    const e = events[i]!
+    if (e.kind !== 'turnEnd') continue
+    const meta = e.meta && typeof e.meta === 'object' ? (e.meta as Record<string, unknown>) : {}
+    return typeof meta['detail'] === 'string' ? meta['detail'] : null
+  }
+  return null
+}
+
+/** 汇合失败提示（给父模型：成因 + 下一步） */
+function joinFailureNote(reason: string, empty: boolean, detail: string | null): string {
+  const suffix = detail ? `（${detail}）` : ''
+  const cause = reason === 'max-tokens'
+    ? '的回合因输出达到 max-tokens 上限而中断'
+    : reason === 'aborted'
+      ? '的回合被终止'
+      : reason === 'blocked'
+        ? '的回合被熔断（授权被拒或重复失败）'
+        : reason === 'error'
+          ? `的回合异常收口${suffix}`
+          : `的回合以 ${reason}${suffix} 收口`
+  const next = empty
+    ? '没有可用结论——可缩小任务范围重新派生，或用 subagent_read 读取其子链已有的过程输出'
+    : '以上仅为已有输出的尾部，结论可能不完整——可缩小任务范围重新派生，或用 subagent_read 读取其子链全文'
+  return `子 Agent${cause}${empty ? '，且没有任何输出文本' : ''}。${next}。`
 }
 
 interface ChildEntry {
@@ -160,9 +306,9 @@ export class SubagentManager {
     })
   }
 
-  /** 编排三工具（挂父会话工具注册表——主面模型可见；子面构造性不可见） */
+  /** 编排工具（挂父会话工具注册表——主面模型可见；子面构造性不可见）。subagent_read = 2026-12-20 长任务实战缺口二 */
   tools(): HostToolDef[] {
-    return [this.spawnTool(), this.joinTool(), this.killTool()]
+    return [this.spawnTool(), this.joinTool(), this.killTool(), this.readTool()]
   }
 
   // ── T-K2-3：护栏（fail-visible——结构化错误交回模型，父链成对落痕） ──
@@ -383,12 +529,9 @@ export class SubagentManager {
     if (!child) throw new Error(`CAR-E-SUBAGENT-UNKNOWN: 子 Agent 不存在（${subagentId}）——本进程未派生或已跨运行`)
     if (child.joined) throw new Error(`CAR-E-SUBAGENT-JOINED: 子 Agent 已汇合（${subagentId}）——结论已在上下文，禁重复汇合`)
     const r = await child.done
-    const raw = child.log.events
-      .filter((e) => e.kind === 'assistant' && typeof e.payload === 'string')
-      .map((e) => e.payload as string)
-      .join('\n\n')
-    const summaryTruncated = raw.length > SUBAGENT_SUMMARY_MAX_CHARS
-    const summary = summaryTruncated ? raw.slice(0, SUBAGENT_SUMMARY_MAX_CHARS) + '…（超长截断，全文见子链）' : raw
+    // 2026-12-20 长任务实战缺口二：尾优先有界摘要（末条结论必留；头部过程输出装不下才省略并标注）
+    const asm = assembleSummary(childTexts(child.log.events as unknown as readonly ChainEvent[]))
+    const summary = asm.summary
     // B-3（D-VB3-1 / §4.8 判据化协议）：visual 判定档——末条 assistant 按 verdict 契约解析。
     // 解析失败 = verdictUnparsed（fail-visible：叙事 warn + toolResult 标注，禁静默吞）；
     // 判定 fail ≠ 工具执行 fail（两态分立——toolResult 仍 ok:true，行面 warn 呈现）。
@@ -401,8 +544,9 @@ export class SubagentManager {
     }
     // 子链 usage 汇总事件随 join 落子链（system kind + type 标识——usage kind 会致 usageOver 双计，
     // 计量红线禁重复事实；parentTurnId 归因面）
+    const u = usageOver(child.log.events as unknown as readonly SessionEventDTO[])
+    const usage: SubagentUsage = { requests: u.requests, input: u.input, output: u.output, cacheRead: u.cacheRead, cacheCreation: u.cacheCreation }
     if (!child.usageSummarized) {
-      const u = usageOver(child.log.events as unknown as readonly SessionEventDTO[])
       child.log.append('runtime', 'system', 'T1', {
         type: 'subagent/usage',
         parentSessionId: this.deps.parentSessionId,
@@ -415,6 +559,11 @@ export class SubagentManager {
       })
       child.usageSummarized = true
     }
+    // 如实两态（2026-12-20 长任务实战缺口二）：此前无论子 Agent 以何成因收口、有无输出，join 一律
+    // ok:true 回父——max-tokens 空返回被父当成「子任务已完成」。非正常收口 / 零输出 = ok:false + 处置提示。
+    const emptySummary = summary.trim().length === 0
+    const ok = r.reason === 'completed' && !emptySummary
+    const note = ok ? '' : joinFailureNote(r.reason, emptySummary, lastTurnEndDetail(child.log.events as unknown as readonly ChainEvent[]))
     // usage 落子链后单点关 store（join 后子链不再有写面——closed 标记幂等）
     this.closeChildStore(child)
     this.deps.parentLog.append('runtime', 'system', this.deps.parentCurrentTurnId(), {
@@ -423,6 +572,12 @@ export class SubagentManager {
       reason: r.reason,
       steps: r.steps,
       summaryChars: summary.length,
+      ...(ok ? {} : { ok: false }),
+      ...(emptySummary ? { emptySummary: true } : {}),
+      ...(asm.truncated ? { summaryTruncated: true } : {}),
+      // 子 Agent 用量随汇合落父链（续轮驱动器据此计入 Run 的请求预算与收口汇总——此前父链无此事实，
+      // 子 Agent 的消耗在预算与汇总里是盲区）。计量事实本体仍在子链 subagent/usage；本键是归因快照
+      usage,
     })
     // B-3：visual 判定档 verdict 随父链叙事落链（§4.8「verdict 落链」——payload.type 先例，
     // EventKind 零新增；subagent/join 形态字节兼容不动，verdict 走独立 browser/verdict 事件）
@@ -444,15 +599,65 @@ export class SubagentManager {
       })
     }
     child.joined = true
-    return {
-      ok: true,
+    const base = {
       subagentId,
       reason: r.reason,
       steps: r.steps,
       summary,
-      ...(summaryTruncated ? { summaryTruncated: true } : {}),
+      usage,
+      ...(asm.truncated ? { summaryTruncated: true as const } : {}),
       ...(verdict ? { verdict } : {}),
-      ...(verdictUnparsed ? { verdictUnparsed: true } : {}),
+      ...(verdictUnparsed ? { verdictUnparsed: true as const } : {}),
+    }
+    return ok ? { ok: true as const, ...base } : { ok: false as const, ...base, note, ...(emptySummary ? { emptySummary: true as const } : {}) }
+  }
+
+  /**
+   * subagent_read（2026-12-20 长任务实战缺口二）：父模型分页读取子链全文——join 摘要尾优先有界，被省略的
+   * 头部过程输出在此可读。跨运行（重启后 children 表无此 id）按 id 从 sessionsDir 回读子链文件，归属校验
+   * （session-start.parentSessionId 必须是本父会话——别人的子链不可读）。只读：不改子链、不改父链。
+   */
+  read(subagentId: string, offsetArg?: number, maxArg?: number): SubagentReadResult {
+    assertSafeId('会话', subagentId)
+    const child = this.children.get(subagentId)
+    let events: readonly ChainEvent[]
+    let running: boolean
+    let broken = false
+    if (child) {
+      events = child.log.events as unknown as readonly ChainEvent[]
+      running = child.settled === null
+    } else {
+      const file = join(this.deps.sessionsDir, subagentId + '.jsonl')
+      let loaded: ReturnType<typeof loadSessionLog> | null = null
+      try {
+        loaded = existsSync(file) ? loadSessionLog(file) : null
+      } catch {
+        loaded = null // 解析失败 = 当作不可读（fail-visible：下方 UNKNOWN）
+      }
+      if (!loaded || parentOfEvents(loaded.log.events as unknown as readonly ChainEvent[]) !== this.deps.parentSessionId) {
+        throw new Error(`CAR-E-SUBAGENT-UNKNOWN: 子 Agent 不存在（${subagentId}）——本进程未派生，子链文件亦不属于本会话`)
+      }
+      events = loaded.log.events as unknown as readonly ChainEvent[]
+      broken = loaded.brokenAt !== null
+      running = false
+    }
+    const full = childTexts(events).join('\n\n')
+    const offset = typeof offsetArg === 'number' && Number.isFinite(offsetArg) ? Math.max(0, Math.min(full.length, Math.floor(offsetArg))) : 0
+    const maxChars = typeof maxArg === 'number' && Number.isFinite(maxArg) ? Math.max(1, Math.min(SUBAGENT_READ_MAX_CHARS, Math.floor(maxArg))) : SUBAGENT_READ_CHARS
+    const text = full.slice(offset, offset + maxChars)
+    const nextOffset = offset + text.length < full.length ? offset + text.length : null
+    const filesRead = [...new Set(events.filter((e) => e.kind === 'toolCall' && (e.payload as { tool?: string } | null)?.tool === 'fs_read').map((e) => ((e.payload as { args?: { path?: unknown } } | null)?.args ?? {}).path).filter((p): p is string => typeof p === 'string'))].slice(0, SUBAGENT_FILES_READ_MAX)
+    return {
+      ok: true,
+      subagentId,
+      running,
+      broken,
+      totalChars: full.length,
+      offsetChars: offset,
+      nextOffset,
+      text,
+      filesRead,
+      note: nextOffset !== null ? `还有后续文本——以 offsetChars=${nextOffset} 续读` : offset > 0 ? '已读到末尾' : '以上为全文',
     }
   }
 
@@ -670,7 +875,8 @@ export class SubagentManager {
     return {
       name: 'subagent_join',
       declaredSideEffect: 'readonly',
-      description: '汇合指定子 Agent：等待其收口并返回结论摘要（阻塞至收口）。参数：id（spawn 返回的引用 id）。',
+      description: '汇合指定子 Agent：等待其收口并返回结论摘要（阻塞至收口；摘要保留末条结论，超长时省略头部过程输出并标注——全文用 subagent_read 分页读）。' +
+        'ok=false 表示子 Agent 未正常收口或没有任何输出（reason / note 写明成因）——不要当成已完成。参数：id（spawn 返回的引用 id）。',
       parameters: {
         type: 'object',
         properties: { id: { type: 'string', description: '子 Agent 引用 id' } },
@@ -705,13 +911,48 @@ export class SubagentManager {
       },
     }
   }
+
+  private readTool(): HostToolDef {
+    return {
+      name: 'subagent_read',
+      declaredSideEffect: 'readonly',
+      description:
+        '分页读取指定子 Agent 的完整输出文本（子链全部 assistant 消息按序拼接——join 摘要里被省略的部分在此）。' +
+        '跨运行可读（应用重启后仍可按 id 回读子链）。参数：id（子 Agent 引用 id）、offsetChars?（起始字符偏移，缺省 0；用返回值的 nextOffset 续读）、' +
+        'maxChars?（本次读取上限，缺省 12000、上限 20000）。返回 running / totalChars / nextOffset / text / filesRead（子 Agent 读过的文件路径）。',
+      parameters: {
+        type: 'object',
+        properties: {
+          id: { type: 'string', description: '子 Agent 引用 id' },
+          offsetChars: { type: 'integer', description: '可选：起始字符偏移（缺省 0；用上一页返回的 nextOffset 续读）' },
+          maxChars: { type: 'integer', description: '可选：本次读取的字符上限（缺省 12000，上限 20000）' },
+        },
+        required: ['id'],
+      },
+      run: async (args) => {
+        const id = args['id']
+        if (typeof id !== 'string' || id.length === 0) {
+          throw new Error('CAR-E-SUBAGENT-ARGS: subagent_read 缺少 id（string）')
+        }
+        const num = (v: unknown): number | undefined => {
+          const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() !== '' ? Number(v) : NaN
+          return Number.isFinite(n) ? n : undefined
+        }
+        return this.read(id, num(args['offsetChars']), num(args['maxChars']))
+      },
+    }
+  }
 }
 
 // ── T-K2-4：子链枚举/恢复/删除级联（宿主索引职责——K1 §1② 零内核扩展结论） ──
 
 function sessionStartParentOf(file: string): string | null {
-  const loaded = loadSessionLog(file)
-  for (const e of loaded.log.events) {
+  return parentOfEvents(loadSessionLog(file).log.events as unknown as readonly ChainEvent[])
+}
+
+/** 首条 system 事件的 session-start.parentSessionId（无 = null）——子链归属判定的唯一口径 */
+function parentOfEvents(events: readonly ChainEvent[]): string | null {
+  for (const e of events) {
     if (e.kind !== 'system') continue
     const p = (e.payload ?? {}) as Record<string, unknown>
     if (p['type'] === 'session-start' && typeof p['parentSessionId'] === 'string') return p['parentSessionId']

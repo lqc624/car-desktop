@@ -1,0 +1,470 @@
+[
+  {
+    "id": "B01 bash_output 未注册",
+    "file": "src/host-core/bashTasks.ts",
+    "find": "return [this.runTool(), this.outputTool()]",
+    "replace": "return [this.runTool()]",
+    "count": 1,
+    "specs": [
+      "zb42-longtask-gaps.spec.ts"
+    ],
+    "pattern": "zb42-1 ",
+    "targets": [
+      "zb42-1 "
+    ],
+    "controls": [],
+    "desc": "模型工具面 = bash_run + bash_output"
+  },
+  {
+    "id": "B02 bash_output 声明成写类",
+    "file": "src/host-core/bashTasks.ts",
+    "find": "name: 'bash_output',\r\n      declaredSideEffect: 'readonly',",
+    "replace": "name: 'bash_output',\r\n      declaredSideEffect: 'write',",
+    "count": 1,
+    "specs": [
+      "zb42-longtask-gaps.spec.ts"
+    ],
+    "pattern": "zb42-1 ",
+    "targets": [
+      "zb42-1 "
+    ],
+    "controls": [],
+    "desc": "bash_output readonly 声明（读面直判）"
+  },
+  {
+    "id": "B03 尾部窗口缺省改小",
+    "file": "src/host-core/bashTasks.ts",
+    "find": "export const BASH_OUTPUT_TAIL_CHARS = 4000",
+    "replace": "export const BASH_OUTPUT_TAIL_CHARS = 100",
+    "count": 1,
+    "specs": [
+      "zb42-longtask-gaps.spec.ts"
+    ],
+    "pattern": "zb42-4 ",
+    "targets": [
+      "zb42-4 "
+    ],
+    "controls": [],
+    "desc": "缺省尾部窗口 4000 字符"
+  },
+  {
+    "id": "B04 尾部窗口上限放大",
+    "file": "src/host-core/bashTasks.ts",
+    "find": "export const BASH_OUTPUT_TAIL_MAX_CHARS = 12_000",
+    "replace": "export const BASH_OUTPUT_TAIL_MAX_CHARS = 100_000",
+    "count": 1,
+    "specs": [
+      "zb42-longtask-gaps.spec.ts"
+    ],
+    "pattern": "zb42-4 ",
+    "targets": [
+      "zb42-4 "
+    ],
+    "controls": [],
+    "desc": "上限 12000（不 fail-open 到无界）"
+  },
+  {
+    "id": "B05 取头部不取尾部",
+    "file": "src/host-core/bashTasks.ts",
+    "find": "const tail = r.tail.length > maxChars ? r.tail.slice(-maxChars) : r.tail",
+    "replace": "const tail = r.tail.length > maxChars ? r.tail.slice(0, maxChars) : r.tail",
+    "count": 1,
+    "specs": [
+      "zb42-longtask-gaps.spec.ts"
+    ],
+    "pattern": "zb42-4 ",
+    "targets": [
+      "zb42-4 "
+    ],
+    "controls": [],
+    "desc": "尾部窗口取末尾不是开头"
+  },
+  {
+    "id": "B06 不等直接返回",
+    "file": "src/host-core/bashTasks.ts",
+    "find": "while (!entry.finished) {",
+    "replace": "while (false && !entry.finished) {",
+    "count": 1,
+    "specs": [
+      "zb42-longtask-gaps.spec.ts"
+    ],
+    "pattern": "zb42-3 ",
+    "targets": [
+      "zb42-3 "
+    ],
+    "controls": [],
+    "desc": "有界等待：任务未结束就等 waitMs"
+  },
+  {
+    "id": "B07 缺省不等待",
+    "file": "src/host-core/bashTasks.ts",
+    "find": "export const BASH_OUTPUT_WAIT_MS = 2000",
+    "replace": "export const BASH_OUTPUT_WAIT_MS = 0",
+    "count": 1,
+    "specs": [
+      "zb42-longtask-gaps.spec.ts"
+    ],
+    "pattern": "zb42-2 ",
+    "targets": [
+      "zb42-2 "
+    ],
+    "controls": [],
+    "desc": "缺省等待 2000ms（短命令一次调用拿到结果）"
+  },
+  {
+    "id": "B08 汇合摘要改头优先",
+    "file": "src/host-core/subagent.ts",
+    "find": "for (let i = messages.length - 1; i >= 0; i--) {",
+    "replace": "for (let i = 0; i < messages.length; i++) {",
+    "count": 1,
+    "specs": [
+      "zb42-longtask-gaps.spec.ts"
+    ],
+    "pattern": "zb42-6 ",
+    "targets": [
+      "zb42-6 "
+    ],
+    "controls": [],
+    "desc": "assembleSummary 尾优先（末条结论必留）"
+  },
+  {
+    "id": "B09 非正常收口仍 ok:true",
+    "file": "src/host-core/subagent.ts",
+    "find": "const ok = r.reason === 'completed' && !emptySummary",
+    "replace": "const ok = true",
+    "count": 1,
+    "specs": [
+      "zb42-longtask-gaps.spec.ts"
+    ],
+    "pattern": "zb42-7 ",
+    "targets": [
+      "zb42-7 "
+    ],
+    "controls": [],
+    "desc": "join 如实两态：非正常收口 / 零输出 = ok:false"
+  },
+  {
+    "id": "B10 跨运行不校验归属",
+    "file": "src/host-core/subagent.ts",
+    "find": "if (!loaded || parentOfEvents(loaded.log.events as unknown as readonly ChainEvent[]) !== this.deps.parentSessionId) {",
+    "replace": "if (!loaded) {",
+    "count": 1,
+    "specs": [
+      "zb42-longtask-gaps.spec.ts"
+    ],
+    "pattern": "zb42-8 ",
+    "targets": [
+      "zb42-8 "
+    ],
+    "controls": [],
+    "desc": "subagent_read 跨运行读别人的子链 = UNKNOWN"
+  },
+  {
+    "id": "B11 分页忽略偏移",
+    "file": "src/host-core/subagent.ts",
+    "find": "const text = full.slice(offset, offset + maxChars)",
+    "replace": "const text = full.slice(0, maxChars)",
+    "count": 1,
+    "specs": [
+      "zb42-longtask-gaps.spec.ts"
+    ],
+    "pattern": "zb42-8 ",
+    "targets": [
+      "zb42-8 "
+    ],
+    "controls": [],
+    "desc": "subagent_read 按 offsetChars 分页"
+  },
+  {
+    "id": "B12 子 Agent 请求数不计",
+    "file": "src/host-core/continuation-run.ts",
+    "find": "s.requests += num(r['requests'])",
+    "replace": "s.requests += 0",
+    "count": 1,
+    "specs": [
+      "zb42-longtask-gaps.spec.ts"
+    ],
+    "pattern": "zb42-9 ",
+    "targets": [
+      "zb42-9 "
+    ],
+    "controls": [],
+    "desc": "subagent/join 叙事 usage 计入 Run"
+  },
+  {
+    "id": "B13 子 Agent 请求不入预算",
+    "file": "src/host-core/continuation-run.ts",
+    "find": "out.requests += out.subagent.requests",
+    "replace": "out.requests += 0",
+    "count": 1,
+    "specs": [
+      "zb42-longtask-gaps.spec.ts"
+    ],
+    "pattern": "zb42-9 ",
+    "targets": [
+      "zb42-9 "
+    ],
+    "controls": [],
+    "desc": "Run 请求预算含子 Agent"
+  },
+  {
+    "id": "B14 收口汇总不带 subagent 键",
+    "file": "src/host-core/continuation-run.ts",
+    "find": "...(scan.subagent.joined > 0 ? { subagent:",
+    "replace": "...(false ? { subagent:",
+    "count": 1,
+    "specs": [
+      "zb42-longtask-gaps.spec.ts"
+    ],
+    "pattern": "zb42-9 ",
+    "targets": [
+      "zb42-9 "
+    ],
+    "controls": [],
+    "desc": "收口汇总 subagent 键（有过汇合才出键）"
+  },
+  {
+    "id": "B15 预算过半永不成立",
+    "file": "src/host-core/continuation-run.ts",
+    "find": "return Object.values(b).some((c) => c.max > 0 && c.used / c.max >= DELIVERABLE_DRAFT_RATIO)",
+    "replace": "return false",
+    "count": 1,
+    "specs": [
+      "zb42-longtask-gaps.spec.ts"
+    ],
+    "pattern": "zb42-11 ",
+    "targets": [
+      "zb42-11 "
+    ],
+    "controls": [],
+    "desc": "budgetOverHalf：四维最紧一维 ≥ 50%"
+  },
+  {
+    "id": "B16 交付物声明词不认识",
+    "file": "src/host-core/continuation-run.ts",
+    "find": "const DELIVERABLE = /交付物\\s*[:：]\\s*([^\\s，,；;。()（）]+)/",
+    "replace": "const DELIVERABLE = /交付\\s*[:：]\\s*([^\\s，,；;。()（）]+)/",
+    "count": 1,
+    "specs": [
+      "zb42-longtask-gaps.spec.ts"
+    ],
+    "pattern": "zb42-10 |zb42-11 ",
+    "targets": [
+      "zb42-10 ",
+      "zb42-11 "
+    ],
+    "controls": [],
+    "desc": "交付物声明取「交付物：<路径>」"
+  },
+  {
+    "id": "B17 bash_output 卡徽标错",
+    "file": "src/renderer/tool-rows.ts",
+    "find": "return { kind: 'task', text: typeof id === 'string' ? id : '?', badge: '回读' }",
+    "replace": "return { kind: 'task', text: typeof id === 'string' ? id : '?', badge: '运行' }",
+    "count": 1,
+    "specs": [
+      "zb42-longtask-gaps.spec.ts"
+    ],
+    "pattern": "zb42-12 ",
+    "targets": [
+      "zb42-12 "
+    ],
+    "controls": [],
+    "desc": "bash_output 参数摘要徽标 = 回读"
+  },
+  {
+    "id": "B18 bash_output 动词错",
+    "file": "src/renderer/tool-rows.ts",
+    "find": "[/^bash_output$/, { run: '回读输出中', done: '已回读输出', noun: '输出回读' }],",
+    "replace": "[/^bash_output$/, { run: '执行中', done: '已回读输出', noun: '输出回读' }],",
+    "count": 1,
+    "specs": [
+      "zb42-longtask-gaps.spec.ts"
+    ],
+    "pattern": "zb42-12 ",
+    "targets": [
+      "zb42-12 "
+    ],
+    "controls": [],
+    "desc": "bash_output 动词表"
+  },
+  {
+    "id": "B19 subagent_read 徽标丢偏移",
+    "file": "src/renderer/tool-rows.ts",
+    "find": "return { kind: 'task', text: typeof id === 'string' ? id : '?', badge: typeof offset === 'number' && offset > 0 ? `读链@${offset}` : '读链' }",
+    "replace": "return { kind: 'task', text: typeof id === 'string' ? id : '?', badge: '读链' }",
+    "count": 1,
+    "specs": [
+      "zb42-longtask-gaps.spec.ts"
+    ],
+    "pattern": "zb42-12 ",
+    "targets": [
+      "zb42-12 "
+    ],
+    "controls": [],
+    "desc": "subagent_read 徽标带偏移（读链@N）"
+  },
+  {
+    "id": "C01 恢复不回填窗口",
+    "file": "src/host-core/session-handle.ts",
+    "find": "if (typeof cw === 'number' && cw > 0) h.sessionWindow = cw",
+    "replace": "if (false && typeof cw === 'number' && cw > 0) h.sessionWindow = cw",
+    "count": 1,
+    "specs": [
+      "zb43-longtask-batch2.spec.ts"
+    ],
+    "pattern": "zb43-1 |zb43-2 ",
+    "targets": [
+      "zb43-1 ",
+      "zb43-2 "
+    ],
+    "controls": [],
+    "desc": "resume 回填最近一次窗口声明"
+  },
+  {
+    "id": "C02 选模型不带档位后停读",
+    "file": "src/host-core/session-handle.ts",
+    "find": "    if (latestSeen && reasoning !== null) break",
+    "replace": "    if (latestSeen) break",
+    "count": 1,
+    "specs": [
+      "zb43-longtask-batch2.spec.ts"
+    ],
+    "pattern": "zb43-2 ",
+    "targets": [
+      "zb43-2 "
+    ],
+    "controls": [],
+    "desc": "档位取最近一次带 reasoning 键的 model/set（后续不带档位的 model/set 不截断回读）"
+  },
+  {
+    "id": "C03 收尾轮也带会话档",
+    "file": "src/host-core/session-handle.ts",
+    "find": "return this.autoContinuations.get(this.currentTurnId())?.stop ? null : this.sessionReasoning",
+    "replace": "return this.sessionReasoning",
+    "count": 1,
+    "specs": [
+      "zb43-longtask-batch2.spec.ts"
+    ],
+    "pattern": "zb43-3 |zb43-4 ",
+    "targets": [
+      "zb43-3 ",
+      "zb43-4 "
+    ],
+    "controls": [],
+    "desc": "收尾轮请求级思考档 = null（不带档）"
+  },
+  {
+    "id": "C04 无推进止损丢掉宽限",
+    "file": "src/host-core/continuation-run.ts",
+    "find": "if (run.todo !== null && run.stale >= settings.stallCheckpoints + ADVANCE_GRACE_EXTRA) return stop('no-progress', reason)",
+    "replace": "if (run.todo !== null && run.stale >= settings.stallCheckpoints) return stop('no-progress', reason)",
+    "count": 1,
+    "specs": [
+      "zb43-longtask-batch2.spec.ts"
+    ],
+    "pattern": "zb43-8 ",
+    "targets": [
+      "zb43-8 "
+    ],
+    "controls": [],
+    "desc": "stale 阈值 = stallCheckpoints + 探索宽限 1"
+  },
+  {
+    "id": "C05 提醒丢掉提前量",
+    "file": "src/host-core/continuation-run.ts",
+    "find": "const nudgeStale = run.todo !== null && run.stale >= settings.stallCheckpoints + ADVANCE_GRACE_EXTRA - ADVANCE_NUDGE_LEAD ? run.stale : 0",
+    "replace": "const nudgeStale = run.todo !== null && run.stale >= settings.stallCheckpoints + ADVANCE_GRACE_EXTRA ? run.stale : 0",
+    "count": 1,
+    "specs": [
+      "zb43-longtask-batch2.spec.ts"
+    ],
+    "pattern": "zb43-8 ",
+    "targets": [
+      "zb43-8 "
+    ],
+    "controls": [],
+    "desc": "提醒在止损前 ADVANCE_NUDGE_LEAD 个检查点起"
+  },
+  {
+    "id": "C06 探索宽限改 0",
+    "file": "src/host-core/continuation-run.ts",
+    "find": "export const ADVANCE_GRACE_EXTRA = 1",
+    "replace": "export const ADVANCE_GRACE_EXTRA = 0",
+    "count": 1,
+    "specs": [
+      "zb43-longtask-batch2.spec.ts"
+    ],
+    "pattern": "zb43-10 ",
+    "targets": [
+      "zb43-10 "
+    ],
+    "controls": [],
+    "desc": "ADVANCE_GRACE_EXTRA = 1"
+  },
+  {
+    "id": "C07 草稿写入算探索证据",
+    "file": "src/host-core/continuation-run.ts",
+    "find": "if (progress && !todoAdvanced && typeof path === 'string' && isDraftPath(path)) progress = false",
+    "replace": "if (false && progress && !todoAdvanced && typeof path === 'string' && isDraftPath(path)) progress = false",
+    "count": 1,
+    "specs": [
+      "zb43-longtask-batch2.spec.ts"
+    ],
+    "pattern": "zb43-7 ",
+    "targets": [
+      "zb43-7 "
+    ],
+    "controls": [],
+    "desc": "草稿类调用不计探索证据"
+  },
+  {
+    "id": "C08 待办完成数增不记推进",
+    "file": "src/host-core/continuation-run.ts",
+    "find": "if (advanced) { out.advanceSeqs.push(call.seq); todoAdvanced = true }",
+    "replace": "if (advanced) { todoAdvanced = true }",
+    "count": 1,
+    "specs": [
+      "zb43-longtask-batch2.spec.ts"
+    ],
+    "pattern": "zb43-8 |zb43-9 ",
+    "targets": [
+      "zb43-8 ",
+      "zb43-9 "
+    ],
+    "controls": [],
+    "desc": "待办完成数增加 = 推进证据"
+  },
+  {
+    "id": "C09 子 Agent 正常收口不记推进",
+    "file": "src/host-core/continuation-run.ts",
+    "find": "out.advanceSeqs.push(e.seq) // 推进证据（缺口四）：一段调研正常收口",
+    "replace": "void e.seq // 推进证据（缺口四）：一段调研正常收口",
+    "count": 1,
+    "specs": [
+      "zb43-longtask-batch2.spec.ts"
+    ],
+    "pattern": "zb43-9 ",
+    "targets": [
+      "zb43-9 "
+    ],
+    "controls": [],
+    "desc": "子 Agent 正常收口 = 推进证据"
+  },
+  {
+    "id": "C10 提醒提前量改 0",
+    "file": "src/host-core/continuation-run.ts",
+    "find": "export const ADVANCE_NUDGE_LEAD = 2",
+    "replace": "export const ADVANCE_NUDGE_LEAD = 0",
+    "count": 1,
+    "specs": [
+      "zb43-longtask-batch2.spec.ts"
+    ],
+    "pattern": "zb43-10 ",
+    "targets": [
+      "zb43-10 "
+    ],
+    "controls": [],
+    "desc": "ADVANCE_NUDGE_LEAD = 2"
+  }
+]

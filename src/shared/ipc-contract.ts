@@ -13,6 +13,7 @@
  *    JSON.parse 产物（零手抄漂移——事实本体在 JSONL）。
  */
 import type { FilePreviewKind } from './file-preview.ts'
+import type { ReasoningLimitsDTO } from './reasoning-limits.ts'
 
 /** 请求/响应通道白名单（renderer invoke → main → 宿主 dispatch） */
 export const IpcChannel = {
@@ -359,6 +360,8 @@ export interface SessionInfo {
    * 失败禁吞进 console，建会话当场 fail-visible）；装配成功 = null/缺省
    */
   modelError?: string | null
+  /** 思考档位护栏（仅 session:create 响应携带；生产装配句柄才有——选档面数据源，见 reasoning-limits.ts） */
+  reasoningLimits?: ReasoningLimitsDTO
 }
 
 /**
@@ -611,6 +614,8 @@ export interface SessionOpenResult {
   model: string | null
   /** 模型装配失败原因（alive 句柄；只读回放恒无模型面 = null） */
   modelError?: string | null
+  /** 思考档位护栏（alive 句柄 / 打开即恢复句柄；只读回放与假模型桥缺席——选档面数据源，见 reasoning-limits.ts） */
+  reasoningLimits?: ReasoningLimitsDTO
   /** 上下文窗口（元数据表/端点声明；null = 渲染层不显示百分比——D-C5） */
   contextWindow?: number | null
   /** 全量回放（R-4：一次批量；此后增量经 IpcPushTopic.SessionEvent）。C8（AD-3）：请求带 afterSeq 时 = 仅 seq > afterSeq 增量段（eventCount 恒 = 链全长） */

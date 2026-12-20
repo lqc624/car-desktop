@@ -23,6 +23,9 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import path from 'node:path'
 import type { SessionEventDTO } from '../shared/ipc-contract.ts'
 import { continuationFor, todoCountsOf, type ContinuationReason, type TurnCloseFact } from './continuation.ts'
+import { isDraftPath, normalizePathLexical as normPath } from '../shared/draft-path.ts'
+
+export { isDraftPath }
 
 // ────────────── 设置 ──────────────
 
@@ -168,6 +171,30 @@ export interface ClosingSummary {
   files: number
   retries: number
   verified: number
+  /**
+   * 子 Agent 用量（2026-12-20 长任务实战缺口二）：汇合次数 / 请求数 / token——此前子 Agent 的消耗在汇总里
+   * 是盲区。**仅在本 Run 有过汇合时带键**（零汇合 = 叙事形态与此前逐字节一致）
+   */
+  subagent?: SubagentUsageFact
+}
+
+/** 子 Agent 用量快照（父链各 subagent/join 叙事的 usage 之和） */
+export interface SubagentUsageFact {
+  joined: number
+  requests: number
+  input: number
+  output: number
+}
+
+/**
+ * 交付物视图（2026-12-20 长任务实战缺口一）。判据全在链上：
+ *  - 声明 = 本 Run 最近一次 todo_write 里带「交付物：<路径>」的条目（无 = none）；
+ *  - 写出 = 链上有该路径的成功 fs_write（归一后比较，绝对路径按后缀匹配），或该条待办已被勾成 done。
+ */
+export interface DeliverableView {
+  state: 'none' | 'pending' | 'written'
+  /** 声明原文里的路径（通常为工作区相对路径）；none = null */
+  path: string | null
 }
 
 export interface TodoView { done: number; total: number; current: string }
@@ -251,8 +278,16 @@ export interface RunFact {
   retries: number
   /** 本 Run 最近一次 todo_write 的清单（无 = null） */
   todo: TodoView | null
+  /** 交付物视图（2026-12-20 长任务实战缺口一） */
+  deliverable: DeliverableView
   /** 尾部连续无进展的检查点区间数 */
   stall: number
+  /**
+   * 尾部连续**无推进**的检查点区间数（2026-12-20 长任务实战缺口四）：推进 = 待办完成数增加 / 交付物写出 /
+   * 子 Agent 正常收口。stall 把首见操作与新写入也算进展，待办卡在同一项时每轮换个写法再查一遍即可绕过；
+   * stale 只认推进——探索类证据至多比「毫无动静」多续 ADVANCE_GRACE_EXTRA 个检查点。
+   */
+  stale: number
   usage: ProgressFact['usage']
   /** 收口汇总（R7） */
   summary: ClosingSummary
@@ -394,6 +429,42 @@ interface Scan {
   lastWriteSeq: number
   /** 测试命令调用：调用 seq + 后台任务号（退出事实按任务号在链上找） */
   bashTests: { seq: number; taskId: string }[]
+  /** 子 Agent 用量（父链 subagent/join 叙事的 usage 之和——2026-12-20 缺口二） */
+  subagent: { joined: number; requests: number; input: number; output: number; cacheRead: number; cacheCreation: number }
+  /** 已写出文件的归一路径（成功 fs_write 记、成功 fs_delete 撤——交付物判据的写入事实） */
+  writtenNorm: Set<string>
+  /** 本 Run 最近一次成功的 todo_write 调用（交付物声明的读取面） */
+  lastTodo: SessionEventDTO | null
+  /** 推进证据所在的事件 / 调用 seq（待办完成数增 / 交付物首次写出 / 子 Agent 正常收口）——无推进连击的判据 */
+  advanceSeqs: number[]
+  /** 成功 fs_write 的调用 seq + 归一路径（交付物首次写出的区间归属） */
+  writeCalls: { seq: number; norm: string }[]
+}
+
+/** 交付物声明：待办条目文本里的「交付物：<路径>」（中英文冒号皆可；路径到空白或中文标点为止） */
+const DELIVERABLE = /交付物\s*[:：]\s*([^\s，,；;。()（）]+)/
+
+// 路径归一与草稿类路径词法迁到 shared/draft-path.ts（渲染层产出列表共用——宿主模块带 node:fs，渲染层不能引）；
+// 本文件的既有调用名（normPath）与对外面（run.isDraftPath）不变
+
+/** 交付物视图：从最近一次 todo_write 的清单里取最后一条声明，对照链上的写入事实 */
+function deliverableOf(call: SessionEventDTO | null, written: ReadonlySet<string>): DeliverableView {
+  if (!call) return { state: 'none', path: null }
+  const args = (call.payload as { args?: unknown }).args
+  const raw = args && typeof args === 'object' ? (args as { todos?: unknown })['todos'] : null
+  if (!Array.isArray(raw)) return { state: 'none', path: null }
+  let declared: { path: string; done: boolean } | null = null
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue
+    const r = item as Record<string, unknown>
+    if (typeof r['content'] !== 'string') continue
+    const m = DELIVERABLE.exec(r['content'])
+    if (m?.[1]) declared = { path: m[1], done: r['status'] === 'done' }
+  }
+  if (!declared) return { state: 'none', path: null }
+  const d = normPath(declared.path)
+  const hit = d !== '' && [...written].some((w) => w === d || w.endsWith('/' + d))
+  return { state: hit || declared.done ? 'written' : 'pending', path: declared.path }
 }
 
 /** 扫描一个 Run 已执行的各轮：计数 + 进展证据（逐次成功调用标注是否构成进展）+ 收口汇总的原始计数 */
@@ -403,6 +474,8 @@ function scanRun(events: readonly SessionEventDTO[], rounds: readonly string[]):
     stepsTotal: 0, requests: 0, toolCalls: 0, writes: 0, denies: 0, usage: { input: 0, output: 0, cacheRead: 0, cacheCreation: 0, requests: 0 },
     successCalls: [], todo: null, startSeq: 0, startTs: 0,
     byTool: new Map(), failedByTool: new Map(), failedTotal: 0, paths: new Set(), lastWriteSeq: -1, bashTests: [],
+    subagent: { joined: 0, requests: 0, input: 0, output: 0, cacheRead: 0, cacheCreation: 0 }, writtenNorm: new Set(), lastTodo: null,
+    advanceSeqs: [], writeCalls: [],
   }
   for (const t of rounds) {
     out.stepsTotal += turnStepsOf(events, t)
@@ -432,8 +505,23 @@ function scanRun(events: readonly SessionEventDTO[], rounds: readonly string[]):
       pending.set(`${e.turnId}:${String(payloadOf(e)['id'])}`, e)
       continue
     }
+    // 子 Agent 用量（汇合叙事的 usage 快照——subagent.ts 落键）：先于进展判定累加，不截断后续配对
+    if (e.kind === 'system' && payloadOf(e)['type'] === 'subagent/join') {
+      const u = payloadOf(e)['usage']
+      if (u && typeof u === 'object') {
+        const s = out.subagent
+        const r = u as Payload
+        s.joined++
+        s.requests += num(r['requests'])
+        s.input += num(r['input'])
+        s.output += num(r['output'])
+        s.cacheRead += num(r['cacheRead'])
+        s.cacheCreation += num(r['cacheCreation'])
+      }
+    }
     if (e.kind === 'system' && payloadOf(e)['type'] === 'subagent/join' && payloadOf(e)['reason'] === 'completed') {
       out.successCalls.push({ seq: e.seq, progress: true })
+      out.advanceSeqs.push(e.seq) // 推进证据（缺口四）：一段调研正常收口
       continue
     }
     if (e.kind !== 'toolResult') continue
@@ -460,10 +548,20 @@ function scanRun(events: readonly SessionEventDTO[], rounds: readonly string[]):
       if (!written.has(key)) { written.add(key); out.writes++; progress = true }
       out.lastWriteSeq = call.seq
     }
+    // 交付物判据的写入事实（归一路径；成功写 = 记、成功删 = 撤——经 shell 的写入链上无法归因，不计）
+    if (WRITE_TOOLS.has(tool) && typeof path === 'string') {
+      const np = normPath(path)
+      if (tool === 'fs_write') { out.writtenNorm.add(np); out.writeCalls.push({ seq: call.seq, norm: np }) }
+      else out.writtenNorm.delete(np)
+    }
+    if (isTodo(call)) out.lastTodo = call
+    let todoAdvanced = false
     if (isTodo(call)) {
       const view = todoCountsOf(call)
       if (view) {
+        const advanced = view.done > todoDone // 推进证据（缺口四）：待办完成数增加
         if (view.done > todoDone) progress = true
+        if (advanced) { out.advanceSeqs.push(call.seq); todoAdvanced = true }
         todoDone = Math.max(todoDone, view.done)
         out.todo = view
       }
@@ -475,7 +573,26 @@ function scanRun(events: readonly SessionEventDTO[], rounds: readonly string[]):
     }
     const sig = signatureOf(tool, cp['args'])
     if (!seen.has(sig)) { seen.add(sig); progress = true }
+    // 草稿类调用不计探索证据（缺口四）：读写的是过程文件（.tmp_* / *.bak …）时，它的「新写入」与「首见签名」
+    // 都不算进展——演练里每轮新建一个临时脚本再跑一遍，就靠这条刷出「有进展」；同一调用里的待办推进仍然算
+    if (progress && !todoAdvanced && typeof path === 'string' && isDraftPath(path)) progress = false
     out.successCalls.push({ seq: call.seq, progress })
+  }
+  // 子 Agent 的模型请求也是本 Run 的消耗（2026-12-20 缺口二）：计入请求预算与用量合计——此前子 Agent 的
+  // 消耗在预算与汇总里是盲区。步数仍为主链口径（续轮成因的步数判定不变）
+  out.requests += out.subagent.requests
+  out.usage.requests += out.subagent.requests
+  out.usage.input += out.subagent.input
+  out.usage.output += out.subagent.output
+  out.usage.cacheRead += out.subagent.cacheRead
+  out.usage.cacheCreation += out.subagent.cacheCreation
+  // 推进证据（缺口四）：交付物写出——按最近一次待办里的声明回看，归一路径等于声明或为其绝对路径后缀的
+  // 首次成功写入归入其所在区间（声明晚于写入同样成立：写出在链上就是事实）
+  const declared = deliverableOf(out.lastTodo, out.writtenNorm)
+  if (declared.state === 'written' && declared.path !== null) {
+    const dn = normPath(declared.path)
+    const first = out.writeCalls.find((w) => w.norm === dn || (dn !== '' && w.norm.endsWith('/' + dn)))
+    if (first) out.advanceSeqs.push(first.seq)
   }
   return out
 }
@@ -511,6 +628,17 @@ export function runOf(events: readonly SessionEventDTO[], turnId: string): RunFa
     stall++
     upper = lower
   }
+  // 无推进连击（2026-12-20 长任务实战缺口四）：区间口径同上，只数推进证据（advanceSeqs——待办完成数增 /
+  // 交付物写出 / 子 Agent 正常收口）。演练两跑的待办完成数分别 6 轮 / 8 轮没动，每轮都有新命令与新临时
+  // 文件——stall 恒 0，最后撞轮次预算才停
+  let stale = 0
+  upper = Number.MAX_SAFE_INTEGER
+  for (let k = checkpoints.length; k >= 0; k--) {
+    const lower = k === 0 ? scan.startSeq : checkpoints[k - 1]!
+    if (scan.advanceSeqs.some((seq) => seq > lower && seq <= upper)) break
+    stale++
+    upper = lower
+  }
   let retries = 0
   for (let i = 1; i < rounds.length; i++) {
     const sched = scheduledFor(events, rounds[i]!)
@@ -524,7 +652,8 @@ export function runOf(events: readonly SessionEventDTO[], turnId: string): RunFa
     startSeq: scan.startSeq, startTs: scan.startTs,
     stepsTotal: scan.stepsTotal, requests: scan.requests, toolCalls: scan.toolCalls,
     writes: scan.writes, denies: scan.denies, usage: scan.usage,
-    todo: scan.todo, retries, stall,
+    todo: scan.todo, retries, stall, stale,
+    deliverable: deliverableOf(scan.lastTodo, scan.writtenNorm),
     summary: {
       byTool: Object.fromEntries(scan.byTool),
       failed: { total: scan.failedTotal, byTool: Object.fromEntries(scan.failedByTool) },
@@ -532,6 +661,7 @@ export function runOf(events: readonly SessionEventDTO[], turnId: string): RunFa
       files: scan.paths.size,
       retries,
       verified: verifiedOf(events, scan),
+      ...(scan.subagent.joined > 0 ? { subagent: { joined: scan.subagent.joined, requests: scan.subagent.requests, input: scan.subagent.input, output: scan.subagent.output } } : {}),
     },
   }
 }
@@ -569,8 +699,54 @@ export function runClosing(events: readonly SessionEventDTO[], turnId: string, b
   return { run, progress: progressOf(events, run, turnId, now), budget: budgetOf(run, budget, now) }
 }
 
-/** 续轮提示词：固定短模板（≤ 约 150 字），三条指令取自 DSH 的续轮与续跑提示词；以「[自动续跑」开头 */
-export function continuationPrompt(reason: ContinuationReason, round: number, todo: TodoView | null): string {
+/** 交付物催办的强制档阈值：四维预算里最紧的一维已用比例达到此值 = 「预算过半」 */
+export const DELIVERABLE_DRAFT_RATIO = 0.5
+
+/**
+ * 探索宽限（2026-12-20 长任务实战缺口四）：有待办的 Run 里，「有探索证据但没有推进」的检查点区间连续数
+ * 达到 stallCheckpoints + 本值 = 无进展止损。+1 的含义：探索类证据只比「毫无动静」多续一个检查点——
+ * 演练链回放（待办完成数分别 6 轮 / 8 轮没动）下，Run 2 在第 7 轮止损（原为撞轮次上限的第 10 轮）。
+ */
+export const ADVANCE_GRACE_EXTRA = 1
+
+/** 无推进提醒提前量：止损前这么多检查点起，续轮提示带「只做探索不算进展」（给模型改做法的机会） */
+export const ADVANCE_NUDGE_LEAD = 2
+
+/** 预算是否过半（任一维已用 ≥ DELIVERABLE_DRAFT_RATIO；上限非正的维不计） */
+export function budgetOverHalf(b: BudgetSnapshot): boolean {
+  return Object.values(b).some((c) => c.max > 0 && c.used / c.max >= DELIVERABLE_DRAFT_RATIO)
+}
+
+/**
+ * 交付物催办（2026-12-20 长任务实战缺口一——长任务实测「交付物要显式催」：不催就一直调研不出稿）。
+ * 未声明 → 要求声明；已声明未写出 → 每轮如实报告；且预算过半 → 强制先写初稿（在此之前不许开新调研）；
+ * 已写出 → 一句确认。判据全在链上（见 DeliverableView），不猜意图。
+ */
+function deliverableClause(d: DeliverableView | null, overHalf: boolean): string {
+  if (!d || d.state === 'none') {
+    return overHalf
+      ? '尚未声明交付物且预算已过半：本轮第一件事是用 todo_write 以「交付物：<工作区相对路径>」声明交付物，并把已有结论写成初稿保存到该路径；在此之前不要开始新的调研。'
+      : '请先用 todo_write 在待办里以「交付物：<工作区相对路径>」声明最终交付物。'
+  }
+  if (d.state === 'written') return `交付物 ${d.path} 已写出。`
+  return overHalf
+    ? `交付物 ${d.path} 尚未写出且预算已过半：本轮第一件事是把已有结论写成初稿保存到该路径，再继续补全；在此之前不要开始新的调研。`
+    : `交付物 ${d.path} 尚未写出（链上没有该路径的成功写入记录）——本轮应先写出初稿再继续完善；若已改用其他路径，请更新待办里的交付物声明。`
+}
+
+/**
+ * 续轮提示词：固定短模板（三参形态 ≤ 约 150 字），三条指令取自 DSH 的续轮与续跑提示词；以「[自动续跑」开头。
+ * 第四 / 五参 = 交付物催办（2026-12-20）：缺省不传 = 与三参形态逐字节一致（单轮普通回合的链形态不变）。
+ * 第六参 = 无推进提醒（缺口四）：尾部无推进的区间数 > 0 时提醒「只做探索不算进展」，0 = 不带这句。
+ */
+export function continuationPrompt(
+  reason: ContinuationReason,
+  round: number,
+  todo: TodoView | null,
+  deliverable: DeliverableView | null = null,
+  overHalf = false,
+  stale = 0,
+): string {
   const retry = reason === 'retryable-failure' || reason === 'context-limit'
   const why = reason === 'max-steps'
     ? '上一轮达到单回合步数上限'
@@ -580,7 +756,7 @@ export function continuationPrompt(reason: ContinuationReason, round: number, to
         ? '上一轮请求失败'
         : '上一轮疑似超出上下文窗口，已尝试压缩'
   const head = retry ? `[自动续跑 · 重试]` : `[自动续跑 · 第 ${round} 轮]`
-  return `${head}${why}。以工作区、工具结果与链上状态为准，不要假设先前的叙述仍然成立；先核对已完成的工作再继续，不要重复已完成的操作；仅当确实需要用户裁决或遇到不可绕过的外部阻塞时才停下并明确原因。${todo ? `待办 ${todo.done}/${todo.total} 已完成，当前项：${todo.current}。` : ''}`
+  return `${head}${why}。以工作区、工具结果与链上状态为准，不要假设先前的叙述仍然成立；先核对已完成的工作再继续，不要重复已完成的操作；仅当确实需要用户裁决或遇到不可绕过的外部阻塞时才停下并明确原因。${todo ? `待办 ${todo.done}/${todo.total} 已完成，当前项：${todo.current}。` : ''}${stale > 0 ? `待办完成数已连续 ${stale} 轮没有增加：只做探索不算进展，再不推进连续执行会自动停止；本轮先完成当前待办项（用 todo_write 标记完成）或写出交付物。` : ''}${deliverableClause(deliverable, overHalf)}`
 }
 
 /**
@@ -597,7 +773,11 @@ function stopMessage(code: StopCode, run: RunFact, budget: RunBudget, settings: 
     case 'budget-steps': return `已达到连续执行的步数预算（${run.stepsTotal}/${budget.maxSteps} 步）`
     case 'budget-wall-clock': return `已达到连续执行的时间预算（${Math.round((budget.maxWallClockMs) / 60_000)} 分钟）`
     case 'budget-requests': return `已达到连续执行的请求预算（${run.requests}/${budget.maxRequests} 次请求）`
-    case 'no-progress': return `连续 ${run.stall} 个检查点没有进展（没有新的成功操作，待办也没有推进）`
+    case 'no-progress':
+      // 缺口四：按触发的判据说实话——stall（连探索证据都没有）维持原文；stale（有探索但没推进）另述
+      return run.stall >= settings.stallCheckpoints
+        ? `连续 ${run.stall} 个检查点没有进展（没有新的成功操作，待办也没有推进）`
+        : `连续 ${run.stale} 个检查点待办没有推进（完成数未增、交付物未写出——探索类操作不计进展）`
     case 'deny-budget': return `连续执行期间累计 ${run.denies} 次授权被拒`
     case 'retry-exhausted': return `自动重试已用完（${settings.maxRetries} 次）`
     case 'user-stopped': return '已按你的停止指令结束'
@@ -682,10 +862,15 @@ export function checkpointDecide(
   if (b.requests.used >= b.requests.max) return stop('budget-requests', reason)
   if (settings.denyBudget > 0 && run.denies >= settings.denyBudget) return stop('deny-budget', reason)
   if (run.stall >= settings.stallCheckpoints) return stop('no-progress', reason)
+  // 探索宽限（缺口四）：有探索证据但没有推进——只比「毫无动静」多续 ADVANCE_GRACE_EXTRA 个检查点。仅对有待办的
+  // Run 生效：没有待办就没有推进的标尺，维持只看探索证据
+  if (run.todo !== null && run.stale >= settings.stallCheckpoints + ADVANCE_GRACE_EXTRA) return stop('no-progress', reason)
+  // 无推进提醒：只在止损前 ADVANCE_NUDGE_LEAD 个检查点起带进提示（首轮刚建待办时不催）
+  const nudgeStale = run.todo !== null && run.stale >= settings.stallCheckpoints + ADVANCE_GRACE_EXTRA - ADVANCE_NUDGE_LEAD ? run.stale : 0
   const round = run.round + 1
   return {
     kind: 'continue', sourceTurnId: close.turnId, runId: run.runId, round, reason,
-    prompt: continuationPrompt(reason, round, run.todo),
+    prompt: continuationPrompt(reason, round, run.todo, run.deliverable, budgetOverHalf(snapshot), nudgeStale),
     forcedCompaction, backoffMs,
     progress, budget: snapshot,
   }

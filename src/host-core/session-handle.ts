@@ -35,6 +35,7 @@ import {
 } from '@lqc123qwe/car-runtime'
 import type { AskQuestion, AuthzPendingPush, AuthzResolvedPush, QuestionPendingPush, QuestionResolvedPush, QuestionAnswerInput, RunProgressState, SessionEventDTO, SessionRuntimeState, SessionUsageResult } from '../shared/ipc-contract.ts'
 import { parseEventLine } from './model.ts'
+import type { ReasoningLimitsSource } from '../shared/reasoning-limits.ts'
 import { askUserTool, builtinTools, fileActionOf } from './tools.ts'
 import { mergeToolSources } from './toolSources.ts'
 import type { CapabilityEntry } from './capabilities.ts'
@@ -258,6 +259,9 @@ export class SessionHandle {
   sessionWindow: number | null = null
   /** S5（D-S5-3）：会话级思考档位（model/set 随链；null = 未选，off 同义） */
   sessionReasoning: 'off' | 'low' | 'medium' | 'high' | null = null
+  /** 思考档位护栏输入（装配时定格：适配器 id + car.config llm.maxTokens 显式值；null = 假模型桥/无模型装配。
+   *  选档面载荷与 session:set-model 守卫共用——见 shared/reasoning-limits.ts） */
+  reasoningSource: ReasoningLimitsSource | null = null
   /** S5（D-S5-2）：压缩策略（sendTurn 自动挂载点判定入参） */
   readonly compactionCfg: CompactionConfig | undefined
   /** T-22（D-S6-7）打开即恢复：resume 时恢复层补记报告（全零 = null——clean resume 无恢复动作）。
@@ -422,6 +426,7 @@ export class SessionHandle {
       if (m) maxTurn = Math.max(maxTurn, Number(m[1]))
     }
     const h = new SessionHandle(init, { log, turnSeq: maxTurn })
+    restoreModelParams(h, log.events)
     // T-MP：个性化 resume 不再恢复快照（WB-2P 实时跟随——下一 turn 对账 store 渲染文本
     // vs 链上最后注入，不一致即追加；一致则旧前缀继续生效）
     const report = recoverInterrupted(h.log)
@@ -712,6 +717,15 @@ export class SessionHandle {
         ...(this.sessionWindow ? { contextWindow: this.sessionWindow } : {}),
       })
     }
+  }
+
+  /**
+   * 请求级思考档（2026-12-20 长任务实战缺口六——旁路请求关思考）：收尾轮（CR-3，只交代不续跑）不带档位——
+   * 与「关」同一字节面（不下发 reasoning、max_tokens 不随档）。摘要 / 进化 / wiki 等旁路请求本就不经此面
+   * （service 里它们的 createChatModelFn 调用点不传 currentReasoning）。其余回合 = 会话档位。
+   */
+  requestReasoning(): 'off' | 'low' | 'medium' | 'high' | null {
+    return this.autoContinuations.get(this.currentTurnId())?.stop ? null : this.sessionReasoning
   }
 
   /** 立即压缩（S5 / D-S5-2 IPC session:compact）：fail-visible（CAR-E-COMPACT-* 向渲染层传播）；保护段 N 来自配置 */
@@ -2084,6 +2098,16 @@ export class SessionHandle {
       )
       return true
     }
+    // ⓪⁼（2026-12-20 / 长任务实战缺口三）：bash_output——后台任务输出尾部回读。读面：任务本身的授权
+    // 已在 bash_run 过门（命令规则面 / 人审门 / 会话策略），输出过内核 redact（K-FS-4），零新副作用轴；
+    // 不直判 = 默认策略下「读自己刚获批命令的输出」再弹一次人审。会话策略「只读」亦放行（读面语义）。
+    if (call.tool === 'bash_output') {
+      this.authz.decideByRule(
+        { authorizationId: `${this.sessionId}:ro-tool:${call.tool}:${call.id}`, actor: 'user', capability: 'fs-read', resource: `bash-output（后台任务 ${String(call.args['taskId'] ?? '?')} 输出尾部——已脱敏）` },
+        { decision: 'APPROVED', reason: 'ro-toolface auto-approve（bash_output——后台任务输出回读，redact 在 run 内承担）' },
+      )
+      return true
+    }
     const action = fileActionOf(call.tool)
     // capability 分派：fs 三件按动作（K-FS-3）；MCP 工具 = 'mcp'；browser_* = 'mcp'（Q-B3 同口径——
     // readonly 声明 + 网络轴）；未知工具按最高约束 fs-write（T-22）
@@ -2440,6 +2464,34 @@ export class SessionHandle {
 }
 
 /** usage 聚合纯函数（resumable 传 log.events；只读会话传解析回放集——同一口径） */
+/**
+ * 链上会话级参数读回（2026-12-20 长任务实战缺口七——重启后档位不回填）：model/set 是会话级参数的落链口径
+ * （链即真值）。恢复句柄此前恒为「窗口未声明 / 思考档未选」——界面（读链）显示的档位重启后不随请求下发
+ * （max_tokens 回内核缺省、压缩触发线回退端点窗口），直到再选一次模型。
+ * 语义与 session:set-model 写入口逐条对齐：窗口取最近一次 model/set（该条无键 = 未声明——写入口每次整体覆盖）；
+ * 思考档取最近一次**带 reasoning 键**的 model/set（选模型不带档位 = 档位不变——写入口只在该键在场时覆盖）。
+ * 模型名不在此读回（维持 car.config 缺省——既有行为，不在本缺口内改动）。
+ */
+function restoreModelParams(h: SessionHandle, events: readonly { kind: string; payload: unknown }[]): void {
+  let latestSeen = false
+  let reasoning: 'off' | 'low' | 'medium' | 'high' | null = null
+  for (let i = events.length - 1; i >= 0; i--) {
+    const e = events[i]!
+    if (e.kind !== 'system') continue
+    const p = (e.payload ?? null) as Record<string, unknown> | null
+    if (!p || p['type'] !== 'model/set') continue
+    if (!latestSeen) {
+      latestSeen = true
+      const cw = p['contextWindow']
+      if (typeof cw === 'number' && cw > 0) h.sessionWindow = cw
+    }
+    const re = p['reasoning']
+    if (reasoning === null && (re === 'off' || re === 'low' || re === 'medium' || re === 'high')) reasoning = re
+    if (latestSeen && reasoning !== null) break
+  }
+  if (reasoning !== null) h.sessionReasoning = reasoning
+}
+
 export function usageOver(events: readonly SessionEventDTO[]): SessionUsageResult {
   let turns = 0
   let requests = 0

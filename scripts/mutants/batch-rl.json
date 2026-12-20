@@ -1,0 +1,735 @@
+[
+  {
+    "id": "R01 缺省随档不下发",
+    "file": "src/shared/reasoning-limits.ts",
+    "find": "return budget < KERNEL_DEFAULT_MAX_TOKENS ? undefined : budget + THINKING_BODY_HEADROOM",
+    "replace": "return undefined",
+    "count": 1,
+    "specs": [
+      "zb41-reasoning-limits.spec.ts"
+    ],
+    "pattern": "zb41-1 |zb41-5 ",
+    "targets": [
+      "zb41-1 ",
+      "zb41-5 "
+    ],
+    "desc": "anthropic 键缺席 → medium/high 由桌面给缺省"
+  },
+  {
+    "id": "R02 正文余量丢失",
+    "file": "src/shared/reasoning-limits.ts",
+    "find": "budget + THINKING_BODY_HEADROOM",
+    "replace": "budget",
+    "count": 1,
+    "specs": [
+      "zb41-reasoning-limits.spec.ts"
+    ],
+    "pattern": "zb41-1 |zb41-5 ",
+    "targets": [
+      "zb41-1 ",
+      "zb41-5 "
+    ],
+    "desc": "缺省值 = 预算 + 正文余量（= 预算本身会撞内核护栏）"
+  },
+  {
+    "id": "R03 正文余量 4096 → 0",
+    "file": "src/shared/reasoning-limits.ts",
+    "find": "export const THINKING_BODY_HEADROOM = 4096",
+    "replace": "export const THINKING_BODY_HEADROOM = 0",
+    "count": 1,
+    "specs": [
+      "zb41-reasoning-limits.spec.ts"
+    ],
+    "pattern": "zb41-1 ",
+    "targets": [
+      "zb41-1 "
+    ],
+    "desc": "正文余量登记值"
+  },
+  {
+    "id": "R04 low 档也下发",
+    "file": "src/shared/reasoning-limits.ts",
+    "find": "return budget < KERNEL_DEFAULT_MAX_TOKENS ? undefined",
+    "replace": "return budget <= 0 ? undefined",
+    "count": 1,
+    "specs": [
+      "zb41-reasoning-limits.spec.ts"
+    ],
+    "pattern": "zb41-1 |zb41-5 ",
+    "targets": [
+      "zb41-1 ",
+      "zb41-5 "
+    ],
+    "desc": "内核缺省已够用的档维持不下发"
+  },
+  {
+    "id": "R05 显式值被忽略",
+    "file": "src/shared/reasoning-limits.ts",
+    "find": "if (typeof src.maxTokens === 'number') return src.maxTokens",
+    "replace": "if (typeof src.maxTokens === 'number' && src.maxTokens < 0) return src.maxTokens",
+    "count": 1,
+    "specs": [
+      "zb41-reasoning-limits.spec.ts"
+    ],
+    "pattern": "zb41-1 |zb41-6 ",
+    "targets": [
+      "zb41-1 ",
+      "zb41-6 "
+    ],
+    "desc": "显式配置原样透传"
+  },
+  {
+    "id": "R06 适配器判定恒真",
+    "file": "src/shared/reasoning-limits.ts",
+    "find": "return adapterId === 'anthropic'",
+    "replace": "return true",
+    "count": 1,
+    "specs": [
+      "zb41-reasoning-limits.spec.ts"
+    ],
+    "pattern": "zb41-1 |zb41-7 ",
+    "targets": [
+      "zb41-1 ",
+      "zb41-7 "
+    ],
+    "desc": "仅 anthropic 介入"
+  },
+  {
+    "id": "R07 适配器判定恒假",
+    "file": "src/shared/reasoning-limits.ts",
+    "find": "return adapterId === 'anthropic'",
+    "replace": "return false",
+    "count": 1,
+    "specs": [
+      "zb41-reasoning-limits.spec.ts"
+    ],
+    "pattern": "zb41-2 |zb41-5 ",
+    "targets": [
+      "zb41-2 ",
+      "zb41-5 "
+    ],
+    "desc": "anthropic 必须介入"
+  },
+  {
+    "id": "R08 护栏边界放宽（<= → <）",
+    "file": "src/shared/reasoning-limits.ts",
+    "find": "return maxTokens !== null && maxTokens <= ANTHROPIC_THINKING_BUDGET[effort]",
+    "replace": "return maxTokens !== null && maxTokens < ANTHROPIC_THINKING_BUDGET[effort]",
+    "count": 1,
+    "specs": [
+      "zb41-reasoning-limits.spec.ts"
+    ],
+    "pattern": "zb41-2 |zb41-6 ",
+    "targets": [
+      "zb41-2 ",
+      "zb41-6 "
+    ],
+    "desc": "预算 == max_tokens 内核即拒（>=），桌面同判"
+  },
+  {
+    "id": "R09 护栏恒不拦",
+    "file": "src/shared/reasoning-limits.ts",
+    "find": "return maxTokens !== null && maxTokens <= ANTHROPIC_THINKING_BUDGET[effort]",
+    "replace": "return false",
+    "count": 1,
+    "specs": [
+      "zb41-reasoning-limits.spec.ts"
+    ],
+    "pattern": "zb41-2 |zb41-6 ",
+    "targets": [
+      "zb41-2 ",
+      "zb41-6 "
+    ],
+    "desc": "显式不大于预算即拦"
+  },
+  {
+    "id": "R10 护栏不看适配器",
+    "file": "src/shared/reasoning-limits.ts",
+    "find": "if (effort === 'off' || !isAnthropicAdapter(src.adapterId)) return false",
+    "replace": "if (effort === 'off') return false",
+    "count": 1,
+    "specs": [
+      "zb41-reasoning-limits.spec.ts"
+    ],
+    "pattern": "zb41-2 ",
+    "targets": [
+      "zb41-2 "
+    ],
+    "desc": "openai-compat 无数值约束——不拦"
+  },
+  {
+    "id": "R11 到线缺省回退值错",
+    "file": "src/shared/reasoning-limits.ts",
+    "find": "? KERNEL_DEFAULT_MAX_TOKENS : null",
+    "replace": "? 2048 : null",
+    "count": 1,
+    "specs": [
+      "zb41-reasoning-limits.spec.ts"
+    ],
+    "pattern": "zb41-2 |zb41-3 ",
+    "targets": [
+      "zb41-2 ",
+      "zb41-3 "
+    ],
+    "desc": "桌面不下发时线上 = 内核缺省"
+  },
+  {
+    "id": "R21 改选清单含被拦档",
+    "file": "src/shared/reasoning-limits.ts",
+    "find": "const others = (['off', ...THINKING_LEVELS] as ReasoningEffort[]).filter((e) => e !== effort && !levelBlocked(src, e))",
+    "replace": "const others = ['off', ...THINKING_LEVELS] as ReasoningEffort[]",
+    "count": 1,
+    "specs": [
+      "zb41-reasoning-limits.spec.ts"
+    ],
+    "pattern": "zb41-2 ",
+    "targets": [
+      "zb41-2 "
+    ],
+    "desc": "文案只列真正可用的档"
+  },
+  {
+    "id": "R12 载荷恒 ok",
+    "file": "src/shared/reasoning-limits.ts",
+    "find": "...(check.ok ? { ok: true } : check),",
+    "replace": "ok: true,",
+    "count": 1,
+    "specs": [
+      "zb41-reasoning-limits.spec.ts"
+    ],
+    "pattern": "zb41-3 |zb41-6 ",
+    "targets": [
+      "zb41-3 ",
+      "zb41-6 "
+    ],
+    "desc": "载荷 ok = 判据"
+  },
+  {
+    "id": "R13 载荷不带 reason",
+    "file": "src/shared/reasoning-limits.ts",
+    "find": "...(check.ok ? { ok: true } : check),",
+    "replace": "ok: check.ok,",
+    "count": 1,
+    "specs": [
+      "zb41-reasoning-limits.spec.ts"
+    ],
+    "pattern": "zb41-3 ",
+    "targets": [
+      "zb41-3 "
+    ],
+    "desc": "被拦档带原因"
+  },
+  {
+    "id": "R14 configuredMaxTokens 恒 null",
+    "file": "src/shared/reasoning-limits.ts",
+    "find": "configuredMaxTokens: typeof src.maxTokens === 'number' ? src.maxTokens : null,",
+    "replace": "configuredMaxTokens: null,",
+    "count": 1,
+    "specs": [
+      "zb41-reasoning-limits.spec.ts"
+    ],
+    "pattern": "zb41-3 |zb41-6 ",
+    "targets": [
+      "zb41-3 ",
+      "zb41-6 "
+    ],
+    "desc": "显式值回显"
+  },
+  {
+    "id": "R15 budgetTokens 恒 null",
+    "file": "src/shared/reasoning-limits.ts",
+    "find": "budgetTokens: anthropic ? ANTHROPIC_THINKING_BUDGET[effort] : null,",
+    "replace": "budgetTokens: null,",
+    "count": 1,
+    "specs": [
+      "zb41-reasoning-limits.spec.ts"
+    ],
+    "pattern": "zb41-3 ",
+    "targets": [
+      "zb41-3 "
+    ],
+    "desc": "anthropic 档带预算"
+  },
+  {
+    "id": "R16 adapterId 载荷恒空",
+    "file": "src/shared/reasoning-limits.ts",
+    "find": "adapterId: src.adapterId ?? '',",
+    "replace": "adapterId: '',",
+    "count": 1,
+    "specs": [
+      "zb41-reasoning-limits.spec.ts"
+    ],
+    "pattern": "zb41-3 ",
+    "targets": [
+      "zb41-3 "
+    ],
+    "desc": "载荷带适配器 id"
+  },
+  {
+    "id": "R17 isReasoningLevelAllowed 恒放行",
+    "file": "src/shared/reasoning-limits.ts",
+    "find": "return limits.levels.find((l) => l.effort === effort)?.ok ?? true",
+    "replace": "return true",
+    "count": 1,
+    "specs": [
+      "zb41-reasoning-limits.spec.ts"
+    ],
+    "pattern": "zb41-3 ",
+    "targets": [
+      "zb41-3 "
+    ],
+    "desc": "渲染层判档 = 载荷 ok"
+  },
+  {
+    "id": "R18 isReasoningLevelAllowed 取反",
+    "file": "src/shared/reasoning-limits.ts",
+    "find": "return limits.levels.find((l) => l.effort === effort)?.ok ?? true",
+    "replace": "return !(limits.levels.find((l) => l.effort === effort)?.ok ?? true)",
+    "count": 1,
+    "specs": [
+      "zb41-reasoning-limits.spec.ts"
+    ],
+    "pattern": "zb41-3 ",
+    "targets": [
+      "zb41-3 "
+    ],
+    "desc": "渲染层判档不取反"
+  },
+  {
+    "id": "R19 blockedHint 恒 null",
+    "file": "src/shared/reasoning-limits.ts",
+    "find": "if (blocked.length === 0) return null",
+    "replace": "if (blocked.length >= 0) return null",
+    "count": 1,
+    "specs": [
+      "zb41-reasoning-limits.spec.ts"
+    ],
+    "pattern": "zb41-3 ",
+    "targets": [
+      "zb41-3 "
+    ],
+    "desc": "有拦截才出提示行"
+  },
+  {
+    "id": "R20 blockedHint 改选清单含被拦档",
+    "file": "src/shared/reasoning-limits.ts",
+    "find": "const allowed = (['off', ...THINKING_LEVELS] as ReasoningEffort[]).filter((e) => isReasoningLevelAllowed(limits, e))",
+    "replace": "const allowed = ['off', ...THINKING_LEVELS] as ReasoningEffort[]",
+    "count": 1,
+    "specs": [
+      "zb41-reasoning-limits.spec.ts"
+    ],
+    "pattern": "zb41-3 ",
+    "targets": [
+      "zb41-3 "
+    ],
+    "desc": "提示行只列真正可用的档"
+  },
+  {
+    "id": "R22 镜像表 high 改值",
+    "file": "src/shared/reasoning-limits.ts",
+    "find": "high: 16384 })",
+    "replace": "high: 8192 })",
+    "count": 1,
+    "specs": [
+      "zb41-reasoning-limits.spec.ts"
+    ],
+    "pattern": "zb41-4 ",
+    "targets": [
+      "zb41-4 "
+    ],
+    "desc": "桌面镜像 = 内核登记表（契约钉）"
+  },
+  {
+    "id": "R23 镜像表 medium 改值",
+    "file": "src/shared/reasoning-limits.ts",
+    "find": "medium: 8192, high: 16384 })",
+    "replace": "medium: 4096, high: 16384 })",
+    "count": 1,
+    "specs": [
+      "zb41-reasoning-limits.spec.ts"
+    ],
+    "pattern": "zb41-4 ",
+    "targets": [
+      "zb41-4 "
+    ],
+    "desc": "桌面镜像 = 内核登记表（契约钉）"
+  },
+  {
+    "id": "R24 内核缺省镜像改值",
+    "file": "src/shared/reasoning-limits.ts",
+    "find": "export const KERNEL_DEFAULT_MAX_TOKENS = 4096",
+    "replace": "export const KERNEL_DEFAULT_MAX_TOKENS = 8192",
+    "count": 1,
+    "specs": [
+      "zb41-reasoning-limits.spec.ts"
+    ],
+    "pattern": "zb41-4 ",
+    "targets": [
+      "zb41-4 "
+    ],
+    "desc": "内核 max_tokens 缺省镜像（契约钉）"
+  },
+  {
+    "id": "M01 回调退回只透传显式值（修前形态）",
+    "file": "src/host-core/model.ts",
+    "find": "const maxTokens = effectiveMaxTokens(opts.runtime.llm, r)",
+    "replace": "const maxTokens = opts.runtime.llm.maxTokens",
+    "count": 1,
+    "specs": [
+      "zb41-reasoning-limits.spec.ts"
+    ],
+    "pattern": "zb41-5 |zb41-9 ",
+    "targets": [
+      "zb41-5 ",
+      "zb41-9 "
+    ],
+    "desc": "缺省随档接线"
+  },
+  {
+    "id": "M02 回调忽略会话档位",
+    "file": "src/host-core/model.ts",
+    "find": "const maxTokens = effectiveMaxTokens(opts.runtime.llm, r)",
+    "replace": "const maxTokens = effectiveMaxTokens(opts.runtime.llm, 'high')",
+    "count": 1,
+    "specs": [
+      "zb41-reasoning-limits.spec.ts"
+    ],
+    "pattern": "zb41-5 |zb41-9 ",
+    "targets": [
+      "zb41-5 ",
+      "zb41-9 "
+    ],
+    "desc": "每次请求实时读档位"
+  },
+  {
+    "id": "M03 下发判定取反",
+    "file": "src/host-core/model.ts",
+    "find": "...(maxTokens !== undefined ? { maxTokens } : {}),",
+    "replace": "...(maxTokens === undefined ? { maxTokens } : {}),",
+    "count": 1,
+    "specs": [
+      "zb41-reasoning-limits.spec.ts"
+    ],
+    "pattern": "zb41-5 |zb41-6 ",
+    "targets": [
+      "zb41-5 ",
+      "zb41-6 "
+    ],
+    "desc": "不下发 = 键缺席"
+  },
+  {
+    "id": "S01 set-model 守卫不抛错",
+    "file": "src/host-core/service.ts",
+    "find": "if (!check.ok) throw new Error(`CAR-E-DESKTOP: ${check.reason}`)",
+    "replace": "void check",
+    "count": 1,
+    "specs": [
+      "zb41-reasoning-limits.spec.ts"
+    ],
+    "pattern": "zb41-6 |zb41-8 |zb41-9 ",
+    "targets": [
+      "zb41-6 ",
+      "zb41-8 ",
+      "zb41-9 "
+    ],
+    "desc": "选档护栏 = 落链前拒绝"
+  },
+  {
+    "id": "S02 护栏入参丢适配器",
+    "file": "src/host-core/service.ts",
+    "find": "handle.reasoningSource = { adapterId: runtime.llm.adapterId, maxTokens: runtime.llm.maxTokens }",
+    "replace": "handle.reasoningSource = { maxTokens: runtime.llm.maxTokens }",
+    "count": 1,
+    "specs": [
+      "zb41-reasoning-limits.spec.ts"
+    ],
+    "pattern": "zb41-6 |zb41-8 |zb41-9 ",
+    "targets": [
+      "zb41-6 ",
+      "zb41-8 ",
+      "zb41-9 "
+    ],
+    "desc": "护栏输入带适配器 id"
+  },
+  {
+    "id": "S03 护栏入参丢显式值",
+    "file": "src/host-core/service.ts",
+    "find": "handle.reasoningSource = { adapterId: runtime.llm.adapterId, maxTokens: runtime.llm.maxTokens }",
+    "replace": "handle.reasoningSource = { adapterId: runtime.llm.adapterId }",
+    "count": 1,
+    "specs": [
+      "zb41-reasoning-limits.spec.ts"
+    ],
+    "pattern": "zb41-6 |zb41-9 ",
+    "targets": [
+      "zb41-6 ",
+      "zb41-9 "
+    ],
+    "desc": "护栏输入带显式 maxTokens"
+  },
+  {
+    "id": "S04 装配不定格护栏输入",
+    "file": "src/host-core/service.ts",
+    "find": "handle.reasoningSource = { adapterId: runtime.llm.adapterId, maxTokens: runtime.llm.maxTokens }\r\n",
+    "replace": "",
+    "count": 1,
+    "specs": [
+      "zb41-reasoning-limits.spec.ts"
+    ],
+    "pattern": "zb41-6 |zb41-8 |zb41-9 ",
+    "targets": [
+      "zb41-6 ",
+      "zb41-8 ",
+      "zb41-9 "
+    ],
+    "desc": "护栏输入随生产装配定格"
+  },
+  {
+    "id": "S05 载荷函数恒空",
+    "file": "src/host-core/service.ts",
+    "find": "return handle.reasoningSource ? { reasoningLimits: reasoningLimitsOf(handle.reasoningSource) } : {}",
+    "replace": "return {}",
+    "count": 1,
+    "specs": [
+      "zb41-reasoning-limits.spec.ts"
+    ],
+    "pattern": "zb41-6 |zb41-8 |zb41-9 ",
+    "targets": [
+      "zb41-6 ",
+      "zb41-8 ",
+      "zb41-9 "
+    ],
+    "desc": "响应载荷"
+  },
+  {
+    "id": "S06 载荷函数无装配面也出",
+    "file": "src/host-core/service.ts",
+    "find": "return handle.reasoningSource ? { reasoningLimits: reasoningLimitsOf(handle.reasoningSource) } : {}",
+    "replace": "return { reasoningLimits: reasoningLimitsOf(handle.reasoningSource ?? {}) }",
+    "count": 1,
+    "specs": [
+      "zb41-reasoning-limits.spec.ts"
+    ],
+    "pattern": "zb41-8 |zb41-9 ",
+    "targets": [
+      "zb41-8 ",
+      "zb41-9 "
+    ],
+    "desc": "假模型桥/无模型装配缺席"
+  },
+  {
+    "id": "S07 create 响应不带载荷",
+    "file": "src/host-core/service.ts",
+    "find": "...reasoningLimitsOfHandle(handle) } satisfies SessionInfo",
+    "replace": "} satisfies SessionInfo",
+    "count": 1,
+    "specs": [
+      "zb41-reasoning-limits.spec.ts"
+    ],
+    "pattern": "zb41-8 |zb41-9 ",
+    "targets": [
+      "zb41-8 ",
+      "zb41-9 "
+    ],
+    "desc": "session:create 响应携带"
+  },
+  {
+    "id": "S08 alive open 响应不带载荷",
+    "file": "src/host-core/service.ts",
+    "find": "            runtime: alive.runtimeState(++runtimeRev),\r\n            ...reasoningLimitsOfHandle(alive),\r\n",
+    "replace": "            runtime: alive.runtimeState(++runtimeRev),\r\n",
+    "count": 1,
+    "specs": [
+      "zb41-reasoning-limits.spec.ts"
+    ],
+    "pattern": "zb41-6 |zb41-9 ",
+    "targets": [
+      "zb41-6 ",
+      "zb41-9 "
+    ],
+    "desc": "alive 句柄 open 响应携带"
+  },
+  {
+    "id": "S09 恢复 open 响应不带载荷",
+    "file": "src/host-core/service.ts",
+    "find": "            runtime: handle.runtimeState(++runtimeRev),\r\n            ...reasoningLimitsOfHandle(handle),\r\n",
+    "replace": "            runtime: handle.runtimeState(++runtimeRev),\r\n",
+    "count": 1,
+    "specs": [
+      "zb41-reasoning-limits.spec.ts"
+    ],
+    "pattern": "zb41-8 |zb41-9 ",
+    "targets": [
+      "zb41-8 ",
+      "zb41-9 "
+    ],
+    "desc": "打开即恢复句柄 open 响应携带"
+  },
+  {
+    "id": "S10 守卫放到改态之后",
+    "file": "src/host-core/service.ts",
+    "find": "        if (re) {\r\n          const check = checkReasoningLevel(handle.reasoningSource ?? {}, re)\r\n          if (!check.ok) throw new Error(`CAR-E-DESKTOP: ${check.reason}`)\r\n        }\r\n        handle.sessionModel = model\r\n        handle.sessionWindow = cw\r\n        if (re) handle.sessionReasoning = re\r\n",
+    "replace": "        handle.sessionModel = model\r\n        handle.sessionWindow = cw\r\n        if (re) handle.sessionReasoning = re\r\n        if (re) {\r\n          const check = checkReasoningLevel(handle.reasoningSource ?? {}, re)\r\n          if (!check.ok) throw new Error(`CAR-E-DESKTOP: ${check.reason}`)\r\n        }\r\n",
+    "count": 1,
+    "specs": [
+      "zb41-reasoning-limits.spec.ts"
+    ],
+    "pattern": "zb41-6 |zb41-9 ",
+    "targets": [
+      "zb41-6 ",
+      "zb41-9 "
+    ],
+    "desc": "守卫先于任何改态"
+  },
+  {
+    "id": "A01 被拦档不 disabled",
+    "file": "src/renderer/App.tsx",
+    "find": "disabled={level ? !level.ok : false}",
+    "replace": "disabled={false}",
+    "count": 1,
+    "specs": [
+      "zb41-reasoning-limits.spec.ts"
+    ],
+    "pattern": "zb41-10 ",
+    "targets": [
+      "zb41-10 "
+    ],
+    "desc": "被拦档按钮 disabled"
+  },
+  {
+    "id": "A02 载荷不随打开落地",
+    "file": "src/renderer/App.tsx",
+    "find": "setReasoningLimits(r.reasoningLimits ?? null)",
+    "replace": "setReasoningLimits(null)",
+    "count": 1,
+    "specs": [
+      "zb41-reasoning-limits.spec.ts"
+    ],
+    "pattern": "zb41-10 ",
+    "targets": [
+      "zb41-10 "
+    ],
+    "desc": "载荷随打开响应落地"
+  },
+  {
+    "id": "A03 switchReasoning 兜底恒过",
+    "file": "src/renderer/App.tsx",
+    "find": "if (!isReasoningLevelAllowed(reasoningLimits, e)) {",
+    "replace": "if (false) {",
+    "count": 1,
+    "specs": [
+      "zb41-reasoning-limits.spec.ts"
+    ],
+    "pattern": "zb41-10 ",
+    "targets": [
+      "zb41-10 "
+    ],
+    "desc": "选档先判后发"
+  },
+  {
+    "id": "A04 reasoningCarry 直带当前档",
+    "file": "src/renderer/App.tsx",
+    "find": "isReasoningLevelAllowed(reasoningLimits, sessionReasoning) ? sessionReasoning ?? undefined : undefined",
+    "replace": "sessionReasoning ?? undefined",
+    "count": 1,
+    "specs": [
+      "zb41-reasoning-limits.spec.ts"
+    ],
+    "pattern": "zb41-10 ",
+    "targets": [
+      "zb41-10 "
+    ],
+    "desc": "随带路径只带可选档"
+  },
+  {
+    "id": "A05 新建会话用上一会话的 limits 判档",
+    "file": "src/renderer/App.tsx",
+    "find": "isReasoningLevelAllowed(info.reasoningLimits, sessionReasoning) ? sessionReasoning ?? undefined : undefined",
+    "replace": "isReasoningLevelAllowed(reasoningLimits, sessionReasoning) ? sessionReasoning ?? undefined : undefined",
+    "count": 1,
+    "specs": [
+      "zb41-reasoning-limits.spec.ts"
+    ],
+    "pattern": "zb41-10 ",
+    "targets": [
+      "zb41-10 "
+    ],
+    "desc": "新建会话按 create 响应判"
+  },
+  {
+    "id": "A06 tooltip 不给原因",
+    "file": "src/renderer/App.tsx",
+    "find": "title={level ? (level.ok ? `budget_tokens ${level.budgetTokens} · max_tokens ${level.maxTokens ?? '不下发'}` : level.reason) : undefined}",
+    "replace": "title={undefined}",
+    "count": 1,
+    "specs": [
+      "zb41-reasoning-limits.spec.ts"
+    ],
+    "pattern": "zb41-10 ",
+    "targets": [
+      "zb41-10 "
+    ],
+    "desc": "被拦档 tooltip 指路"
+  },
+  {
+    "id": "A07 提示行不出",
+    "file": "src/renderer/App.tsx",
+    "find": "{blockedHint(reasoningLimits) && <div className=\"mm-default\">{blockedHint(reasoningLimits)}</div>}",
+    "replace": "",
+    "count": 1,
+    "specs": [
+      "zb41-reasoning-limits.spec.ts"
+    ],
+    "pattern": "zb41-10 ",
+    "targets": [
+      "zb41-10 "
+    ],
+    "desc": "提示行接线"
+  },
+  {
+    "id": "A08 换模型直带当前档",
+    "file": "src/renderer/App.tsx",
+    "find": "window.car.setSessionModel(selected.id, openId, m.trim(), win ?? undefined, reasoningCarry())",
+    "replace": "window.car.setSessionModel(selected.id, openId, m.trim(), win ?? undefined, sessionReasoning ?? undefined)",
+    "count": 1,
+    "specs": [
+      "zb41-reasoning-limits.spec.ts"
+    ],
+    "pattern": "zb41-10 ",
+    "targets": [
+      "zb41-10 "
+    ],
+    "desc": "换模型走 reasoningCarry"
+  },
+  {
+    "id": "A09 换窗口直带当前档",
+    "file": "src/renderer/App.tsx",
+    "find": "window.car.setSessionModel(selected.id, openId, sessionModel, v as number | undefined, reasoningCarry())",
+    "replace": "window.car.setSessionModel(selected.id, openId, sessionModel, v as number | undefined, sessionReasoning ?? undefined)",
+    "count": 1,
+    "specs": [
+      "zb41-reasoning-limits.spec.ts"
+    ],
+    "pattern": "zb41-10 ",
+    "targets": [
+      "zb41-10 "
+    ],
+    "desc": "换窗口走 reasoningCarry"
+  },
+  {
+    "id": "A10 缺省随档说明行分支取反",
+    "file": "src/renderer/App.tsx",
+    "find": "reasoningLimits.configuredMaxTokens !== null",
+    "replace": "reasoningLimits.configuredMaxTokens === null",
+    "count": 1,
+    "specs": [
+      "zb41-reasoning-limits.spec.ts"
+    ],
+    "pattern": "zb41-10 ",
+    "targets": [
+      "zb41-10 "
+    ],
+    "desc": "显式值 / 缺省随档两种说明"
+  }
+]

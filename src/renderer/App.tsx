@@ -29,6 +29,7 @@ import { ABORTED_AT_LABEL, failureKindLabel, FAILURE_STATUS_DELAY_MS, failureSta
 import { COMPACTION_THRESHOLD_PCT } from '../shared/compaction-policy'
 import { settlementRow, type SettlementLite } from '../shared/settlement-rows'
 import { browserRow } from '../shared/browser-rows'
+import { blockedHint, isReasoningLevelAllowed, type ReasoningLimitsDTO } from '../shared/reasoning-limits'
 import { activeTurnOf, addPendingCard, optimisticRunningTurn, runtimeIsNewer, settleOpenRuntime, type RuntimeFlightEntry, type RuntimeVersion } from './session-runtime'
 import { alignProjection, createProjectionStore, type ProjectionStore } from './session-projection'
 import { createOpenLifecycle, type OpenLifecycle } from './session-open-lifecycle'
@@ -135,6 +136,9 @@ import { CONTINUE_RUN_PROMPT } from '../shared/run-prompts.ts'
  *  0.25.0（ZS-7）thinkingRowsForDisplay——思考行展示口径（ON 按响应轮分段 / OFF turn 级聚合原样） */
 import { thinkingRowsForDisplay, type StreamBuf } from './stream-thinking'
 import { todoRowsFrom, type TodoState } from './todo-rows'
+import { taskPanelExpandedOf } from './panel-expand.ts'
+import { generatedFilesOf, sortForDisplay } from './generated-files.ts'
+import { ProducedPane } from './ProducedPane'
 
 /** T-FV：内置文件三工具（toolcard 目标路径可点开查看器的工具面） */
 const FS_TOOLS = new Set(['fs_read', 'fs_write', 'fs_delete'])
@@ -517,7 +521,9 @@ function buildChatItems(events: SessionEventDTO[], runningTurnId: string | undef
       else if (type === 'subagent/spawn') {
         items.push({ seq: e.seq, kind: 'line', tone: 'ok', text: `子 Agent 派生 · ${String(p['subagentId'] ?? '?')}（任务：${String(p['task'] ?? '').slice(0, 60)}——subagent/spawn 已落链）`, subagentLink: String(p['subagentId'] ?? '') || undefined })
       } else if (type === 'subagent/join') {
-        items.push({ seq: e.seq, kind: 'line', tone: 'ok', text: `子 Agent 汇合 · ${String(p['subagentId'] ?? '?')}（reason=${String(p['reason'] ?? '?')} · 摘要 ${String(p['summaryChars'] ?? '?')} 字符——子链 assistant 流即全文）`, subagentLink: String(p['subagentId'] ?? '') || undefined })
+        // 2026-12-20 长任务实战缺口二：汇合如实两态——叙事带 ok:false（非正常收口 / 零输出）时按 warn 行呈现
+        const joinFailed = p['ok'] === false
+        items.push({ seq: e.seq, kind: 'line', tone: joinFailed ? 'warn' : 'ok', text: `子 Agent 汇合${joinFailed ? '（未正常收口）' : ''} · ${String(p['subagentId'] ?? '?')}（reason=${String(p['reason'] ?? '?')} · 摘要 ${String(p['summaryChars'] ?? '?')} 字符${p['summaryTruncated'] === true ? ' · 头部已省略' : ''}——全文用 subagent_read 分页读）`, subagentLink: String(p['subagentId'] ?? '') || undefined })
       } else if (type === 'subagent/kill') {
         items.push({ seq: e.seq, kind: 'line', tone: 'warn', text: `子 Agent 终止 · ${String(p['subagentId'] ?? '?')}（subagent/kill 已落链）`, subagentLink: String(p['subagentId'] ?? '') || undefined })
       }
@@ -643,10 +649,11 @@ function readShowTodoPanel(): boolean {
   try { return localStorage.getItem(SHOW_TODO_PANEL_KEY) !== '0' } catch { return true }
 }
 
-/** T-FV-2：状态面板展开策略（auto=有任务运行时自动展开 / always / collapsed——端侧偏好不落审计链） */
+/** T-FV-2：状态面板展开策略（auto=手动开合·缺省收起 / always / collapsed——端侧偏好不落审计链；
+ *  0.28 起 auto 不再随忙态自动展开——判据见 panel-expand.ts） */
 const TASK_PANEL_KEY = 'car-desktop.taskPanel'
 type TaskPanelPolicy = 'auto' | 'always' | 'collapsed'
-const TASK_PANEL_LABEL: Record<TaskPanelPolicy, string> = { auto: '自动展开', always: '始终展开', collapsed: '始终收起' }
+const TASK_PANEL_LABEL: Record<TaskPanelPolicy, string> = { auto: '默认收起', always: '始终展开', collapsed: '始终收起' }
 function readTaskPanelPolicy(): TaskPanelPolicy {
   try {
     const v = localStorage.getItem(TASK_PANEL_KEY)
@@ -809,6 +816,14 @@ export function App() {
   const [auditFocus, setAuditFocus] = useState<string | null>(null)
   // T-FV：文件查看器（会话产出/附件点击预览——toolcard fs_* 目标路径与附件 chip 两入口）
   const [viewer, setViewer] = useState<ViewerTarget | null>(null)
+  // 0.28：会话产出区（右侧多块展示）——打开的块按绝对路径记（会话内 UI 态，不落链）；切会话清空
+  const [producedOpen, setProducedOpen] = useState(false)
+  const [producedBlocks, setProducedBlocks] = useState<string[]>([])
+  const [producedActive, setProducedActive] = useState<string | null>(null)
+  useEffect(() => {
+    setProducedBlocks([])
+    setProducedActive(null)
+  }, [openId])
   // T-FV-2：任务进程条（展开策略三态 + auto 态手动覆盖 + bash 输出行单开态）
   const [taskPanelPolicy, setTaskPanelPolicy] = useState<TaskPanelPolicy>(() => readTaskPanelPolicy())
   // C7（AD-2）：后台完成自动唤醒开关（宿主 userData store——缺省关 deny-by-default；null = 未加载）
@@ -820,7 +835,9 @@ export function App() {
   // v0.20.0：思考过程显示 + 待办面板显示（个性化视图开关——chat 主面展示态；端侧偏好不落链）
   const [showThinking, setShowThinking] = useState<boolean>(() => readShowThinking())
   const [showTodoPanel, setShowTodoPanel] = useState<boolean>(() => readShowTodoPanel())
-  const [todoOpen, setTodoOpen] = useState(true) // 自主执行主面默认展开；用户收起后保持其选择（会话内 UI 态）
+  // 0.28（2026-12-20 用户令「待办和状态默认缩起」）：待办面板缺省收起——面板头常驻（完成数 / 进行中可见），
+  // 点开才占消息区；用户展开后保持其选择（会话内 UI 态）
+  const [todoOpen, setTodoOpen] = useState(false)
   // 0.25.0（ZS-6）：连续工具段分组摘要总开关（个性化页；端侧偏好不落链）
   const [groupTools, setGroupToolsState] = useState<boolean>(() => readGroupToolRuns())
   const setGroupTools = useCallback((on: boolean): void => {
@@ -1411,6 +1428,8 @@ export function App() {
       setRetryableTurns(r.recovery?.notExecutedTurns ?? []) // S-10：重发列表随打开落地（陈旧打开已在上方 return）
       setSessionModel(r.model)
       setContextWindow(r.contextWindow ?? null)
+      // 思考档位护栏（2026-12-20）：随打开响应落地（缺席 = 旧宿主/假模型桥 → 全放行）
+      setReasoningLimits(r.reasoningLimits ?? null)
       // 会话策略 = 链上最近一次 session/policy，无则回退安全中心默认值
       const polEvent = [...mergedEvents].reverse().find((e) => e.kind === 'system' && (e.payload as Record<string, unknown>)['type'] === 'session/policy')
       if (polEvent) {
@@ -1465,7 +1484,9 @@ export function App() {
       const target = defaultModelValid ? defaultModel : null
       if (target && !info.modelError) {
         try {
-          await window.car.setSessionModel(ws.id, info.sessionId, target, undefined, sessionReasoning ?? undefined)
+          // 随带的思考档位只带新会话可选的档（reasoningLimits state 此刻仍是上一会话的——用 create 响应判）
+          const carry = isReasoningLevelAllowed(info.reasoningLimits, sessionReasoning) ? sessionReasoning ?? undefined : undefined
+          await window.car.setSessionModel(ws.id, info.sessionId, target, undefined, carry)
           setSessionModel(target)
         } catch { /* 默认模型不可用 = 保留装配锚点，不阻塞 */ }
       }
@@ -1795,13 +1816,18 @@ export function App() {
   }
 
   const [sessionReasoning, setSessionReasoning] = useState<'off' | 'low' | 'medium' | 'high' | null>(null)
+  /** 思考档位护栏（2026-12-20，见 shared/reasoning-limits.ts）：null = 无约束面（旧宿主/假模型桥） */
+  const [reasoningLimits, setReasoningLimits] = useState<ReasoningLimitsDTO | null>(null)
+  /** 换模型/换窗口随带的思考档位：只带当前可选的档——被拦的档不随带（不让一次换模型整调用被拒） */
+  const reasoningCarry = (): 'off' | 'low' | 'medium' | 'high' | undefined =>
+    isReasoningLevelAllowed(reasoningLimits, sessionReasoning) ? sessionReasoning ?? undefined : undefined
 
   const switchModel = async (m: string, winOverride?: number | null) => {
     if (!selected || !openId || !m.trim()) return
     // winOverride 显式传入（条目声明窗口）优先；未传 = 手选窗口声明（windowSel）
     const win = winOverride !== undefined ? winOverride : windowSel
     try {
-      await window.car.setSessionModel(selected.id, openId, m.trim(), win ?? undefined, sessionReasoning ?? undefined)
+      await window.car.setSessionModel(selected.id, openId, m.trim(), win ?? undefined, reasoningCarry())
       setSessionModel(m.trim())
       if (win) setContextWindow(win)
       setShowModelMenu(false)
@@ -1813,6 +1839,11 @@ export function App() {
 
   const switchReasoning = async (e: 'off' | 'low' | 'medium' | 'high') => {
     if (!selected || !openId) return
+    // 思考档位护栏：被拦的档不发起调用（按钮已 disabled——此处兜底键盘/陈旧渲染路径；宿主守卫仍是权威）
+    if (!isReasoningLevelAllowed(reasoningLimits, e)) {
+      setError(`CAR-E-DESKTOP: ${reasoningLimits?.levels.find((l) => l.effort === e)?.reason ?? `思考程度 ${e} 不可用`}`)
+      return
+    }
     try {
       await window.car.setSessionModel(selected.id, openId, sessionModel ?? '', windowSel ?? undefined, e)
       setSessionReasoning(e)
@@ -1878,6 +1909,11 @@ export function App() {
   const { items, routing } = useMemo(() => buildChatItems(events, activeTurnId ?? (sendInFlight ? optimisticRunningTurn(events) : undefined), showThinking, runHeads), [events, activeTurnId, sendInFlight, showThinking, runHeads])
   // v0.20.0：待办态（todo_write 链投影——最新调用全量覆写即真值；面板为纯展示面）
   const todoState: TodoState | null = todoRowsFrom(events)
+  // 0.28：会话生成文件（fs_write 成功结果的纯投影——产出区文件条；正式产出在前、草稿在后；abs = 按工作区根解析）
+  const generatedFiles = useMemo(
+    () => sortForDisplay(generatedFilesOf(events)).map((f) => ({ ...f, abs: selected ? resolveViewerPath(selected.path, f.path) : f.path })),
+    [events, selected],
+  )
   // T-MP：显示文件修改过程——过滤 fs_write/fs_delete 工具卡（fs_read 保留；pendingCount 只数 msg 不受影响）
   const visibleItems = useMemo(
     () => (showFsCards ? items : items.filter((it) => !(it.kind === 'tool' && (it.card.tool === 'fs_write' || it.card.tool === 'fs_delete')))),
@@ -1962,7 +1998,8 @@ export function App() {
   // 秒表数据源（批 C / S-06）：回合起点 = 运行时快照 activeSince（宿主在回合开始时登记）——
   // 此前取「最后一条 user 事件」的 ts：排队消息一到就把当前回合计时换成排队消息的时间
   // CR-2：两轮之间（续轮排队 / 退避等待）面板不收起——busy 短暂为假，但 Run 仍在进行（progress 在）
-  const taskPanelExpanded = taskPanelPolicy === 'always' ? true : taskPanelPolicy === 'collapsed' ? false : taskPanelOpen ?? (busy || activeTaskCount > 0 || runProgress != null)
+  // 0.28（2026-12-20 用户令）：auto 策略缺省收起——不再随忙态自动展开（always 仍恒开：两轮之间不收起）
+  const taskPanelExpanded = taskPanelExpandedOf(taskPanelPolicy, taskPanelOpen)
 
   // 秒表/倒计时统一 ticker（展示口径；真值在内核）——R-K2-1 队列态 + T-FV-2 任务秒表/回合用时
   useEffect(() => {
@@ -2249,6 +2286,15 @@ export function App() {
     setViewer({ workspaceId: selected.id, sessionId: openId, path: resolveViewerPath(selected.path, rawPath), source })
   }
 
+  /** 0.28：在右侧产出区打开 / 激活一个文件块（相对路径按工作区 root 词法解析——与查看器同口径） */
+  const openProduced = (rawPath: string): void => {
+    if (!selected || !openId) return
+    const p = resolveViewerPath(selected.path, rawPath)
+    setProducedBlocks((prev) => (prev.includes(p) ? prev : [...prev, p]))
+    setProducedActive(p)
+    setProducedOpen(true)
+  }
+
   // ── 0.25.0（ZS-5）：授权卡 ↔ 工具卡互锚数据 + 聊天流动作面 ──
   /** 在途授权 callId → requestId。内容不变即保引用（运行时快照每次都是新数组——空变更不打散工具卡 memo） */
   const pendingAuthzRef = useRef<ReadonlyMap<string, string>>(new Map())
@@ -2309,6 +2355,7 @@ export function App() {
     copyCause: (text) => void copyCause(text),
     copyText,
     openFileViewer: (rawPath) => openFileViewer(rawPath, 'produced'),
+    openProduced,
     openSubagentChain: (subagentId) => {
       setAuditFocus(subagentId)
       setView('audit')
@@ -2335,6 +2382,7 @@ export function App() {
       copyCause: (text) => actionsRef.current.copyCause(text),
       copyText: (text) => actionsRef.current.copyText(text),
       openFileViewer: (rawPath) => actionsRef.current.openFileViewer(rawPath),
+      openProduced: (rawPath) => actionsRef.current.openProduced(rawPath),
       openSubagentChain: (subagentId) => actionsRef.current.openSubagentChain(subagentId),
       openAudit: () => actionsRef.current.openAudit(),
       jumpToAuthz: (requestId) => actionsRef.current.jumpToAuthz(requestId),
@@ -2801,6 +2849,7 @@ export function App() {
         ) : view === 'caps' ? (
           <CapabilityView selected={selected} openId={openId} onFail={fail} onStatus={setStatus} onChanged={capsChanged} />
         ) : openId && selected ? (
+          <div className="chat-row">
           <section className="chat">
             <div className="chat-toolbar">
               <div style={{ position: 'relative' }} data-pop-root>
@@ -2886,6 +2935,17 @@ export function App() {
               >
                 ⎇ 谱系
               </button>
+              {/* 0.28：会话产出入口——本会话 fs_write 落盘的文件数；点击开合右侧产出区（多块展示） */}
+              {generatedFiles.length > 0 && (
+                <button
+                  className={`pill${producedOpen ? ' on' : ''}`}
+                  data-testid="produced-toggle"
+                  onClick={() => setProducedOpen((v) => !v)}
+                  title="会话生成的文件（fs_write 落盘）——在右侧产出区逐块查看内容"
+                >
+                  📄 产出 {generatedFiles.length} ▸
+                </button>
+              )}
               {/* 0.26.0 批 C（ZS-10）：会话切换器（Ctrl+K）——当前工作区会话清单按标题/ID 过滤 */}
               {showSwitcher && (
                 <div className="ctx-pop cap-menu" data-pop-root data-testid="session-switcher">
@@ -3233,6 +3293,12 @@ export function App() {
                 </div>
               </div>
             )}
+            {/* 0.28 浮动停靠坞（2026-12-20 用户令「待办和状态默认缩起，并且浮在右上角，只占会话窗口 1/3」）：
+                .chat-body = 消息区容器（定位上下文）；.dock-layer = 等大绝对定位层（不拦点击，消息照常可读可滚）；
+                .dock-float = 右上角浮层——宽 = 会话窗口 1/3、高不越过消息区（永不盖住输入卡）。待办 / 状态面板落入其中 */}
+            <div className="chat-body">
+            <div className="dock-layer" data-testid="side-dock-layer">
+            <div className="dock-float" data-testid="side-dock">
             {/* v0.20.0：待办面板（todo_write 链投影——最新调用全量覆写即真值；开关 ON 且链上有
                 待办时呈现；纯展示面不进模型上下文） */}
             {showTodoPanel && todoState && todoState.todos.length > 0 && (
@@ -3419,6 +3485,8 @@ export function App() {
                 )}
               </div>
             )}
+            </div>
+            </div>
             {/* 0.26.0 批 C（C3）：会话内查找条——域 = 全量事件（消息正文 + 工具参数与结果）；Enter / Shift+Enter = n / N */}
             {findOpen && (
               <div className="find-bar" data-testid="find-bar" role="search">
@@ -3470,11 +3538,14 @@ export function App() {
               )}
               {/* 0.25.0 批 B：消息流迁 ChatStream（Markdown 气泡 / 工具卡语义 / 分组 / 新内容分隔线 / 流式尾）；
                   秒表经 ChatTickContext——500ms 计时只进秒表组件，不重渲回合段 */}
+              {/* 0.28：ChatStream key = 会话 id——切会话整棵聊天流重挂（工具组展开 / 思考块等逐行 UI 态按 seq 做键，
+                  不同会话同 seq 的组会复用实例继承状态：S-prod 展开 g7 后切到 S-sentinel 其 g7 也是展开的） */}
               <ChatTickContext.Provider value={nowTick}>
                 <RunProgressContext.Provider value={runProgressLive}>
-                <ChatStream rows={flowRows} dividerIndex={dividerIndex} stream={stream} showThinking={showThinking} actions={streamActions} pendingAuthz={pendingAuthz} focus={focus} />
+                <ChatStream rows={flowRows} key={openId ?? ''} dividerIndex={dividerIndex} stream={stream} showThinking={showThinking} actions={streamActions} pendingAuthz={pendingAuthz} focus={focus} />
                 </RunProgressContext.Provider>
               </ChatTickContext.Provider>
+            </div>
             </div>
             {!follow.pinned && (
               <button className="jump-latest" data-testid="scroll-to-latest" onClick={jumpToLatest} title="回到链头并恢复自动跟随">
@@ -3775,12 +3846,30 @@ export function App() {
                       {allOptions.length === 0 && <div className="empty">无匹配模型</div>}
                       <div className="mm-sec" style={{ borderTop: '1px solid var(--line, #2a2f3a)', marginTop: 6, paddingTop: 8 }}>思考程度（reasoning_effort，关 = 不下发）</div>
                       <div className="mm-row">
-                        {(['off', 'low', 'medium', 'high'] as const).map((e) => (
-                          <button key={e} className={'btn' + (sessionReasoning === e ? ' primary' : '')} onClick={() => void switchReasoning(e)}>
-                            {e === 'off' ? '关' : e}
-                          </button>
-                        ))}
+                        {(['off', 'low', 'medium', 'high'] as const).map((e) => {
+                          // 思考档位护栏：被拦的档 disabled + tooltip 指路（anthropic 才有数值面；其余 adapter 无条目）
+                          const level = e === 'off' ? undefined : reasoningLimits?.levels.find((l) => l.effort === e)
+                          return (
+                            <button
+                              key={e}
+                              className={'btn' + (sessionReasoning === e ? ' primary' : '')}
+                              disabled={level ? !level.ok : false}
+                              title={level ? (level.ok ? `budget_tokens ${level.budgetTokens} · max_tokens ${level.maxTokens ?? '不下发'}` : level.reason) : undefined}
+                              onClick={() => void switchReasoning(e)}
+                            >
+                              {e === 'off' ? '关' : e}
+                            </button>
+                          )
+                        })}
                       </div>
+                      {reasoningLimits?.adapterId === 'anthropic' && (
+                        <div className="mm-default">
+                          {reasoningLimits.configuredMaxTokens !== null
+                            ? `max_tokens ${reasoningLimits.configuredMaxTokens}（car.config llm.maxTokens 显式——各档原样下发）`
+                            : `max_tokens 缺省随档：${reasoningLimits.levels.map((l) => `${l.effort} ${l.maxTokens}`).join(' · ')}（car.config llm.maxTokens 键缺席；low 档为内核缺省）`}
+                        </div>
+                      )}
+                      {blockedHint(reasoningLimits) && <div className="mm-default">{blockedHint(reasoningLimits)}</div>}
                       <div className="mm-sec">上下文窗口声明（D-C5：无值不显示百分比）</div>
                       <div className="mm-row">
                         {(
@@ -3797,7 +3886,7 @@ export function App() {
                             className={'btn' + (windowSel === v ? ' primary' : '')}
                             onClick={() => {
                               setWindowSel(v as number | null)
-                              if (selected && openId && sessionModel) void window.car.setSessionModel(selected.id, openId, sessionModel, v as number | undefined, sessionReasoning ?? undefined)
+                              if (selected && openId && sessionModel) void window.car.setSessionModel(selected.id, openId, sessionModel, v as number | undefined, reasoningCarry())
                               if (v != null) setContextWindow(v as number)
                             }}
                           >
@@ -3828,6 +3917,31 @@ export function App() {
               </div>
             </div>
           </section>
+          {/* 0.28 会话产出区：右侧多块展示（文件条 = 本会话 fs_write 落盘的文件；点开一块一块看） */}
+          {producedOpen && (
+            <ProducedPane
+              workspaceId={selected.id}
+              sessionId={openId}
+              files={generatedFiles}
+              blocks={producedBlocks}
+              activePath={producedActive}
+              onActivate={(p) => {
+                setProducedBlocks((prev) => (prev.includes(p) ? prev : [...prev, p]))
+                setProducedActive(p)
+              }}
+              onRemove={(p) => {
+                const next = producedBlocks.filter((x) => x !== p)
+                setProducedBlocks(next)
+                if (producedActive === p) setProducedActive(next[next.length - 1] ?? null)
+              }}
+              onRemoveAll={() => {
+                setProducedBlocks([])
+                setProducedActive(null)
+              }}
+              onClose={() => setProducedOpen(false)}
+            />
+          )}
+          </div>
         ) : (
           <section className="card">
             <h2>会话主旅程</h2>

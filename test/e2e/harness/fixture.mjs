@@ -63,6 +63,23 @@ function buildChain(dir, sid, title, o) {
       log.append('plugin', 'toolResult', id, { id: cBash, result: { ok: true, taskId: 'bash_dock_1', state: 'running', note: '后台任务已启动（bash/start 落链）' } })
       log.append('runtime', 'system', id, { type: 'bash/start', taskId: 'bash_dock_1', command: 'npm run e2e' })
       log.append('runtime', 'system', id, { type: 'bash/exit', taskId: 'bash_dock_1', exitCode: 0 })
+    } else if (o.produced) {
+      // 会话产出夹具：fs_write 成功 4 个（含草稿类路径）+ 失败 1 + 写后删 1（产出区文件条 / 多块展示断言用；
+      // 文件实体在 prepareEnv 里落盘——file:preview 读工作区真文件）
+      const files = t === 1
+        ? [['docs/summary.md', 'PROD-MD'], ['out/report.csv', 'PROD-CSV']]
+        : [['.tmp_scratch.py', 'PROD-PY'], ['out/notes.txt', 'PROD-DEL'], ['docs/fail.md', 'PROD-FAIL']]
+      for (const [p, tag] of files) {
+        const cid = `call_${t}_${tag}`
+        log.append('model', 'toolCall', id, { id: cid, tool: 'fs_write', args: { path: p } })
+        if (tag === 'PROD-FAIL') log.append('plugin', 'toolResult', id, { id: cid, result: { ok: false, error: 'ENOSPC: no space left on device' } })
+        else log.append('plugin', 'toolResult', id, { id: cid, result: { ok: true, path: p, bytes: 128 + t, sha256: createHash('sha256').update(tag).digest('hex') } })
+      }
+      if (t === 2) {
+        const cDel = 'call_2_del'
+        log.append('model', 'toolCall', id, { id: cDel, tool: 'fs_delete', args: { path: 'out/notes.txt' } })
+        log.append('plugin', 'toolResult', id, { id: cDel, result: { ok: true, path: 'out/notes.txt', deletedSha256: 'x', deletedBytes: 10 } })
+      }
     } else {
       const cidA = `call_${t}_a`
       log.append('model', 'toolCall', id, { id: cidA, tool: 'fs_read', args: { path: `src/mod${t}.ts` } })
@@ -111,6 +128,12 @@ export function prepareEnv({ envDir, mockBaseUrl }) {
   // 拖拽 / 粘贴夹具（附件必须落在工作区内）
   writeFileSync(join(ws, 'drop-a.txt'), 'DROP-A：全文注入夹具（文本类 ≤200KB）。\n'.repeat(6), 'utf8')
   writeFileSync(join(ws, 'drop-big.bin'), Buffer.alloc(300 * 1024, 7))
+  // 会话产出夹具文件（S-prod 的 fs_write 落盘实体——产出区预览读这些真文件：md 渲染 / CSV 表格 / 等宽原文）
+  mkdirSync(join(ws, 'docs'), { recursive: true })
+  mkdirSync(join(ws, 'out'), { recursive: true })
+  writeFileSync(join(ws, 'docs', 'summary.md'), '# 产出小结\n\n## 要点\n\n- 读取了 3 个模块\n- 核对了导出面\n\n| 列 A | 列 B |\n|---|---|\n| 1 | ok |\n', 'utf8')
+  writeFileSync(join(ws, 'out', 'report.csv'), 'date,amount\n2026-01-01,100\n2026-01-02,200\n', 'utf8')
+  writeFileSync(join(ws, '.tmp_scratch.py'), 'print("scratch")\n', 'utf8')
 
   const info = (p) => {
     const abs = resolve(p)
@@ -159,6 +182,13 @@ export function prepareEnv({ envDir, mockBaseUrl }) {
       tag: 'DOCK',
       userText: (t) => `DOCK-Q${t}：布局走查`,
       dock: true,
+    }),
+    // 会话产出会话：2 回合 fs_write（成功 4 个含草稿类路径 + 失败 1 + 写后删 1——产出区文件条 / 多块展示断言用）
+    prod: buildChain(ws, 'S-prod', '产出走查会话', {
+      turns: 2,
+      tag: 'PROD',
+      userText: (t) => `PROD-Q${t}：产出走查`,
+      produced: true,
     }),
   }
   return out

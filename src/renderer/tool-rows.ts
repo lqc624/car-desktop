@@ -73,6 +73,16 @@ export function toolArgSummary(tool: string, args: unknown): ArgSummary {
     const id = obj?.['id']
     return { kind: 'task', text: typeof id === 'string' ? id : '?', badge: tool === 'subagent_join' ? '汇合' : '终止' }
   }
+  // 2026-12-20 长任务实战缺口二·三：bash_output（后台任务输出回读）/ subagent_read（子链文本分页回读）
+  if (tool === 'bash_output') {
+    const id = obj?.['taskId']
+    return { kind: 'task', text: typeof id === 'string' ? id : '?', badge: '回读' }
+  }
+  if (tool === 'subagent_read') {
+    const id = obj?.['id']
+    const offset = obj?.['offsetChars']
+    return { kind: 'task', text: typeof id === 'string' ? id : '?', badge: typeof offset === 'number' && offset > 0 ? `读链@${offset}` : '读链' }
+  }
   if (tool === 'browser_open') {
     const url = obj?.['url']
     const host = typeof url === 'string' ? hostOf(url) : null
@@ -112,10 +122,12 @@ const VERBS: Array<[RegExp, VerbForms]> = [
   [/^fs_write$/, { run: '写入中', done: '已写入', noun: '写入' }],
   [/^fs_delete$/, { run: '删除中', done: '已删除', noun: '删除' }],
   [/^bash_run$/, { run: '执行中', done: '已启动', noun: '执行' }],
+  [/^bash_output$/, { run: '回读输出中', done: '已回读输出', noun: '输出回读' }],
   [/^run_code$/, { run: '执行中', done: '已执行', noun: '执行' }],
   [/^subagent_spawn$/, { run: '派生中', done: '已派生', noun: '派生' }],
   [/^subagent_join$/, { run: '等待汇合', done: '已汇合', noun: '汇合' }],
   [/^subagent_kill$/, { run: '终止中', done: '已终止', noun: '终止' }],
+  [/^subagent_read$/, { run: '读取子链中', done: '已读子链', noun: '子链读取' }],
   [/^todo_write$/, { run: '更新待办中', done: '待办已更新', noun: '待办更新' }],
   [/^ask_user$/, { run: '等待作答', done: '已作答', noun: '提问' }],
   [/^browser_open$/, { run: '打开中', done: '已打开', noun: '打开' }],

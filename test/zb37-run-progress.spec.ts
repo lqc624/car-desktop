@@ -422,10 +422,13 @@ test('zb37-12 静态门：投影与渲染接线（buildChatItems 三处分支 / 
   assert.match(app, /data-testid="activity-stop"/, '单个工具超时 → 可停止入口')
   assert.match(app, /\{runActivity\.stoppable && \([\s\S]{0,400}?void stop\(\)/, '可停止走既有停止入口')
   assert.match(app, /\(busy \|\| taskRows\.length > 0 \|\| runProgress != null\) && \(/, '两轮之间面板仍在')
-  assert.match(app, /taskPanelOpen \?\? \(busy \|\| activeTaskCount > 0 \|\| runProgress != null\)/, '两轮之间自动展开态不翻回收起')
+  // 0.28（zb45）：展开态不再随忙态自动展开——走纯函数 taskPanelExpandedOf（手动点开 / always 的展开态跨回合保持；判据见 zb45-1）
+  assert.match(app, /const taskPanelExpanded = taskPanelExpandedOf\(taskPanelPolicy, taskPanelOpen\)/, '展开态 = 纯函数（手动开合 / 策略）')
   // 运行时进度经上下文进聊天流；实时值按快照引用 memo
   assert.match(app, /const runProgressLive = useMemo\(\(\) => \(\{ progress: runtime\?\.progress \?\? null, ts: runtime\?\.ts \?\? null \}\), \[runtime\]\)/)
   assert.match(app, /<RunProgressContext\.Provider value=\{runProgressLive\}>\s*\n\s*<ChatStream /, '上下文包住聊天流')
+  // 0.28：切会话重挂聊天流——逐行 UI 态（工具组展开 / 思考块等）以 seq 为键，不同会话同 seq 会复用实例继承状态
+  assert.match(app, /<ChatStream rows=\{flowRows\} key=\{openId \?\? ''\} /, 'key = 会话 id（跨会话不继承工具组展开态）')
   assert.match(stream, /const live = useContext\(RunProgressContext\)/)
   // 分组：Run 维度由 runTurnsOf 的映射供给
   assert.match(app, /groupToolRuns\(windowed, \{ enabled: groupTools, activeTurnId:[^\n]*runOf: \(turnId\) => runTurns\.get\(turnId\) \}\)/)

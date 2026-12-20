@@ -18,6 +18,10 @@ export async function run(ctx) {
   await api.clickText('发送', '.chat-input button')
   await waitFor(api, `[...document.querySelectorAll('.chat-scroll .msg.agent')].some((e) => (e.textContent || '').includes('AGENT-DONE'))`, 20000)
   await sleep(700)
+  // 0.28：待办面板缺省收起（浮动停靠坞的头）——先记缺省态，再点开核对明细
+  const todoDefaultClosed = await api.eval(`(() => { const t = document.querySelector('[data-testid="todo-panel"]'); return !!t && !t.querySelector('.sp-body') })()`)
+  await api.clickSel('[data-testid="todo-panel"] .sp-head')
+  await sleep(250)
   // CR-2 可读进度（设计 §6.11）：检查点行取代「自动续跑：… → T12」旧文案；续轮 user 事件 = 段内细分隔线（不出气泡）；
   // 多轮 Run 归一个视觉段（段头）；紧随续轮的 max-steps 收口不出失败块（断点改判）
   const dom = await api.eval(`(() => {
@@ -81,11 +85,12 @@ export async function run(ctx) {
     auto: dom.auto && scheduled.length === 1 && scheduled[0].payload.reason === 'max-steps',
     executed: normalDom.done && turns.length === 1 && turns[0].meta?.reason === 'completed',
     todo: dom.todoOpen && dom.todoRows >= 0,
+    todoDefaultClosed,
     thinking: dom.thinks >= 2 && dom.thinkOpen,
     bounded: scheduled.length === 0 && stopped.length === 0 && !dom.failed && dom.queueLeft === 0,
   }
   ledger.rec('AGENT-2B', '独立正常工具环完成且不额外续段（零 continuation）', checks.executed && checks.bounded, { dom, scheduled, stopped, turns: turns.map((e) => ({ turnId: e.turnId, reason: e.meta?.reason })) })
-  ledger.rec('AGENT-3', '待办面板默认展开（过程可见；具体行以链上最后一次 todo_write 为准）', checks.todo, { dom })
+  ledger.rec('AGENT-3', '待办面板缺省收起（0.28 浮动停靠坞的头）；点开可见过程（具体行以链上最后一次 todo_write 为准）', checks.todo && checks.todoDefaultClosed === true, { dom })
   ledger.rec('AGENT-4', '思考原文块默认展开，执行过程不只显示一问一答', checks.thinking, { dom })
   ledger.rec('AGENT-5', '自动续跑有界：完成即停，无 stopped / 遗留待执行', checks.bounded, { dom, stopped })
 

@@ -35,7 +35,7 @@ export interface ViewerTarget {
 
 const baseName = (p: string): string => p.split(/[\\/]/).pop() || p
 
-function PreviewBody({ data, path }: { data: FilePreviewResultDTO; path: string }): ReactElement {
+export function PreviewBody({ data, path }: { data: FilePreviewResultDTO; path: string }): ReactElement {
   if (data.kind === 'image' && data.dataUrl) {
     return (
       <div>

@@ -38,6 +38,11 @@ export const BASH_MAX_CONCURRENT = 4
 export const BASH_GLOBAL_MAX_CONCURRENT = 16
 export const BASH_COMMAND_MAX_CHARS = 2000
 export const BASH_OUTPUT_CAP = 512 * 1024
+/** bash_output 回读面（2026-12-20 长任务实战缺口三）：尾部窗口缺省 / 上限（字符）与运行中等待缺省 / 上限（ms） */
+export const BASH_OUTPUT_TAIL_CHARS = 4000
+export const BASH_OUTPUT_TAIL_MAX_CHARS = 12_000
+export const BASH_OUTPUT_WAIT_MS = 2000
+export const BASH_OUTPUT_WAIT_MAX_MS = 10_000
 /** L-1：后台任务最长存活时间（0 = 不限）——无界存活 = 孤儿进程面 */
 export const BASH_TASK_MAX_LIFETIME_MS = 30 * 60_000
 
@@ -190,9 +195,12 @@ export class BashTaskManager {
     return n
   }
 
-  /** 模型工具面：bash_run（declaredSideEffect='write'——M3 授权门 + 只读策略硬拒真值在 authorize） */
+  /**
+   * 模型工具面：bash_run（declaredSideEffect='write'——M3 授权门 + 只读策略硬拒真值在 authorize）
+   * + bash_output（declaredSideEffect='readonly'——输出尾部回读；授权门 ⓪⁼ 读面直判）。
+   */
   tools(): HostToolDef[] {
-    return [this.runTool()]
+    return [this.runTool(), this.outputTool()]
   }
 
   private runTool(): HostToolDef {
@@ -200,7 +208,8 @@ export class BashTaskManager {
       name: 'bash_run',
       declaredSideEffect: 'write',
       description:
-        '后台执行系统 shell 命令（Windows=cmd /d/s/c；posix=sh -c），立即返回任务 id 不阻塞——输出尾部可查、可停止。' +
+        '后台执行系统 shell 命令（Windows=cmd /d/s/c；posix=sh -c），立即返回任务 id 不阻塞。' +
+        '命令输出不随本工具返回——须用 bash_output 按 taskId 取回尾部与退出码（短命令启动后直接调用即可，它会等待至多数秒）。' +
         'Windows 环境 = cmd.exe：用 dir/where/type/copy 等 cmd 语法（无 ls/grep/cat 等 Unix 命令——调用会报错）；' +
         '输出编码自动嗅探（utf8/GBK）。参数：command（命令行）、cwd?（工作目录，必须在工作区内，缺省 = 工作区根）。' +
         '启动/退出/停止均落审计链。',
@@ -333,7 +342,78 @@ export class BashTaskManager {
       // C7（AD-2）：自然退出接回回调（stopped 不触发——用户终止是显式动作，无「等待语义」待闭合）
       if (!entry.stopped) this.deps.onTaskComplete?.({ taskId, exitCode: entry.exitCode, outputBytes: entry.outputBytes })
     })
-    return { ok: true, taskId, state: 'running', note: '后台任务已启动（bash/start 落链）——用输出查询看尾部、停止可终止' }
+    return { ok: true, taskId, state: 'running', note: '后台任务已启动（bash/start 落链）——输出不随本结果返回，请用 bash_output 读取尾部与退出码' }
+  }
+
+  /**
+   * bash_output（2026-12-20 长任务实战缺口三）：bash_run 只回任务 id，模型无从回读输出 = 盲跑（实测
+   * 发完命令即按「应该成功了」继续）。读面 = output() 同口径（过 redact）；尾部窗口有界（缺省
+   * BASH_OUTPUT_TAIL_CHARS、上限 BASH_OUTPUT_TAIL_MAX_CHARS）；任务仍在运行时**有界等待**（缺省
+   * BASH_OUTPUT_WAIT_MS、上限 BASH_OUTPUT_WAIT_MAX_MS）——短命令一次调用即拿到结果，长任务返回
+   * running=true 与当前尾部。输出内容不另落叙事（toolResult 即模型可见面——fs_read 同口径）。
+   */
+  private outputTool(): HostToolDef {
+    return {
+      name: 'bash_output',
+      declaredSideEffect: 'readonly',
+      description:
+        '读取后台任务（bash_run 返回的 taskId）的输出尾部与状态：running / exitCode / durationMs / tail。' +
+        '任务仍在运行时最多等待 waitMs 再返回——长任务会返回 running=true 与当前尾部，需要最终结果请稍后再查，不要连续空转轮询。' +
+        '参数：taskId（必填）、maxChars?（尾部字符数，缺省 4000、上限 12000）、waitMs?（缺省 2000、上限 10000）。',
+      parameters: {
+        type: 'object',
+        properties: {
+          taskId: { type: 'string', description: 'bash_run 返回的任务 id' },
+          maxChars: { type: 'integer', description: '可选：返回的尾部字符数（缺省 4000，上限 12000）' },
+          waitMs: { type: 'integer', description: '可选：任务仍在运行时最多等待的毫秒数（缺省 2000，上限 10000；0 = 不等待）' },
+        },
+        required: ['taskId'],
+      },
+      run: async (args) => {
+        const a = (args ?? {}) as Record<string, unknown>
+        const taskId = typeof a['taskId'] === 'string' ? a['taskId'] : ''
+        if (!taskId) throw new Error('CAR-E-DESKTOP: bash_output 缺少 taskId')
+        // 缺省回退；非法值回缺省（禁 fail-open 到无界）；数值字符串容忍（模型偶发 "4000" 形态）
+        const pick = (v: unknown, fallback: number, max: number, min: number): number => {
+          const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() !== '' ? Number(v) : NaN
+          return Number.isFinite(n) ? Math.min(max, Math.max(min, Math.floor(n))) : fallback
+        }
+        const maxChars = pick(a['maxChars'], BASH_OUTPUT_TAIL_CHARS, BASH_OUTPUT_TAIL_MAX_CHARS, 1)
+        const waitMs = pick(a['waitMs'], BASH_OUTPUT_WAIT_MS, BASH_OUTPUT_WAIT_MAX_MS, 0)
+        let r = this.output(taskId)
+        const entry = this.tasks.get(taskId)!
+        const waitedFrom = Date.now()
+        // 等待期只看 finished 标记（不重复做整缓冲 redact——512KB × 每 100ms 的无谓开销）
+        while (!entry.finished) {
+          const left = waitedFrom + waitMs - Date.now()
+          if (left <= 0) break
+          await new Promise<void>((resolve) => setTimeout(resolve, Math.min(100, left)))
+        }
+        if (entry.finished || Date.now() - waitedFrom > 0) r = this.output(taskId)
+        const tail = r.tail.length > maxChars ? r.tail.slice(-maxChars) : r.tail
+        return {
+          ok: true,
+          taskId,
+          running: r.running,
+          exitCode: r.exitCode,
+          durationMs: r.durationMs,
+          tail,
+          /** 尾部窗口之外还有输出（本次未返回） */
+          tailTruncated: r.tail.length > maxChars,
+          /** 输出总量超过环形缓冲上限（更早的输出已丢弃） */
+          truncated: r.truncated,
+          outputBytes: r.outputBytes,
+          stopped: r.stopped,
+          note: r.stopped
+            ? '任务已被终止——以上为终止前的输出尾部'
+            : r.running
+              ? `任务仍在运行（已等待 ${Date.now() - waitedFrom}ms）——以上为当前输出尾部；需要最终结果请稍后再查，不要连续空转轮询`
+              : r.exitCode === 0
+                ? '任务已正常结束（exitCode 0）'
+                : `任务已结束但退出码非 0（exitCode ${r.exitCode ?? '信号'}）——按输出尾部判断原因`,
+        }
+      },
+    }
   }
 
   /** 输出尾部查询（读取面过 redact——K-FS-4；输出内容不落链，链上只有体量事实） */

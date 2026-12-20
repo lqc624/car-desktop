@@ -37,6 +37,8 @@ export interface ChatStreamActions {
   /** 复制到剪贴板；false = 不可用（调用方显式呈现，禁静默） */
   copyText: (text: string) => Promise<boolean>
   openFileViewer: (rawPath: string) => void
+  /** 0.28：会话产出文件（fs_write 卡片的路径）→ 右侧产出区的一个块 */
+  openProduced: (rawPath: string) => void
   openSubagentChain: (subagentId: string) => void
   openAudit: () => void
   /** 定位到授权卡（滚动 + 闪一下） */
@@ -194,7 +196,7 @@ function ToolCardBody({ card }: { card: ToolCard }): ReactElement {
             )}
             {summary.kind === 'path' &&
               (card.argsPath !== undefined ? (
-                <code className="file-path" title="点击打开文件查看器（fs_read 同管线预览 · 动作落链）" onClick={() => actions.openFileViewer(card.argsPath!)}>
+                <code className="file-path" title={card.tool === 'fs_write' ? '点击在右侧产出区查看这个文件（fs_read 同管线预览 · 动作落链）' : '点击打开文件查看器（fs_read 同管线预览 · 动作落链）'} onClick={() => (card.tool === 'fs_write' ? actions.openProduced : actions.openFileViewer)(card.argsPath!)}>
                   {summary.text}
                 </code>
               ) : (

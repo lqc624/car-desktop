@@ -1,0 +1,680 @@
+[
+  {
+    "id": "T01 子 Agent 不继承档",
+    "file": "src/host-core/service.ts",
+    "find": "currentReasoning: () => handle.requestReasoning(),\r\n              // 1.19.0：子链流式增量",
+    "replace": "currentReasoning: () => null,\r\n              // 1.19.0：子链流式增量",
+    "count": 1,
+    "specs": [
+      "zb44-summary-thinking-subagent.spec.ts"
+    ],
+    "pattern": "zb44-2 |zb44-5 |zb44-3 ",
+    "targets": [
+      "zb44-2 ",
+      "zb44-5 "
+    ],
+    "controls": [
+      "zb44-3 "
+    ],
+    "desc": "子 Agent 子链模型读请求级思考档"
+  },
+  {
+    "id": "T02 摘要调用点带回会话档",
+    "file": "src/host-core/service.ts",
+    "find": "        toolDefs: [],\r\n        // 摘要 / 旁路请求按模型默认设置走",
+    "replace": "        toolDefs: [],\r\n        currentReasoning: () => 'high',\r\n        // 摘要 / 旁路请求按模型默认设置走",
+    "count": 1,
+    "specs": [
+      "zb44-summary-thinking-subagent.spec.ts"
+    ],
+    "pattern": "zb44-1 |zb44-5 |zb44-2 ",
+    "targets": [
+      "zb44-1 ",
+      "zb44-5 "
+    ],
+    "controls": [
+      "zb44-2 "
+    ],
+    "desc": "检查点摘要调用点不带会话档（模型默认）"
+  },
+  {
+    "id": "T03 摘要调用点加显式关思考",
+    "file": "src/host-core/service.ts",
+    "find": "        toolDefs: [],\r\n        // 摘要 / 旁路请求按模型默认设置走",
+    "replace": "        toolDefs: [],\r\n        explicitReasoningOff: true,\r\n        // 摘要 / 旁路请求按模型默认设置走",
+    "count": 1,
+    "specs": [
+      "zb44-summary-thinking-subagent.spec.ts"
+    ],
+    "pattern": "zb44-5 |zb44-2 ",
+    "targets": [
+      "zb44-5 "
+    ],
+    "controls": [
+      "zb44-2 "
+    ],
+    "desc": "检查点摘要调用点不显式关思考（按模型默认）"
+  },
+  {
+    "id": "T04 无档回调当 high",
+    "file": "src/host-core/model.ts",
+    "find": "const r = opts.currentReasoning?.() ?? null",
+    "replace": "const r = opts.currentReasoning?.() ?? 'high'",
+    "count": 1,
+    "specs": [
+      "zb44-summary-thinking-subagent.spec.ts"
+    ],
+    "pattern": "zb44-3 |zb44-4 |zb44-2 ",
+    "targets": [
+      "zb44-3 ",
+      "zb44-4 "
+    ],
+    "controls": [
+      "zb44-2 "
+    ],
+    "desc": "无档 / off = 不下发（模型默认）"
+  },
+  {
+    "id": "T05 off 档也下发 reasoning",
+    "file": "src/host-core/model.ts",
+    "find": "...(r && r !== 'off' ? { reasoning: { effort: r } } : {}),",
+    "replace": "...(r ? { reasoning: { effort: r } } : {}),",
+    "count": 1,
+    "specs": [
+      "zb44-summary-thinking-subagent.spec.ts"
+    ],
+    "pattern": "zb44-5 |zb44-4 ",
+    "targets": [
+      "zb44-5 "
+    ],
+    "controls": [
+      "zb44-4 "
+    ],
+    "desc": "reasoning 透传只在带档时（off / 缺席 = 字节面零痕迹）"
+  },
+  {
+    "id": "D01 auto 缺省翻成展开",
+    "file": "src/renderer/panel-expand.ts",
+    "find": "return open ?? false",
+    "replace": "return open ?? true",
+    "count": 1,
+    "specs": [
+      "zb45-dock-float.spec.ts"
+    ],
+    "pattern": "zb45-1 ",
+    "targets": [
+      "zb45-1 "
+    ],
+    "controls": [],
+    "desc": "auto + 从未点过 = 收起"
+  },
+  {
+    "id": "D02 always 不恒开",
+    "file": "src/renderer/panel-expand.ts",
+    "find": "if (policy === 'always') return true",
+    "replace": "if (policy === 'always') return false",
+    "count": 1,
+    "specs": [
+      "zb45-dock-float.spec.ts"
+    ],
+    "pattern": "zb45-1 ",
+    "targets": [
+      "zb45-1 "
+    ],
+    "controls": [],
+    "desc": "always 恒开"
+  },
+  {
+    "id": "D03 collapsed 不恒收",
+    "file": "src/renderer/panel-expand.ts",
+    "find": "if (policy === 'collapsed') return false",
+    "replace": "if (policy === 'collapsed') return true",
+    "count": 1,
+    "specs": [
+      "zb45-dock-float.spec.ts"
+    ],
+    "pattern": "zb45-1 ",
+    "targets": [
+      "zb45-1 "
+    ],
+    "controls": [],
+    "desc": "collapsed 恒收"
+  },
+  {
+    "id": "D04 手动开合被忽略",
+    "file": "src/renderer/App.tsx",
+    "find": "const taskPanelExpanded = taskPanelExpandedOf(taskPanelPolicy, taskPanelOpen)",
+    "replace": "const taskPanelExpanded = taskPanelExpandedOf(taskPanelPolicy, null)",
+    "count": 1,
+    "specs": [
+      "zb45-dock-float.spec.ts"
+    ],
+    "pattern": "zb45-2 ",
+    "targets": [
+      "zb45-2 "
+    ],
+    "controls": [],
+    "desc": "auto 跟随用户开合（接棒 cr2 A10）"
+  },
+  {
+    "id": "D05 策略被写死 always",
+    "file": "src/renderer/App.tsx",
+    "find": "const taskPanelExpanded = taskPanelExpandedOf(taskPanelPolicy, taskPanelOpen)",
+    "replace": "const taskPanelExpanded = taskPanelExpandedOf('always', taskPanelOpen)",
+    "count": 1,
+    "specs": [
+      "zb45-dock-float.spec.ts"
+    ],
+    "pattern": "zb45-2 ",
+    "targets": [
+      "zb45-2 "
+    ],
+    "controls": [],
+    "desc": "展开态读端侧策略"
+  },
+  {
+    "id": "D06 待办缺省展开",
+    "file": "src/renderer/App.tsx",
+    "find": "const [todoOpen, setTodoOpen] = useState(false)",
+    "replace": "const [todoOpen, setTodoOpen] = useState(true)",
+    "count": 1,
+    "specs": [
+      "zb45-dock-float.spec.ts"
+    ],
+    "pattern": "zb45-2 ",
+    "targets": [
+      "zb45-2 "
+    ],
+    "controls": [],
+    "desc": "待办面板缺省收起"
+  },
+  {
+    "id": "D07 缺省策略文案失实",
+    "file": "src/renderer/App.tsx",
+    "find": "{ auto: '默认收起', always: '始终展开', collapsed: '始终收起' }",
+    "replace": "{ auto: '自动展开', always: '始终展开', collapsed: '始终收起' }",
+    "count": 1,
+    "specs": [
+      "zb45-dock-float.spec.ts"
+    ],
+    "pattern": "zb45-2 ",
+    "targets": [
+      "zb45-2 "
+    ],
+    "controls": [],
+    "desc": "缺省策略文案如实"
+  },
+  {
+    "id": "D08 浮层退回流内",
+    "file": "src/renderer/App.tsx",
+    "find": "<div className=\"dock-layer\" data-testid=\"side-dock-layer\">",
+    "replace": "<div className=\"dock-layer-inline\" data-testid=\"side-dock-layer\">",
+    "count": 1,
+    "specs": [
+      "zb45-dock-float.spec.ts"
+    ],
+    "pattern": "zb45-2 ",
+    "targets": [
+      "zb45-2 "
+    ],
+    "controls": [],
+    "desc": "浮层层级"
+  },
+  {
+    "id": "D09 浮块隐藏",
+    "file": "src/renderer/App.tsx",
+    "find": "<div className=\"dock-float\" data-testid=\"side-dock\">",
+    "replace": "<div className=\"dock-float\" data-testid=\"side-dock\" hidden>",
+    "count": 1,
+    "specs": [
+      "zb45-dock-float.spec.ts"
+    ],
+    "pattern": "zb45-2 ",
+    "targets": [
+      "zb45-2 "
+    ],
+    "controls": [],
+    "desc": "浮块可见"
+  },
+  {
+    "id": "D10 待办开合回调失效",
+    "file": "src/renderer/App.tsx",
+    "find": "onClick={() => setTodoOpen(!todoOpen)}",
+    "replace": "onClick={() => setTodoOpen(false)}",
+    "count": 1,
+    "specs": [
+      "zb45-dock-float.spec.ts"
+    ],
+    "pattern": "zb45-2 ",
+    "targets": [
+      "zb45-2 "
+    ],
+    "controls": [],
+    "desc": "待办面板头点击开合"
+  },
+  {
+    "id": "D11 状态开合回调失效",
+    "file": "src/renderer/App.tsx",
+    "find": "onClick={() => setTaskPanelOpen(!taskPanelExpanded)}",
+    "replace": "onClick={() => setTaskPanelOpen(false)}",
+    "count": 1,
+    "specs": [
+      "zb45-dock-float.spec.ts"
+    ],
+    "pattern": "zb45-2 ",
+    "targets": [
+      "zb45-2 "
+    ],
+    "controls": [],
+    "desc": "状态面板头点击开合"
+  },
+  {
+    "id": "D12 浮层不定位",
+    "file": "src/renderer/styles.css",
+    "find": ".dock-layer { position: absolute;",
+    "replace": ".dock-layer { position: static;",
+    "count": 1,
+    "specs": [
+      "zb45-dock-float.spec.ts"
+    ],
+    "pattern": "zb45-3 ",
+    "targets": [
+      "zb45-3 "
+    ],
+    "controls": [],
+    "desc": "浮层等大绝对定位"
+  },
+  {
+    "id": "D13 浮层拦点击",
+    "file": "src/renderer/styles.css",
+    "find": "padding: 6px 12px 6px 0; pointer-events: none; }",
+    "replace": "padding: 6px 12px 6px 0; pointer-events: auto; }",
+    "count": 1,
+    "specs": [
+      "zb45-dock-float.spec.ts"
+    ],
+    "pattern": "zb45-3 ",
+    "targets": [
+      "zb45-3 "
+    ],
+    "controls": [],
+    "desc": "层上空白处点击穿透"
+  },
+  {
+    "id": "D14 浮块不可点",
+    "file": "src/renderer/styles.css",
+    "find": ".dock-float { pointer-events: auto;",
+    "replace": ".dock-float { pointer-events: none;",
+    "count": 1,
+    "specs": [
+      "zb45-dock-float.spec.ts"
+    ],
+    "pattern": "zb45-3 ",
+    "targets": [
+      "zb45-3 "
+    ],
+    "controls": [],
+    "desc": "浮块可点"
+  },
+  {
+    "id": "D15 宽占一半",
+    "file": "src/renderer/styles.css",
+    "find": "width: calc((100% + 12px) / 3)",
+    "replace": "width: calc((100% + 12px) / 2)",
+    "count": 1,
+    "specs": [
+      "zb45-dock-float.spec.ts"
+    ],
+    "pattern": "zb45-3 ",
+    "targets": [
+      "zb45-3 "
+    ],
+    "controls": [],
+    "desc": "宽 = 会话窗口 1/3"
+  },
+  {
+    "id": "D16 浮块不限高",
+    "file": "src/renderer/styles.css",
+    "find": "min-width: 300px; max-width: 100%; max-height: 100%; overflow-y: auto;",
+    "replace": "min-width: 300px; max-width: 100%; max-height: none; overflow-y: visible;",
+    "count": 1,
+    "specs": [
+      "zb45-dock-float.spec.ts"
+    ],
+    "pattern": "zb45-3 ",
+    "targets": [
+      "zb45-3 "
+    ],
+    "controls": [],
+    "desc": "高不越过消息区、内部滚动"
+  },
+  {
+    "id": "D17 面板自带边框与外边距",
+    "file": "src/renderer/styles.css",
+    "find": ".dock-float .subagent-panel { margin: 0; border: none;",
+    "replace": ".dock-float .subagent-panel { margin: 8px 12px 0; border: 1px solid rgba(127, 127, 127, 0.25);",
+    "count": 1,
+    "specs": [
+      "zb45-dock-float.spec.ts"
+    ],
+    "pattern": "zb45-3 ",
+    "targets": [
+      "zb45-3 "
+    ],
+    "controls": [],
+    "desc": "面板是卡片内的段"
+  },
+  {
+    "id": "D19 浮块透明",
+    "file": "src/renderer/styles.css",
+    "find": "flex-direction: column; background: var(--panel, #fff); border: 1px solid rgba(127, 127, 127, 0.25); border-radius: 10px; box-shadow:",
+    "replace": "flex-direction: column; background: transparent; border: 1px solid rgba(127, 127, 127, 0.25); border-radius: 10px; box-shadow:",
+    "count": 1,
+    "specs": [
+      "zb45-dock-float.spec.ts"
+    ],
+    "pattern": "zb45-3 ",
+    "targets": [
+      "zb45-3 "
+    ],
+    "controls": [],
+    "desc": "浮块整张不透明卡片"
+  },
+  {
+    "id": "D18 空浮块占位",
+    "file": "src/renderer/styles.css",
+    "find": ".dock-float:empty { display: none; }",
+    "replace": ".dock-float:empty { display: flex; }",
+    "count": 1,
+    "specs": [
+      "zb45-dock-float.spec.ts"
+    ],
+    "pattern": "zb45-3 ",
+    "targets": [
+      "zb45-3 "
+    ],
+    "controls": [],
+    "desc": "没有面板时浮块不占位"
+  },
+  {
+    "id": "F01 删除不移出列表",
+    "file": "src/renderer/generated-files.ts",
+    "find": "      files.delete(key)\n      return",
+    "replace": "      void key\n      return",
+    "count": 1,
+    "specs": [
+      "zb46-generated-files.spec.ts"
+    ],
+    "pattern": "zb46-1 |zb46-2 |zb46-3 ",
+    "targets": [
+      "zb46-1 "
+    ],
+    "controls": [
+      "zb46-2 ",
+      "zb46-3 "
+    ],
+    "desc": "fs_delete 成功结果把文件移出列表"
+  },
+  {
+    "id": "F02 成功判据放宽到任意结果",
+    "file": "src/renderer/generated-files.ts",
+    "find": "const ok = p['error'] == null && result != null && typeof result === 'object' && (result as { ok?: unknown }).ok === true",
+    "replace": "const ok = result != null && typeof result === 'object'",
+    "count": 1,
+    "specs": [
+      "zb46-generated-files.spec.ts"
+    ],
+    "pattern": "zb46-1 |zb46-2 ",
+    "targets": [
+      "zb46-1 "
+    ],
+    "controls": [
+      "zb46-2 "
+    ],
+    "desc": "失败 / 被拒的结果不算生成事实"
+  },
+  {
+    "id": "F03 覆写不累计次数",
+    "file": "src/renderer/generated-files.ts",
+    "find": "writes: prev.writes + 1,",
+    "replace": "writes: prev.writes,",
+    "count": 1,
+    "specs": [
+      "zb46-generated-files.spec.ts"
+    ],
+    "pattern": "zb46-1 ",
+    "targets": [
+      "zb46-1 "
+    ],
+    "controls": [],
+    "desc": "覆写累计写出次数"
+  },
+  {
+    "id": "F04 首次 seq 丢失",
+    "file": "src/renderer/generated-files.ts",
+    "find": "firstSeq: seq,",
+    "replace": "firstSeq: 0,",
+    "count": 1,
+    "specs": [
+      "zb46-generated-files.spec.ts"
+    ],
+    "pattern": "zb46-1 |zb46-4 ",
+    "targets": [
+      "zb46-1 "
+    ],
+    "controls": [
+      "zb46-4 "
+    ],
+    "desc": "首次写出 seq 记入条目（投影序 / 展示序的键）"
+  },
+  {
+    "id": "F05 展示序不排草稿",
+    "file": "src/renderer/generated-files.ts",
+    "find": "Number(a.draft) - Number(b.draft) || a.firstSeq - b.firstSeq",
+    "replace": "a.firstSeq - b.firstSeq",
+    "count": 1,
+    "specs": [
+      "zb46-generated-files.spec.ts"
+    ],
+    "pattern": "zb46-2 ",
+    "targets": [
+      "zb46-2 "
+    ],
+    "controls": [],
+    "desc": "展示序正式在前、草稿在后"
+  },
+  {
+    "id": "F06 草稿标注恒假",
+    "file": "src/renderer/generated-files.ts",
+    "find": "draft: isDraftPath(rawPath),",
+    "replace": "draft: false,",
+    "count": 1,
+    "specs": [
+      "zb46-generated-files.spec.ts"
+    ],
+    "pattern": "zb46-2 |zb46-3 ",
+    "targets": [
+      "zb46-2 "
+    ],
+    "controls": [
+      "zb46-3 "
+    ],
+    "desc": "草稿类路径标注"
+  },
+  {
+    "id": "F07 草稿词法失效",
+    "file": "src/shared/draft-path.ts",
+    "find": "return /^(\\.tmp|tmp[._-]|~)/.test(base) || /\\.(tmp|temp|bak|swp|swo|orig|rej)$/.test(base) || /~$/.test(base)",
+    "replace": "return false",
+    "count": 1,
+    "specs": [
+      "zb46-generated-files.spec.ts"
+    ],
+    "pattern": "zb46-2 ",
+    "targets": [
+      "zb46-2 "
+    ],
+    "controls": [],
+    "desc": "草稿词法表（shared 单一事实源）"
+  },
+  {
+    "id": "F08 卡片路径不分流",
+    "file": "src/renderer/ChatStream.tsx",
+    "find": "(card.tool === 'fs_write' ? actions.openProduced : actions.openFileViewer)(card.argsPath!)",
+    "replace": "actions.openFileViewer(card.argsPath!)",
+    "count": 1,
+    "specs": [
+      "zb46-generated-files.spec.ts"
+    ],
+    "pattern": "zb46-4 ",
+    "targets": [
+      "zb46-4 "
+    ],
+    "controls": [],
+    "desc": "fs_write 卡片路径 → 产出区块（其余 → 查看器）"
+  },
+  {
+    "id": "F09 入口无条件显示",
+    "file": "src/renderer/App.tsx",
+    "find": "{generatedFiles.length > 0 && (",
+    "replace": "{generatedFiles.length >= 0 && (",
+    "count": 1,
+    "specs": [
+      "zb46-generated-files.spec.ts"
+    ],
+    "pattern": "zb46-4 ",
+    "targets": [
+      "zb46-4 "
+    ],
+    "controls": [],
+    "desc": "顶栏入口只在有生成文件时出现"
+  },
+  {
+    "id": "F10 开块不开区",
+    "file": "src/renderer/App.tsx",
+    "find": "    setProducedActive(p)\n    setProducedOpen(true)\n  }",
+    "replace": "    setProducedActive(p)\n    setProducedOpen(false)\n  }",
+    "count": 1,
+    "specs": [
+      "zb46-generated-files.spec.ts"
+    ],
+    "pattern": "zb46-4 ",
+    "targets": [
+      "zb46-4 "
+    ],
+    "controls": [],
+    "desc": "卡片 / 入口开块时打开产出区"
+  },
+  {
+    "id": "F11 多块退成单块",
+    "file": "src/renderer/App.tsx",
+    "find": "    setProducedBlocks((prev) => (prev.includes(p) ? prev : [...prev, p]))\n    setProducedActive(p)\n    setProducedOpen(true)",
+    "replace": "    setProducedBlocks([p])\n    setProducedActive(p)\n    setProducedOpen(true)",
+    "count": 1,
+    "specs": [
+      "zb46-generated-files.spec.ts"
+    ],
+    "pattern": "zb46-4 ",
+    "targets": [
+      "zb46-4 "
+    ],
+    "controls": [],
+    "desc": "开块追加不覆盖（多块并存）"
+  },
+  {
+    "id": "F12 非活动块也上报",
+    "file": "src/renderer/ProducedPane.tsx",
+    "find": "    if (!active) return\n    reportNow(true)",
+    "replace": "    if (false) return\n    reportNow(true)",
+    "count": 1,
+    "specs": [
+      "zb46-generated-files.spec.ts"
+    ],
+    "pattern": "zb46-4 ",
+    "targets": [
+      "zb46-4 "
+    ],
+    "controls": [],
+    "desc": "Z-7：只有活动块上报视图"
+  },
+  {
+    "id": "F13 预览不读工作区文件",
+    "file": "src/renderer/ProducedPane.tsx",
+    "find": ".filePreview(workspaceId, sessionId, path)",
+    "replace": ".filePreview(workspaceId, sessionId, '')",
+    "count": 1,
+    "specs": [
+      "zb46-generated-files.spec.ts"
+    ],
+    "pattern": "zb46-4 ",
+    "targets": [
+      "zb46-4 "
+    ],
+    "controls": [],
+    "desc": "读取 = file:preview 按真实路径"
+  },
+  {
+    "id": "F14 会话列不可缩",
+    "file": "src/renderer/styles.css",
+    "find": ".chat-row > .chat { flex: 1 1 0; min-width: 0; }",
+    "replace": ".chat-row > .chat { flex: 1 1 0; min-width: 320px; }",
+    "count": 1,
+    "specs": [
+      "zb46-generated-files.spec.ts"
+    ],
+    "pattern": "zb46-5 ",
+    "targets": [
+      "zb46-5 "
+    ],
+    "controls": [],
+    "desc": "产出区打开时会话列可收缩、不横向溢出"
+  },
+  {
+    "id": "F15 右栏不限宽",
+    "file": "src/renderer/styles.css",
+    "find": ".produced-pane { flex: 0 0 42%;",
+    "replace": ".produced-pane { flex: 1 1 0;",
+    "count": 1,
+    "specs": [
+      "zb46-generated-files.spec.ts"
+    ],
+    "pattern": "zb46-5 ",
+    "targets": [
+      "zb46-5 "
+    ],
+    "controls": [],
+    "desc": "右栏占行宽 42%"
+  },
+  {
+    "id": "F16 单块预览体不限高",
+    "file": "src/renderer/styles.css",
+    "find": ".pp-bbody { padding: 10px 12px; max-height: 46vh; overflow: auto;",
+    "replace": ".pp-bbody { padding: 10px 12px; max-height: none; overflow: visible;",
+    "count": 1,
+    "specs": [
+      "zb46-generated-files.spec.ts"
+    ],
+    "pattern": "zb46-5 ",
+    "targets": [
+      "zb46-5 "
+    ],
+    "controls": [],
+    "desc": "多块并存时单块限高、各自滚动"
+  },
+  {
+    "id": "F17 切会话不重挂聊天流",
+    "file": "src/renderer/App.tsx",
+    "find": "rows={flowRows} key={openId ?? ''} dividerIndex",
+    "replace": "rows={flowRows} dividerIndex",
+    "count": 1,
+    "specs": [
+      "zb37-run-progress.spec.ts"
+    ],
+    "pattern": "zb37-12 ",
+    "targets": [
+      "zb37-12 "
+    ],
+    "controls": [],
+    "desc": "ChatStream key = 会话 id（逐行 UI 态不跨会话继承）"
+  }
+]

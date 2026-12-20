@@ -14,10 +14,9 @@ export async function run(ctx) {
   await waitFor(api, `!!document.querySelector('.chat-input textarea') && !!document.querySelector('[data-testid="todo-panel"]')`, 10000)
   await sleep(500)
 
-  // ── LAYOUT-1：自主 Agent 主面默认展开待办；用户可收起成一行胶囊头，再点开恢复明细 ──
-  await api.clickSel('[data-testid="todo-panel"] .sp-head')
+  // ── LAYOUT-1（0.28）：待办面板缺省收起（浮层头一行：完成数 / 进行中可见）；点开 → 3 行明细 + 说明；再点收起 ──
   await sleep(250)
-  const todoClosed = await api.eval(`(() => {
+  const todoDefault = await api.eval(`(() => {
     const p = document.querySelector('[data-testid="todo-panel"]')
     const head = p?.querySelector('.sp-head')
     return {
@@ -40,7 +39,7 @@ export async function run(ctx) {
   await sleep(200)
   const todoReclosed = await api.eval(`(() => { const p = document.querySelector('[data-testid="todo-panel"]'); return { body: !!p.querySelector('.sp-body'), h: Math.round(p.getBoundingClientRect().height) } })()`)
 
-  // ── LAYOUT-2：状态面板默认收起（一行头，说明隐藏）；点开 → 1 条任务行 + 说明；再点收起 ──
+  // ── LAYOUT-2：状态面板缺省收起（一行头，说明隐藏）；点开 → 1 条任务行 + 说明；再点收起 ──
   const statusClosed = await api.eval(`(() => {
     const p = document.querySelector('[data-testid="task-panel"]')
     if (!p) return null
@@ -59,6 +58,49 @@ export async function run(ctx) {
   await api.clickSel('[data-testid="task-panel"] .sp-head')
   await sleep(200)
   const statusReclosed = await api.eval(`(() => { const p = document.querySelector('[data-testid="task-panel"]'); return { rows: p.querySelectorAll('.sp-row').length, foot: !!p.querySelector('.sp-foot'), h: Math.round(p.getBoundingClientRect().height) } })()`)
+
+  // ── LAYOUT-8（0.28）：浮动停靠坞几何——浮层等大盖在消息区、右贴边、宽 = 会话窗口 1/3、不盖输入卡、空白处点击穿透；
+  //    两面板都展开时仍不越过消息区；面板底不透明 ──
+  await api.clickSel('[data-testid="todo-panel"] .sp-head')
+  await api.clickSel('[data-testid="task-panel"] .sp-head')
+  await sleep(350)
+  const dock = await api.eval(`(() => {
+    const chat = document.querySelector('.chat').getBoundingClientRect()
+    const body = document.querySelector('.chat-body').getBoundingClientRect()
+    const layer = document.querySelector('[data-testid="side-dock-layer"]')
+    const fl = document.querySelector('[data-testid="side-dock"]')
+    const fr = fl.getBoundingClientRect()
+    const lr = layer.getBoundingClientRect()
+    const input = document.querySelector('.chat-input').getBoundingClientRect()
+    const cs = getComputedStyle(fl)
+    const todoEl = document.querySelector('[data-testid="todo-panel"]')
+    const taskEl = document.querySelector('[data-testid="task-panel"]')
+    // 浮层左侧空白处（消息区）取点：命中元素不得在浮层内（层不拦点击）
+    const probe = document.elementFromPoint(lr.left + 40, lr.top + 30)
+    const inside = (el, x, y) => { const r = el.getBoundingClientRect(); return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom }
+    const through = inside(layer, lr.left + 40, lr.top + 30) && !layer.contains(probe)
+    return {
+      chatW: Math.round(chat.width), floatW: Math.round(fr.width), floatH: Math.round(fr.height),
+      ratio: Number((fr.width / chat.width).toFixed(4)),
+      rightGap: Math.round((chat.right - fr.right) * 10) / 10,
+      topInset: Math.round((fr.top - body.top) * 10) / 10,
+      layerEqualsBody: Math.abs(lr.height - body.height) <= 1 && Math.abs(lr.width - body.width) <= 1 && Math.abs(lr.top - body.top) <= 1,
+      layerPosition: getComputedStyle(layer).position, layerPointer: getComputedStyle(layer).pointerEvents, floatPointer: cs.pointerEvents,
+      bottomAboveInput: fr.bottom <= input.top + 0.5,
+      floatOverflowY: cs.overflowY,
+      maxHeightPx: parseFloat(cs.maxHeight), layerInnerH: lr.height - 12,
+      panelsInside: !!todoEl && !!taskEl && fl.contains(todoEl) && fl.contains(taskEl),
+      bothOpen: !!todoEl?.querySelector('.sp-body') && !!taskEl?.querySelector('.sp-body'),
+      floatBg: cs.backgroundColor,
+      through,
+    }
+  })()`)
+  await shot('layout-dock-both-open')
+  await api.clickSel('[data-testid="todo-panel"] .sp-head')
+  await api.clickSel('[data-testid="task-panel"] .sp-head')
+  await sleep(250)
+  const dockClosedH = await api.eval(`Math.round(document.querySelector('[data-testid="side-dock"]').getBoundingClientRect().height)`)
+  await shot('layout-dock-closed')
 
   // ── LAYOUT-3：输入卡两行布局（textarea 满宽 ≥88%；工具条分左右组；无横向溢出；分叉/谱系在顶栏） ──
   const layout = await api.eval(`(() => {
@@ -179,16 +221,18 @@ export async function run(ctx) {
   await shot('layout-sidebar')
 
   const checks = {
-    todo: !!todoClosed && todoClosed.h <= 44 && todoClosed.body === false && todoClosed.rows === 0 && todoClosed.foot === false && todoClosed.head.includes('待办') && todoClosed.head.includes('完成') && todoClosed.head.includes('进行中') && todoOpen.body === true && todoOpen.rows === 3 && todoOpen.foot === true && todoOpen.h > todoClosed.h && todoReclosed.body === false,
-    status: !!statusClosed && statusClosed.h <= 44 && statusClosed.rows === 0 && statusClosed.foot === false && statusClosed.head.includes('状态') && statusClosed.head.includes('项记录') && statusOpen.rows === 1 && statusOpen.foot === true && statusClosed.h > 0 && statusOpen.h > statusClosed.h && statusReclosed.rows === 0 && statusReclosed.foot === false,
+    todo: !!todoDefault && todoDefault.body === false && todoDefault.rows === 0 && todoDefault.foot === false && todoDefault.head.includes('待办') && todoDefault.head.includes('完成') && todoDefault.head.includes('进行中') && todoOpen.body === true && todoOpen.rows === 3 && todoOpen.foot === true && todoOpen.h > todoDefault.h && todoReclosed.body === false,
+    status: !!statusClosed && statusClosed.h <= 64 && statusClosed.rows === 0 && statusClosed.foot === false && statusClosed.head.includes('状态') && statusClosed.head.includes('项记录') && statusOpen.rows === 1 && statusOpen.foot === true && statusClosed.h > 0 && statusOpen.h > statusClosed.h && statusReclosed.rows === 0 && statusReclosed.foot === false,
+    dock: dock.layerEqualsBody === true && dock.layerPosition === 'absolute' && dock.layerPointer === 'none' && dock.floatPointer === 'auto' && Math.abs(dock.ratio - 1 / 3) <= 0.006 && dock.rightGap >= 12 && dock.rightGap <= 14 && Math.abs(dock.topInset - 6) <= 1.5 && dock.bottomAboveInput === true && dock.floatOverflowY === 'auto' && Number.isFinite(dock.maxHeightPx) && dock.maxHeightPx <= dock.layerInnerH + 1 && dock.panelsInside === true && dock.bothOpen === true && dock.floatBg !== 'rgba(0, 0, 0, 0)' && dock.floatBg !== 'transparent' && dock.through === true && dockClosedH <= 2 * 64,
     composer: layout.bar && layout.tools && layout.cluster && layout.widthRatio >= 0.88 && layout.overflowX === false && layout.taOverflow === 'hidden' && layout.toolsText.includes('附件') && layout.toolsText.includes('引用') && layout.toolsText.includes('记忆') && layout.clusterText.includes('发送') && layout.forkInToolbar && layout.lineageInToolbar && layout.forkInInput === false && layout.lineageInInput === false,
     attach: attach.chips === 2 && attach.inComposer === true && attach.aboveTextarea === true && attach.widthRatio >= 0.88,
     slash: slash.inViewport === true && slash.aboveInput === true && slash.items === 6 && slash.h > 0,
     find: !!find && find.h <= 44 && find.display === 'flex' && find.inputW >= 180 && find.sameRow === true,
     side: side.navCount === 2 && side.itemCount === 11 && side.cols === 2 && side.rows <= 7 && side.navH <= 220 && side.maxItemH <= 30 && side.maxBH <= 18 && side.allTitled === true && side.smallVisible === false && side.listH >= 300 && side.visSessions >= 2 && side.visWsHeads >= 1 && side.sidebarOverflowY === false && side.sidebarOverflowX === false,
   }
-  ledger.rec('LAYOUT-1', '待办面板：默认展开（自主过程可见）· 可收起为一行胶囊头 · 再展开 3 行明细', checks.todo, { todoClosed, todoOpen, todoReclosed })
-  ledger.rec('LAYOUT-2', '状态面板：默认一行头（N 项记录）· 说明不常驻 · 展开任务行 + 说明 · 再点收起', checks.status, { statusClosed, statusOpen, statusReclosed })
+  ledger.rec('LAYOUT-1', '待办面板（0.28）：缺省收起为浮层头（完成数 / 进行中可见）· 点开 3 行明细 + 说明 · 再点收起', checks.todo, { todoDefault, todoOpen, todoReclosed })
+  ledger.rec('LAYOUT-2', '状态面板：缺省一行头（N 项记录）· 说明不常驻 · 展开任务行 + 说明 · 再点收起', checks.status, { statusClosed, statusOpen, statusReclosed })
+  ledger.rec('LAYOUT-8', '浮动停靠坞（0.28）：浮层等大盖在消息区（绝对定位、点击穿透）· 浮块右贴边、宽 = 会话窗口 1/3 · 高不越过消息区（不盖输入卡）· 两面板都在浮块内且底不透明', checks.dock, dock)
   ledger.rec('LAYOUT-3', '输入卡两行布局：textarea 满宽（≥88%）· 工具条左输入工具 / 右上下文+模型+发送 · 分叉/谱系在顶栏', checks.composer, layout)
   ledger.rec('LAYOUT-4', '附件 chips 并入输入卡顶部（textarea 上方）且不压窄输入框', checks.attach, attach)
   ledger.rec('LAYOUT-5', '斜杠菜单锚输入卡上沿、在视口内可见（6 项）', checks.slash, slash)

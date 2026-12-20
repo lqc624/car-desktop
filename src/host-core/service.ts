@@ -96,6 +96,7 @@ import { createPersonalizationStore } from './personalizationStore.ts'
 import { createUserProfileStore } from './userProfileStore.ts'
 import { buildDisciplineText } from '../shared/userProfile.ts'
 import { buildOverviewInjectionText, type RepoWikiBackflowState } from '../shared/repoWikiBackflow.ts'
+import { checkReasoningLevel, reasoningLimitsOf, type ReasoningLimitsDTO } from '../shared/reasoning-limits.ts'
 import { createRepoWikiSettingsStore, type RepoWikiSettingsStore } from './repoWikiSettingsStore.ts'
 import { createBackupStore } from './backupStore.ts'
 import type { HostModelFn, HostToolDef } from './types.ts'
@@ -1144,6 +1145,8 @@ export function createHostService(opts: HostServiceOptions): HostService {
         currentTurnId: () => 'compaction',
         currentModel: () => handle?.sessionModel ?? '',
         toolDefs: [],
+        // 摘要 / 旁路请求按模型默认设置走（2026-12-20 用户裁决）：不带会话档位、也不显式关思考——
+        // 请求里无 thinking 字段，由模型 / 网关默认决定（tokenhub 虽接受 thinking disabled 但不兑现）
       })
       // chatStep 消息投影 = log 上本 turnId 的事件——提示词以 user 事件先行落一次性 log
       log.append('user', 'user', 'compaction', prompt)
@@ -1169,6 +1172,8 @@ export function createHostService(opts: HostServiceOptions): HostService {
       return
     }
     if (runtime) {
+      // 思考档位护栏输入（选档面载荷与 session:set-model 守卫共用；显式 maxTokens 原样入参——桌面不改写）
+      handle.reasoningSource = { adapterId: runtime.llm.adapterId, maxTokens: runtime.llm.maxTokens }
       handle.attachModelFn(
         createChatModelFn({
           runtime,
@@ -1180,8 +1185,8 @@ export function createHostService(opts: HostServiceOptions): HostService {
           // R-DRILL-1 修复：此前此处固化 builtin+extra 快照，真模型看不见 subagent_spawn/join/kill，
           // 执行注册表（runTurnFor 用 this.tools）与模型可见面分叉——演练实链暴露，mock 网关时代不可达）
           toolDefs: handle.tools,
-          // S5（D-S5-3）：会话级思考档位实时读（model/set 即时生效）
-          currentReasoning: () => handle.sessionReasoning,
+          // S5（D-S5-3）：会话级思考档位实时读（model/set 即时生效）；收尾轮不带档（缺口六——旁路回合关思考）
+          currentReasoning: () => handle.requestReasoning(),
           // 1.19.0：流式增量推送面（渲染提示——不落链，事实本体在 JSONL；assistant 事件到达即收口）
           onDelta: (d) =>
             emit(IpcPushTopic.SessionDelta, {
@@ -1197,6 +1202,11 @@ export function createHostService(opts: HostServiceOptions): HostService {
         }),
       )
     }
+  }
+
+  /** 思考档位护栏载荷（session:create / session:open 响应加法键；生产装配句柄才有——假模型桥/无模型装配缺席） */
+  function reasoningLimitsOfHandle(handle: SessionHandle): { reasoningLimits?: ReasoningLimitsDTO } {
+    return handle.reasoningSource ? { reasoningLimits: reasoningLimitsOf(handle.reasoningSource) } : {}
   }
 
   /** 装载模型（configModel 锚点）；装配失败不阻塞会话面，原因必须回到渲染层（S2 修补：禁吞 console） */
@@ -1263,6 +1273,9 @@ export function createHostService(opts: HostServiceOptions): HostService {
               currentTurnId: o.currentTurnId,
               currentModel: o.currentModel,
               toolDefs: o.toolDefs,
+              // 子 Agent 继承会话思考档（2026-12-20 用户令）：与主模型同一取值口（每请求实时读；
+              // 收尾轮回 null = 不带档）；会话未选档 = null → 请求字节面不变
+              currentReasoning: () => handle.requestReasoning(),
               // 1.19.0：子链流式增量（sessionId = 子链 id——推送归组；父视图过滤不消费，审计/后续面可用）
               ...(o.sessionId
                 ? {
@@ -1372,7 +1385,7 @@ export function createHostService(opts: HostServiceOptions): HostService {
     if (!buf || buf.length === 0) return
     pendingWakes.set(k, [])
     const lines = buf.map((t) => `${t.taskId}（exit ${t.exitCode ?? '信号'} · 输出 ${t.outputBytes}B）`).join('；')
-    handle.steer(`[后台任务完成通知] ${buf.length === 1 ? '后台任务' : `${buf.length} 个后台任务`}已完成：${lines}。如需结果请用输出查询读取尾部（bash_output）或按任务语义继续。`)
+    handle.steer(`[后台任务完成通知] ${buf.length === 1 ? '后台任务' : `${buf.length} 个后台任务`}已完成：${lines}。如需结果请用 bash_output（参数 taskId）读取其尾部输出，再按任务语义继续。`)
   }
   function attachBrowserFor(handle: SessionHandle): void {
     if (!browserStore.get().browserEnabled) return
@@ -1624,7 +1637,7 @@ export function createHostService(opts: HostServiceOptions): HostService {
         idx.sessions[sessionId] = idx.sessions[sessionId] ?? {}
         writeSessionIndex(root, idx)
         const info = sessionInfo(root, workspaceId, sessionId, plan)
-        return { ...info, modelError, contextWindow } satisfies SessionInfo
+        return { ...info, modelError, contextWindow, ...reasoningLimitsOfHandle(handle) } satisfies SessionInfo
       }
       case IpcChannel.SessionList: {
         const workspaceId = requireString(p.workspaceId, 'workspaceId')
@@ -1654,6 +1667,7 @@ export function createHostService(opts: HostServiceOptions): HostService {
             // 批 B（S-03）：活句柄 = 运行时快照随打开返回（在途授权/提问卡、活动回合、引导队列——
             // 刷新/切会话再回来不丢作答入口；同步取在返回点，无 await 间隙）
             runtime: alive.runtimeState(++runtimeRev),
+            ...reasoningLimitsOfHandle(alive),
           } satisfies SessionOpenResult
         }
         // T-22（D-S6-7）打开即恢复：链完整且未删除 → open 即建可续写句柄——恢复补记
@@ -1712,6 +1726,7 @@ export function createHostService(opts: HostServiceOptions): HostService {
             // 批 B（S-03/S-04）：打开即恢复的句柄同样带快照——新进程内零等待卡、空闲（或 faulted）；
             // 未执行引导在 queue 逐条可见（恢复不自动重跑——与 recovery.pendingAfterRecovery 同源）
             runtime: handle.runtimeState(++runtimeRev),
+            ...reasoningLimitsOfHandle(handle),
           } satisfies SessionOpenResult
         }
         // 只读回放（D-S2-6 保留面）：文件必须存在，无句柄无追加。
@@ -1886,6 +1901,12 @@ export function createHostService(opts: HostServiceOptions): HostService {
         const re = typeof p.reasoningEffort === 'string' && ['off', 'low', 'medium', 'high'].includes(p.reasoningEffort)
           ? (p.reasoningEffort as 'off' | 'low' | 'medium' | 'high')
           : null
+        // 思考档位护栏（2026-12-20）：显式 llm.maxTokens 不大于该档预算 → 落链前拒绝（内核护栏同判——
+        // 此前 = 选档成功落链、回合内每请求 CAR-E-LLM-REASONING 必败）
+        if (re) {
+          const check = checkReasoningLevel(handle.reasoningSource ?? {}, re)
+          if (!check.ok) throw new Error(`CAR-E-DESKTOP: ${check.reason}`)
+        }
         handle.sessionModel = model
         handle.sessionWindow = cw
         if (re) handle.sessionReasoning = re
