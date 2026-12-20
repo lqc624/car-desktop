@@ -1127,6 +1127,12 @@ button.sp-reclaim:hover {
 .chain-line.danger { color: var(--danger); }
 .chain-line.ok { color: var(--ok); }
 .chain-think { font-size: 0.7rem; color: var(--text-3); font-style: italic; padding-left: 10px; }
+/* 0.32.0 翻案⑧（S2）：子链实时跟随——直播徽标 / 增量气泡 / 思考条 / 回到最新 */
+.chain-view .fv-badge.live { color: var(--ok); background: var(--ok-soft); animation: chain-live-pulse 1.6s ease-in-out infinite; }
+@keyframes chain-live-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.55; } }
+.chain-live-stream { border-style: dashed; }
+.chain-live-think { display: block; white-space: pre-wrap; word-break: break-word; max-height: 120px; overflow: auto; }
+.chain-latest { margin-left: 2px; }
 /* toolcard 内可点路径 + 附件 chip 点击态（查看器入口） */
 .file-path { cursor: pointer; }
 .file-path:hover { color: var(--accent); border-color: var(--accent); }
@@ -1194,6 +1200,10 @@ button.sp-reclaim:hover {
 .subagent-panel .sp-out-wrap { padding: 4px 0 6px; }
 .subagent-panel .sp-out { margin: 0; background: var(--panel, #fff); border: 1px solid rgba(127, 127, 127, 0.3); border-radius: 8px; padding: 10px 12px; font-family: Consolas, monospace; font-size: 11.5px; line-height: 1.55; max-height: 220px; overflow: auto; white-space: pre-wrap; word-break: break-all; color: var(--text-2, #5c5c66); }
 .subagent-panel .sp-out-meta { font-size: 11px; margin-top: 4px; }
+/* 0.32.0 翻案⑧（S3）：子代理行尾部输出（末行 + 计数） */
+.subagent-panel .sp-tail { display: flex; gap: 8px; align-items: baseline; padding: 1px 0 4px 46px; font-size: 11px; color: var(--text-2, #5c5c66); border-top: 1px dashed rgba(127, 127, 127, 0.18); }
+.subagent-panel .sp-tail-line { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: Consolas, monospace; font-size: 10.5px; }
+.subagent-panel .sp-tail-count { flex: none; font-size: 10px; color: var(--text-3, #8a8a94); white-space: nowrap; }
 .subagent-panel .sp-empty { font-size: 11px; padding: 6px 0; }
 .subagent-panel .sp-foot { font-size: 10.5px; color: var(--text-3, #8a8a94); border-top: 1px dashed rgba(127, 127, 127, 0.18); margin-top: 6px; padding-top: 6px; line-height: 1.6; }
 

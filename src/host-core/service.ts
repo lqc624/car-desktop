@@ -1788,6 +1788,29 @@ export function createHostService(opts: HostServiceOptions): HostService {
             ...reasoningLimitsOfHandle(alive),
           } satisfies SessionOpenResult
         }
+        // 0.32.0 翻案⑧：子链实时视图——子代理仍在运行时子链句柄不在 handles 表；若走下方「打开即恢复」，
+        // 会把在途子链回合当中断回合补记 turnEnd=interrupted 并重启（实测：实时视图一打开就把子代理打断）。
+        // 先在同工作区存活父句柄的子代理管理器里找活子链：有则直接回放链上已知事件（不建新句柄、不触发恢复）。
+        for (const h of handles.values()) {
+          if (h.workspaceId !== workspaceId || h.sessionId === sessionId) continue
+          const childEvents = h.liveChildEvents(sessionId)
+          if (childEvents) {
+            const known = [...childEvents]
+            return {
+              sessionId,
+              workspaceId,
+              exists: true,
+              eventCount: known.length,
+              headSeq: headSeqOf(known),
+              title: '子 Agent · 子链',
+              model: null,
+              modelError: null,
+              contextWindow: null,
+              events: afterSeq != null ? known.filter((e) => e.seq > afterSeq) : known,
+              recovery: null,
+            } satisfies SessionOpenResult
+          }
+        }
         // T-22（D-S6-7）打开即恢复：链完整且未删除 → open 即建可续写句柄——恢复补记
         //（recoverInterrupted + pendingSteerTurns 扫描）先于回放返回，首屏即补记后状态；
         // 恢复动作落 session/recover 叙事 + recovery 报告随返回（禁静默补记）。

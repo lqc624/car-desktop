@@ -20,6 +20,15 @@ export interface TaskRow {
   consumed: boolean
 }
 
+/**
+ * 子代理活跃数——与任务行同口径（0.32.0 翻案⑧ S0）：spawn 之后没有 join / kill / **exit** 收口 = 活跃。
+ * 此前状态面板「活跃 N」只把 join / kill 算作收口，漏了 subagent/exit（0.21.1 起子代理自然收口也落父链），
+ * 子代理跑完后计数不回落。
+ */
+export function subagentActiveOf(events: ReadonlyArray<{ kind: string; ts: number; payload: unknown }>): number {
+  return taskRowsFrom(events).filter((r) => r.kind === 'subagent' && r.state === 'active').length
+}
+
 /** 秒表格式（原型 ts-dur 同款：6s / 1m05s） */
 export function formatDuration(ms: number): string {
   if (!Number.isFinite(ms) || ms < 0) return '—'

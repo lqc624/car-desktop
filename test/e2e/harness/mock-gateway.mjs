@@ -67,7 +67,7 @@ export function startMockGateway({ port = 0, chunkMs = 15, verbose = false } = {
         const autoToolResults = autoContinuation ? msgs.slice(autoAt + 1).filter((m) => m.role === 'tool').length : 0
         // TOOLFAIL 须排在 FAIL 前——'TOOLFAIL'.includes('FAIL')（批 B 实测踩坑）。
         // AGENT 只认用户首轮；自动续跑提示必须按 toolResult 进度执行，不能再次命中首轮台本。
-        const script = ['PERF:', 'MD', 'AGENT-WRAPUP', 'AGENT-PLAN', 'AGENT', 'TOOLS', 'AUTHZ', 'EXIT3', 'THINK', 'TOOLFAIL', 'FAIL', 'LONG', 'TALL'].find((k) => lastText.includes(k)) ?? 'echo'
+        const script = ['PERF:', 'MD', 'AGENT-WRAPUP', 'AGENT-PLAN', 'AGENT', 'TOOLS', 'AUTHZ', 'EXIT3', 'THINK', 'TOOLFAIL', 'FAIL', 'LONG', 'TALL', 'BGCHILD', 'BGSTREAM'].find((k) => lastText.includes(k)) ?? 'echo'
         if (verbose || lastText.includes('AGENT') || autoContinuation) console.log(`[mock] call #${calls} script=${script} msgs=${msgs.length} toolResults=${toolResults} auto=${autoContinuation} autoToolResults=${autoToolResults} last=${JSON.stringify(lastText).slice(0, 140)}`)
         // FAIL 的第二请求：不可重试的 4xx → 内核 error 收口（必须先于 SSE writeHead(200)）
         if (script === 'FAIL' && toolResults >= 3) {
@@ -127,6 +127,29 @@ export function startMockGateway({ port = 0, chunkMs = 15, verbose = false } = {
           }
           send({ index: 0, delta: { content: 'END-LONG' }, finish_reason: null })
           finish('stop')
+          return
+        }
+        // 0.32.0 翻案⑧：子代理后台输出流——BGCHILD（子代理，先于 BGSTREAM 匹配）与 BGSTREAM（父会话）。
+        // BGCHILD：一轮慢速长文本（约 3.5s）后收口；BGSTREAM：先派生 SA-SUB，下一次请求即收口（父回合不等子代理）
+        if (script === 'BGCHILD') {
+          const fill = '后台输出流实时跟随的填充文本，用来撑高子链视图。'.repeat(20)
+          send({ index: 0, delta: { role: 'assistant', content: '' }, finish_reason: null })
+          for (let i = 1; i <= 16; i++) {
+            await new Promise((r) => setTimeout(r, 250))
+            send({ index: 0, delta: { content: `子代理过程第 ${i} 段：${fill}\n` }, finish_reason: null })
+          }
+          send({ index: 0, delta: { content: '子代理结论行：后台调研完成。' }, finish_reason: null })
+          finish('stop')
+          return
+        }
+        if (script === 'BGSTREAM') {
+          if (toolResults >= 1) {
+            send({ index: 0, delta: { role: 'assistant', content: 'BGSTREAM-DONE：父回合已收口，子代理仍在后台运行。' }, finish_reason: null })
+            finish('stop')
+            return
+          }
+          send({ index: 0, delta: { tool_calls: [{ index: 0, id: `call_bg_spawn_${calls}`, type: 'function', function: { name: 'subagent_spawn', arguments: JSON.stringify({ task: 'BGCHILD 后台调研', id: 'SA-SUB' }) } }] }, finish_reason: null })
+          finish('tool_calls')
           return
         }
         if (script === 'AGENT' || (script === 'AGENT-PLAN' && autoContinuation) || (script === 'echo' && autoContinuation)) {

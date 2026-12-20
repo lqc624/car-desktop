@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactElement } from 'react'
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactElement } from 'react'
 import type {
   AuthzPendingPush,
   AuthzResolvedPush,
@@ -48,7 +48,7 @@ import { FileViewer, type ViewerTarget } from './FileViewer'
 import { LineagePanel } from './LineagePanel'
 import { forkPointFromEvents, type ForkPoint } from './lineage'
 import { resolveViewerPath } from '../shared/file-preview'
-import { taskRowsFrom, formatDuration, type TaskRow } from './task-rows'
+import { taskRowsFrom, formatDuration, subagentActiveOf, type TaskRow } from './task-rows'
 // 0.24.0 批 A（ZS-1/2/3）：队列横幅三态 / 已撤回回合派生 / 失败回合重发数据源——纯函数（链即真值）
 import { failedTurnRetryOf, queueBannerOf, retractedTurnsOf, type QueueBanner } from './queue-rows'
 // 0.25.0 批 B（ZS-4 ~ ZS-8 / ZS-17②）：消息流阅读面——行模型 / 流式节流 / 行组织 / 聊天流组件（逻辑全在纯函数模块）
@@ -146,6 +146,9 @@ import { archivedSessions, BADGE_LABEL, childChainLabel, childrenOf, sessionBadg
 import { isUnread, loadSeen, SEEN_KEY_PREFIX, seenKey, writeSeen, type KVEnumerable } from './session-seen.ts'
 import { createNotifyMemory, notifyTextOf, readNotifyEnabled, shouldNotify, writeNotifyEnabled, type NotifyKind, type NotifyMemory } from './notifications.ts'
 import { ChainView, type ChainViewState } from './ChainView'
+// 0.32.0 翻案⑧：子链实时视图归并器（纯函数）+ 任务行尾部输出（纯函数）
+import { applyChainDelta, applyChainEvent, CHAIN_LIVE_MAX_ALIGN, chainRunningOf, initChainLive, markChainAlignFailed, markChainError, seedChainLive, setChainFollow } from './chain-live.ts'
+import { reduceSubagentTail, tailCountText, tailLineOf, type SubagentTail } from './subagent-tail.ts'
 import type { NavigateSessionPush } from '../shared/ipc-contract'
 
 /** T-FV：内置文件三工具（toolcard 目标路径可点开查看器的工具面） */
@@ -951,9 +954,37 @@ export function App() {
   sessionsByWsRef.current = sessionsByWs
   const workspacesRef = useRef(workspaces)
   workspacesRef.current = workspaces
-  // 0.29.0 批 D（ZS-14）：子链只读对话视图（打开 = session:open 回放快照；不订阅增量）
+  // 0.29.0 批 D（ZS-14）：子链只读对话视图（打开 = session:open 回放快照）
+  // 0.32.0 翻案⑧（S2）：视图升级为实时跟随——子链事件 / 增量推送经 chain-live 归并器并入（零新 IPC：
+  // 宿主 0.19.0 起就以子链 id 推送两类消息，此前渲染层按「非当前会话」丢弃）。推送处理器是一次挂载的
+  // 闭包——目标与节流器经 ref 读写，避免闭包身份变化重挂订阅
   const [chainView, setChainView] = useState<ChainViewState | null>(null)
   const chainViewNonceRef = useRef(0)
+  const chainViewRef = useRef<ChainViewState | null>(null)
+  chainViewRef.current = chainView
+  /** 子链增量节流器的「清在途」入口（订阅 effect 内建；打开 / 关闭视图时调用） */
+  const chainStreamResetRef = useRef<() => void>(() => {})
+  /** 缺口补拉轮次（每个视图从 0 起；超限 = error fail-visible） */
+  const chainAlignRef = useRef(0)
+  // 0.32.0 翻案⑧（S3）：当前会话各子代理的尾部输出（键 = ws::子链 id；只留计数 + 末条文本——内存 O(活跃子代理数)）
+  const subagentTailsRef = useRef<Map<string, SubagentTail>>(new Map())
+  /** 父会话 id → 其子链 id 集（由父链 subagent/spawn 推送登记；子链事件据此归入当前会话的尾部行） */
+  const childParentRef = useRef<Map<string, string>>(new Map())
+  const [tailsTick, setTailsTick] = useState(0)
+  const noteChildEvent = (workspaceId: string, childId: string, events: readonly SessionEventDTO[]): void => {
+    const ck = runtimeKeyOf(workspaceId, childId)
+    const parent = childParentRef.current.get(ck)
+    if (parent === undefined) return
+    const cur = openRef.current
+    if (!cur || cur.sessionId !== parent) {
+      // 切走父会话即丢弃（不为别的会话留缓存）
+      childParentRef.current.delete(ck)
+      subagentTailsRef.current.delete(ck)
+      return
+    }
+    subagentTailsRef.current.set(ck, reduceSubagentTail(subagentTailsRef.current.get(ck), events))
+    setTailsTick((t) => t + 1)
+  }
   // 恢复到未读位时分隔线滚到视口上沿（首帧绘制前——不闪链头）
   const scrollToDividerRef = useRef(false)
   const prevHeightRef = useRef(0)
@@ -1133,6 +1164,29 @@ export function App() {
       clearTimer: (h) => window.clearTimeout(h as number),
     })
     deltaThrottleRef.current = throttle
+    // 0.32.0 翻案⑧（S2）：子链实时视图增量队列（50ms 窗合并，同主面节流口径）——事实本体落链即清在途
+    let chainQueue: SessionDeltaPush[] = []
+    let chainTimer: number | null = null
+    const chainReset = (): void => {
+      chainQueue = []
+      if (chainTimer !== null) {
+        window.clearTimeout(chainTimer)
+        chainTimer = null
+      }
+    }
+    const flushChain = (): void => {
+      chainTimer = null
+      const q = chainQueue
+      chainQueue = []
+      if (q.length === 0) return
+      setChainView((prev) => {
+        if (!prev) return prev
+        let s = prev
+        for (const d of q) s = applyChainDelta(s, d) // 仅实时 / 暂停态并入；其它态原样返回
+        return s
+      })
+    }
+    chainStreamResetRef.current = chainReset
     window.car
       .probe()
       .then(setProbe)
@@ -1183,6 +1237,29 @@ export function App() {
       // 批 D（S-07）：现场推送 = 往该会话的投影里合并（seq 去重保序、hash 冲突 fail-visible）——
       // 当前会话 / 打开在途目标 / 已有缓存的非当前会话（切回去时再对齐宿主 head）都并；
       // 无缓存的非当前会话丢弃（既有口径）。当前视图直接取投影（不再 prev + append）
+      // 0.32.0 翻案⑧（S2/S3）：子链推送另有去处——实时视图目标 / 当前会话的子代理尾部行。必须先于
+      // 「非当前会话无缓存即丢弃」：子链不是当前会话、也没有主面投影缓存，此前这两路数据被整体丢掉
+      const live = chainViewRef.current
+      if (live && p.workspaceId === live.workspaceId && p.sessionId === live.childId) {
+        setChainView((prev) => {
+          if (!prev || prev.childId !== p.sessionId) return prev
+          try {
+            return applyChainEvent(prev, p.event)
+          } catch (err) {
+            return markChainError(prev, err) // 投影冲突（同 seq 不同 hash）：fail-visible，不静默择一
+          }
+        })
+        // 事实本体到达 = 在途增量收口（与主面同纪律：屏幕无第二事实源——applyChainEvent 已按事件类别清缓冲，
+        // 这里负责把尚未冲刷的队列作废，迟到增量不得在全文到达后再上屏）
+        chainReset()
+      }
+      if (p.event.kind === 'system') {
+        const sp = p.event.payload as Record<string, unknown> | null
+        if (sp?.['type'] === 'subagent/spawn' && typeof sp['subagentId'] === 'string') {
+          childParentRef.current.set(runtimeKeyOf(p.workspaceId, String(sp['subagentId'])), p.sessionId)
+        }
+      }
+      noteChildEvent(p.workspaceId, p.sessionId, [p.event])
       const store = projection()
       if (!isCurrent && runtimeFlightRef.current?.key !== ck && !store.has(ck)) return
       try {
@@ -1270,8 +1347,15 @@ export function App() {
       }
     })
     // 1.19.0：流式增量订阅（渲染提示面——按当前打开会话过滤；子链增量随 sessionId 过滤自然丢弃）
+    // 0.32.0 翻案⑧（S2）：子链增量不再丢弃——实时视图目标是该子链时经节流器并入（50ms 窗合并，同主面）
     const offDelta = window.car.onSessionDelta((p: SessionDeltaPush) => {
       const cur = openRef.current
+      const live = chainViewRef.current
+      if (live && p.workspaceId === live.workspaceId && p.sessionId === live.childId) {
+        chainQueue.push(p)
+        if (chainTimer === null) chainTimer = window.setTimeout(flushChain, 50)
+        return
+      }
       if (!cur || p.workspaceId !== cur.wsId || p.sessionId !== cur.sessionId) return
       deltaKey = cur.wsId + '::' + cur.sessionId
       throttle.push(p)
@@ -1381,6 +1465,8 @@ export function App() {
       offUpdate()
       deltaThrottleRef.current = null
       throttle.reset() // 卸载即清在途冲刷（重挂载不得被上一轮定时器写入）
+      chainReset()
+      chainStreamResetRef.current = () => {}
       if (failStatusRef.current) {
         if (failStatusRef.current.timer !== null) clearTimeout(failStatusRef.current.timer)
         failStatusRef.current = null
@@ -1764,24 +1850,61 @@ export function App() {
       fail(e)
     }
   }
-  /** 子链只读对话视图：打开 = session:open 回放快照（零新 IPC；不订阅增量；刷新 = 重新拉取） */
+  /** 子链对话视图：打开 = session:open 回放种子；0.32.0 翻案⑧：子链仍在跑 → 实时跟随（事件 / 增量经订阅并入），
+   *  已收口 → 只读快照（批 D 形态不变）。顺手用这份全量给当前父会话的尾部计数播种（零额外读盘） */
   const openChainView = async (workspaceId: string, parentSessionId: string, childId: string): Promise<void> => {
     const nonce = ++chainViewNonceRef.current
-    const target = { workspaceId, parentSessionId, childId }
-    setChainView({ target, items: [], loadedAt: null, loading: true, error: null })
+    const target = { workspaceId, childId, parentSessionId }
+    chainAlignRef.current = 0
+    chainStreamResetRef.current()
+    setChainView(initChainLive(target))
     try {
       const r = await window.car.openSession(workspaceId, childId)
       if (chainViewNonceRef.current !== nonce) return
-      setChainView({ target, items: buildChatItems(r.events, undefined, true).items, loadedAt: Date.now(), loading: false, error: null })
+      const rt = runtimeMapRef.current.get(runtimeKeyOf(workspaceId, childId))
+      setChainView((prev) => seedChainLive(prev && prev.childId === childId ? prev : initChainLive(target), target, r.events, chainRunningOf(r.events, rt), Date.now()))
+      childParentRef.current.set(runtimeKeyOf(workspaceId, childId), parentSessionId)
+      noteChildEvent(workspaceId, childId, r.events)
     } catch (e) {
       if (chainViewNonceRef.current !== nonce) return
-      setChainView({ target, items: [], loadedAt: null, loading: false, error: e instanceof Error ? e.message : String(e) })
+      const err = e instanceof Error ? e.message : String(e)
+      setChainView((prev) => (prev ? markChainError(prev, err) : prev))
     }
   }
   const closeChainView = (): void => {
     chainViewNonceRef.current++
+    chainStreamResetRef.current()
     setChainView(null)
   }
+  // 0.32.0 翻案⑧（S1）：缺口补拉——并入后 seq 有空洞 = 整链重拉合并（有界：CHAIN_LIVE_MAX_ALIGN 轮仍缺 = error）。
+  // 补拉后缺口值可能不变（同一 seq 仍缺）——用计数器驱动下一轮，deps 不能只看 gap 值
+  const [chainAlignTick, setChainAlignTick] = useState(0)
+  useEffect(() => {
+    const v = chainView
+    if (!v || v.gap === null || v.mode === 'error' || v.mode === 'loading') return
+    if (chainAlignRef.current >= CHAIN_LIVE_MAX_ALIGN) {
+      setChainView(markChainAlignFailed(v, CHAIN_LIVE_MAX_ALIGN))
+      return
+    }
+    chainAlignRef.current++
+    const nonce = chainViewNonceRef.current
+    const target = { workspaceId: v.workspaceId, childId: v.childId, parentSessionId: v.parentSessionId }
+    void window.car
+      .openSession(v.workspaceId, v.childId)
+      .then((r) => {
+        if (chainViewNonceRef.current !== nonce) return
+        const cur = chainViewRef.current
+        if (!cur || cur.childId !== v.childId) return
+        const rt = runtimeMapRef.current.get(runtimeKeyOf(v.workspaceId, v.childId))
+        const next = seedChainLive(cur, target, r.events, chainRunningOf(r.events, rt), cur.loadedAt ?? Date.now())
+        setChainView(next)
+        if (next.gap !== null) setChainAlignTick((t) => t + 1) // 仍缺 → 再拉一轮（有界）
+      })
+      .catch((e: unknown) => {
+        if (chainViewNonceRef.current !== nonce) return
+        setChainView((prev) => (prev && prev.childId === v.childId ? markChainError(prev, e) : prev))
+      })
+  }, [chainView?.gap, chainView?.childId, chainAlignTick])
 
   // ── turn / 授权 / 模型 ────────────────────────────────────────────────
   // S6（D-S6-2）：会话级记忆注入开关（localStorage 端侧偏好，默认开——与 ★ 默认模型同手法）
@@ -2228,13 +2351,10 @@ export function App() {
     .filter((e) => e.kind === 'system' && (e.meta as Record<string, unknown> | null)?.['injection'] === 'attachment')
     .reduce((s, e) => s + Number((e.meta as Record<string, unknown>)['chars'] ?? 0), 0)
   const attachPathRefCount = attachments.filter((a) => a.mode === 'path-ref').length
-  // K2（1.16 子 Agent）：ctx-pop 汇总行数据（活跃 ≈ 已派生未 join/kill；累计 = 链上 spawn 事件数——链即真值）
+  // K2（1.16 子 Agent）：ctx-pop 汇总行数据（活跃 = 任务行同口径：spawn 后未 join / kill / exit；累计 = 链上 spawn 事件数——链即真值）
+  // 0.32.0 翻案⑧（S0）：此前只把 join / kill 算收口，漏了 0.21.1 起的 subagent/exit——子代理自然收口后「活跃 N」不回落
   const subagentSpawns = events.filter((e) => e.kind === 'system' && (e.payload as Record<string, unknown> | null)?.['type'] === 'subagent/spawn')
-  const subagentClosed = events.filter((e) => {
-    const t = (e.payload as Record<string, unknown> | null)?.['type']
-    return e.kind === 'system' && (t === 'subagent/join' || t === 'subagent/kill')
-  }).length
-  const subagentActive = Math.max(0, subagentSpawns.length - subagentClosed)
+  const subagentActive = subagentActiveOf(events)
   // T-FV-2：任务进程条行数据——统一派生（task-rows.ts：subagent/* + bash/* 合并，链即真值）
   const taskRows = taskRowsFrom(events)
   const activeTaskCount = taskRows.filter((r) => r.state === 'active').length
@@ -2952,11 +3072,17 @@ export function App() {
 
   /** 批 D（ZS-14）：子链只读视图的状态行——父快照有在途授权且子链在跑 = 等待授权（在父会话）；子链自身提问卡 = 等待提问 */
   const chainStatusLine = (v: ChainViewState): string | null => {
-    const childRt = runtimeMap.get(runtimeKeyOf(v.target.workspaceId, v.target.childId))
-    const parentRt = runtimeMap.get(runtimeKeyOf(v.target.workspaceId, v.target.parentSessionId))
+    const childRt = runtimeMap.get(runtimeKeyOf(v.workspaceId, v.childId))
+    const parentRt = runtimeMap.get(runtimeKeyOf(v.workspaceId, v.parentSessionId ?? ''))
     if (parentRt && parentRt.pendingAuthz.length > 0 && childRt && (childRt.phase === 'running' || childRt.activeTurnId !== null)) return '等待授权（在父会话）'
     if (childRt && childRt.pendingQuestions.length > 0) return '等待提问'
     return null
+  }
+  /** 0.32.0（S2）：子链视图行 = buildChatItems 同一投影（事件变才重算；增量缓冲不入 items——由 ChainView 单画） */
+  const chainItems = useMemo(() => (chainView ? buildChatItems(chainView.events, undefined, true).items : []), [chainView?.events])
+  /** 0.32.0（S2）：跟随开关（滚动位置驱动 / 【回到最新】）——只在运行态切换，收口 / 快照原样 */
+  const setChainFollowNow = (follow: boolean): void => {
+    setChainView((prev) => (prev ? setChainFollow(prev, follow) : prev))
   }
 
   return (
@@ -3533,7 +3659,7 @@ export function App() {
                 )}
                 {subagentSpawns.length > 0 && (
                   <div className="cp-row">
-                    <span>子 Agent（subagent/spawn 链上真值——活跃 ≈ 未 join/kill）</span>
+                    <span>子 Agent（subagent/spawn 链上真值——活跃 = 未 join / kill / exit 收口）</span>
                     <b>活跃 {subagentActive} · 累计 {subagentSpawns.length}</b>
                   </div>
                 )}
@@ -3849,8 +3975,14 @@ export function App() {
                 </div>
                 {taskPanelExpanded && (
                   <div className="sp-body">
-                    {taskRows.map((r: TaskRow) => (
-                      <div key={r.kind + r.id} className={`sp-row ${r.state}`}>
+                    {taskRows.map((r: TaskRow) => {
+                      // 0.32.0 翻案⑧（S3）：子代理行尾部输出——子链最后一条落链 assistant 文本的末行 + 计数
+                      //（数据来自子链推送归并的尾部缓存；仅当前父会话的子链有缓存——未尽事宜见设计注记 §3.2）
+                      const tail = r.kind === 'subagent' ? subagentTailsRef.current.get(runtimeKeyOf(selected?.id ?? '', r.id)) : undefined
+                      const tailLine = r.kind === 'subagent' ? tailLineOf(tail) : null
+                      return (
+                      <Fragment key={r.kind + r.id}>
+                      <div className={`sp-row ${r.state}`}>
                         <span className={`sp-type ${r.kind}`}>{r.kind === 'bash' ? 'bash' : '子代理'}</span>
                         <span className={`sp-state ${r.state}`}>
                           {r.state === 'active'
@@ -3918,7 +4050,15 @@ export function App() {
                           </button>
                         )}
                       </div>
-                    ))}
+                      {r.kind === 'subagent' && tailLine !== null && (
+                        <div className="sp-tail" data-testid="sp-tail" data-subagent-id={r.id} data-tick={tailsTick}>
+                          <span className="sp-tail-line" title={tailLine}>{tailLine}</span>
+                          <span className="sp-tail-count">{tailCountText(tail)}</span>
+                        </div>
+                      )}
+                      </Fragment>
+                      )
+                    })}
                     {bashOutFor && bashOutData && bashOutData.taskId === bashOutFor && (
                       <div className="sp-out-wrap">
                         <pre className="sp-out">{bashOutData.tail || '（无输出）'}</pre>
@@ -4425,11 +4565,15 @@ export function App() {
       {chainView && (
         <ChainView
           state={chainView}
+          items={chainItems}
+          parentSessionId={chainView.parentSessionId ?? ''}
           statusLine={chainStatusLine(chainView)}
+          showThinking={showThinking}
+          onFollowChange={setChainFollowNow}
           onClose={closeChainView}
-          onRefresh={() => void openChainView(chainView.target.workspaceId, chainView.target.parentSessionId, chainView.target.childId)}
+          onRefresh={() => void openChainView(chainView.workspaceId, chainView.parentSessionId ?? '', chainView.childId)}
           onOpenAudit={() => {
-            setAuditFocus(chainView.target.childId)
+            setAuditFocus(chainView.childId)
             setView('audit')
             closeChainView()
           }}

@@ -666,6 +666,18 @@ export class SubagentManager {
     }
   }
 
+  /**
+   * 0.32.0 翻案⑧：活子链只读出口——子链仍在运行（或本次进程内已建）时供 `session:open` 直接回放链上已知事件。
+   * 背景：子链句柄不在主 `handles` 表；`session:open` 找不到活句柄就落「打开即恢复」路径，会把在途子链回合当成
+   * 中断回合补记 turnEnd=interrupted 并重启（实测：实时视图一打开就把子代理打断）。有活子链 = 不建新句柄、
+   * 不触发恢复（种子里缺口由渲染层补拉合并）。
+   */
+  liveChildEvents(subagentId: string): readonly SessionEventDTO[] | null {
+    const child = this.children.get(subagentId)
+    if (!child) return null
+    return child.log.events as readonly SessionEventDTO[]
+  }
+
   kill(subagentId: string): { ok: true; subagentId: string; note: string } {
     const child = this.children.get(subagentId)
     if (!child) throw new Error(`CAR-E-SUBAGENT-UNKNOWN: 子 Agent 不存在（${subagentId}）`)

@@ -620,6 +620,11 @@ export class SessionHandle {
     return this.subagents.kill(subagentId)
   }
 
+  /** 0.32.0 翻案⑧：活子链事件只读出口（无子代理面 / 非本会话子链 = null）——供 session:open 避开「打开即恢复」 */
+  liveChildEvents(subagentId: string): readonly SessionEventDTO[] | null {
+    return this.subagents?.liveChildEvents(subagentId) ?? null
+  }
+
   currentTurnId(): string {
     return this.currentTurnIdValue
   }
