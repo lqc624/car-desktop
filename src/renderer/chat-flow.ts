@@ -18,6 +18,7 @@ import type { ChatItem, FailActions, LineItem, MsgItem, ThinkItem, ToolCard, Too
 import type { CheckpointFact, ClosingSummaryFact, RunUsage } from './run-progress.ts'
 // 相对导入带 .ts 后缀：本模块被 node（--experimental-transform-types）直接装载做行为测试——运行时导入无后缀解析不了
 import { toolCategory, toolNeedsAttention, type ToolCategory } from './tool-rows.ts'
+import { changeSourceOfCard, fileChangesOf } from './file-changes.ts'
 
 // ────────────── 结果折叠 ──────────────
 
@@ -132,6 +133,16 @@ const groupRow = (run: readonly ChatItem[], activeTurnId: string | undefined, se
     if (toolNeedsAttention(it.card)) attention++
   }
   const first = firstCard(run)
+  // 0.30.0 批 E（E1）：「修改 N 个文件」与变更摘要共用同一派生——按**去重的成功变更文件数**计
+  // （同文件连写两次 = 1 个文件；写失败 / 被拒不算修改成功）；本段无成功变更时退回卡数——
+  // 失败的写仍以「N 个文件」留在组头可见（折叠不吞失败）
+  const writeCount = (() => {
+    const cards = run.filter((it): it is ToolItem => it.kind === 'tool')
+    if (!cards.some((it) => it.card.tool === 'fs_write' || it.card.tool === 'fs_delete')) return counts['write'] ?? 0
+    const stats = fileChangesOf(cards.flatMap((it) => changeSourceOfCard(it.card)))
+    return stats.length > 0 ? new Set(stats.map((c) => c.key)).size : counts['write'] ?? 0
+  })()
+  if ((counts['write'] ?? 0) > 0) counts['write'] = writeCount
   return { kind: 'group', seq: first.seq, turnId: first.card.turnId, items: [...run], cardCount, counts, running, attention, userApproved, turnActive: activeTurnId !== undefined && first.card.turnId === activeTurnId, ...(seg ? { run: seg } : {}) }
 }
 
@@ -255,6 +266,9 @@ export function sameCard(a: ToolCard, b: ToolCard): boolean {
   const p = a.bgExit
   const q = b.bgExit
   if ((p === undefined) !== (q === undefined) || (p && q && (p.seq !== q.seq || p.exitCode !== q.exitCode || p.durationMs !== q.durationMs || p.stopped !== q.stopped))) return false
+  const u = a.change
+  const v = b.change
+  if ((u === undefined) !== (v === undefined) || (u && v && (u.seq !== v.seq || u.kind !== v.kind))) return false
   return true
 }
 

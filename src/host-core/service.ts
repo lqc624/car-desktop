@@ -8,14 +8,16 @@
  */
 import { createHash, randomBytes } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
-import { isAbsolute, join, relative, resolve, sep } from 'node:path'
-import { forkInSession, loadSessionLog, MemoryStore, pendingSteerTurns, SessionLog } from '@lqc123qwe/car-runtime'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { forkInSession, loadSessionLog, MemoryStore, pendingSteerTurns, redact, SessionLog } from '@lqc123qwe/car-runtime'
 import {
   IpcChannel,
   IpcPushTopic,
   type AuthzDecisionInput,
   type AuthzPendingPush,
+  type FileDiffResultDTO,
   type FileOpenResultDTO,
+  type FileRestoreResultDTO,
   type FilePreviewResultDTO,
   type HostProbeResult,
   type MemoryEvolveResultDTO,
@@ -101,6 +103,7 @@ import { buildOverviewInjectionText, type RepoWikiBackflowState } from '../share
 import { checkReasoningLevel, reasoningLimitsOf, type ReasoningLimitsDTO } from '../shared/reasoning-limits.ts'
 import { createRepoWikiSettingsStore, type RepoWikiSettingsStore } from './repoWikiSettingsStore.ts'
 import { createBackupStore } from './backupStore.ts'
+import { applyRestore, assessRestore, ERR_BUSY, ERR_NO_CHANGE, ERR_READONLY, fileChangeAt, resolveInsideWorkspace, resolveInsideBackup, sha256Of } from './fileRestore.ts'
 import type { HostModelFn, HostToolDef } from './types.ts'
 
 export interface HostServiceOptions {
@@ -416,7 +419,7 @@ export function createHostService(opts: HostServiceOptions): HostService {
   function fileNarrative(
     workspaceId: string,
     sessionId: string,
-    type: 'file/preview' | 'file/open',
+    type: 'file/preview' | 'file/open' | 'file/diff',
     extra: Record<string, unknown>,
   ): boolean {
     const handle = handles.get(key(workspaceId, sessionId))
@@ -515,6 +518,115 @@ export function createHostService(opts: HostServiceOptions): HostService {
   function fileOpenLog(workspaceId: string, sessionId: string, rawPath: string, how: 'system' | 'browser'): FileOpenResultDTO {
     const logged = fileNarrative(workspaceId, sessionId, 'file/open', { path: rawPath, how })
     return { ok: true, logged }
+  }
+
+  /**
+   * 0.30.0 批 E（ZS-16）：变更 diff 取数（只读）——写前原件 = 链上备份件（fs_read 同管线：备份根内词法校验、
+   * 二进制拒读、256KB 截断、redact 脱敏）；写后 = 链上 args.content（同脱敏）；还原安全评估随包
+   * （alive 会话落 file/diff 叙事；只读回放 = logged:false，评估为 readonly）。
+   */
+  async function fileDiff(workspaceId: string, sessionId: string, seq: number): Promise<FileDiffResultDTO> {
+    const root = registry.pathOf(workspaceId)
+    const alive = handles.get(key(workspaceId, sessionId))
+    const idx = readSessionIndex(root)
+    const deleted = idx.sessions[sessionId]?.deleted === true
+    if (deleted) throw new Error('CAR-E-DESKTOP: 会话已删除——无可查看的文件变更')
+    const plan = sessionPlanFor(workspaceId, root)
+    const file = plan.fileFor(sessionId)
+    const events: readonly SessionEventDTO[] = alive ? [...alive.knownEvents()] : existsSync(file) ? loadSessionLog(file).log.events : []
+    const ch = fileChangeAt(events, seq)
+    if (!ch) throw new Error(ERR_NO_CHANGE(seq))
+    // before：写前备份件
+    let before: string | null = null
+    let beforeState: FileDiffResultDTO['beforeState'] = ch.kind === 'create' ? 'none' : 'missing'
+    let beforeBytes: number | null = null
+    let truncated: boolean | undefined
+    let redactedCount = 0
+    const backupAbs = ch.backupPath !== null ? resolveInsideBackup(ch.backupPath, backup.root()) : null
+    if (ch.backupPath !== null && backupAbs === null) beforeState = 'unreadable'
+    else if (backupAbs !== null && existsSync(backupAbs)) {
+      if (statSync(backupAbs).isDirectory()) beforeState = 'directory'
+      else {
+        try {
+          const r = (await fsReadTool(backup.root()).run({ path: backupAbs })) as { totalBytes: number; truncated?: boolean; redactedCount: number; content: string }
+          before = r.content
+          beforeBytes = r.totalBytes
+          truncated = r.truncated
+          redactedCount = r.redactedCount
+          beforeState = 'available'
+        } catch (err) {
+          beforeState = err instanceof Error && err.message.includes('二进制') ? 'binary' : 'unreadable'
+        }
+      }
+    }
+    // after：链上 args.content（删除 = 无 after）
+    let after: string | null = null
+    let afterBytes: number | null = null
+    if (ch.content !== null) {
+      const r = redact(ch.content)
+      after = r.redacted
+      afterBytes = Buffer.byteLength(ch.content, 'utf8')
+      redactedCount += r.redactedCount
+    } else if (ch.tool === 'fs_delete') afterBytes = null
+    // 当前盘面
+    const target = resolveInsideWorkspace(ch.path, root)
+    const currentExists = target !== null && existsSync(target)
+    const currentSha256 = currentExists && !statSync(target!).isDirectory() ? sha256Of(readFileSync(target!)) : null
+    const restore = assessRestore(ch, { exists: currentExists, sha256: currentSha256 }, { alive: alive !== undefined, beforeState, targetInside: target !== null })
+    const logged = fileNarrative(workspaceId, sessionId, 'file/diff', { path: ch.path, seq, kind: ch.kind })
+    return {
+      path: ch.path,
+      kind: ch.kind,
+      tool: ch.tool,
+      turnId: ch.turnId,
+      seq: ch.seq,
+      before,
+      after,
+      beforeState,
+      beforeBytes,
+      afterBytes,
+      afterSha256: ch.afterSha256,
+      ...(truncated ? { truncated: true } : {}),
+      redactedCount,
+      restore,
+      logged,
+    }
+  }
+
+  /**
+   * 0.30.0 批 E（ZS-16）：安全还原——只还原文件、不回滚会话链。校验全在写盘之前（只读回放 / turn 进行中 /
+   * 新建无原件 / 备份淘汰或越界 / 当前 ≠ after 未强制 / 自动备份关闭无处先保）= throw，文件不动；
+   * 通过 = 先保后变（当前内容再备份）→ 写回原件 → 落盘校验 → file/restore 叙事落链。
+   */
+  function fileRestore(workspaceId: string, sessionId: string, seq: number, forced: unknown): FileRestoreResultDTO {
+    const handle = handles.get(key(workspaceId, sessionId))
+    if (!handle) throw new Error(ERR_READONLY)
+    if (handle.busy) throw new Error(ERR_BUSY)
+    const ch = fileChangeAt([...handle.knownEvents()], seq)
+    if (!ch) throw new Error(ERR_NO_CHANGE(seq))
+    const root = registry.pathOf(workspaceId)
+    const result = applyRestore(ch, forced, {
+      workspaceRoot: root,
+      backupRoot: backup.root(),
+      backupEnabled: () => securitySettings.get().autoBackup.enabled,
+      backupBefore: (target) => {
+        const rec = backup.backupBefore(target, root, { workspaceId, sessionId })
+        return rec ? { path: rec.path, bytes: rec.bytes } : null
+      },
+      exists: existsSync,
+      readBytes: (p) => readFileSync(p),
+      write: (target, bytes) => {
+        mkdirSync(dirname(target), { recursive: true })
+        writeFileSync(target, bytes)
+      },
+    })
+    handle.appendNarrative('file/restore', {
+      path: result.path,
+      fromSeq: result.fromSeq,
+      bytes: result.restoredBytes,
+      ...(result.forced ? { forced: true } : {}),
+    })
+    return { ok: true, path: result.path, fromSeq: result.fromSeq, forced: result.forced, backup: result.backup, restoredSha256: result.restoredSha256, logged: true }
   }
 
   // S6（D-S6-1）：工作区记忆存储（per-workspace 懒创建；dir = <workspaceRoot>/.car/memory/）
@@ -2216,6 +2328,18 @@ export function createHostService(opts: HostServiceOptions): HostService {
         )
       case IpcChannel.FileShellOpen:
         throw new Error('CAR-E-DESKTOP: file:shell-open 由 main 侧处理（契约通道误入宿主 dispatch）')
+      // ── 0.30.0 批 E（ZS-16）：文件变更审查（diff 读取 / 安全还原） ──
+      case IpcChannel.FileDiff: {
+        const seq = p.seq
+        if (typeof seq !== 'number' || !Number.isInteger(seq) || seq < 0) throw new Error('CAR-E-DESKTOP: file:diff seq 须为非负整数')
+        return fileDiff(requireString(p.workspaceId, 'workspaceId'), requireString(p.sessionId, 'sessionId'), seq)
+      }
+      case IpcChannel.FileRestore: {
+        const seq = p.seq
+        if (typeof seq !== 'number' || !Number.isInteger(seq) || seq < 0) throw new Error('CAR-E-DESKTOP: file:restore seq 须为非负整数')
+        if (p.forced !== undefined && typeof p.forced !== 'boolean') throw new Error('CAR-E-DESKTOP: file:restore forced 须为 boolean')
+        return fileRestore(requireString(p.workspaceId, 'workspaceId'), requireString(p.sessionId, 'sessionId'), seq, p.forced)
+      }
       // ── T-FV-2：任务控制面（subagent:kill / bash:output / bash:kill——宿主动作不过授权门，
       // turn:abort 同口径；落链在 manager 内部——subagent/kill、bash/start|exit|kill） ──
       case IpcChannel.SubagentKill: {

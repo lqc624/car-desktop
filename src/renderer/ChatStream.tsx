@@ -23,6 +23,8 @@ import { MdBody } from './MdBody'
 import { toolArgSummary, toolLifecycle, toolNeedsAttention } from './tool-rows'
 import { bigMessagePreview, foldToolResult, groupAutoOpen, groupSummaryText, rowKey, sameRows, splitTurnBlocks, type FlowRow, type GroupRow } from './chat-flow'
 import { formatDuration } from './task-rows'
+import { TurnChangesRow } from './ChangesList'
+import type { FileChange } from './file-changes'
 
 /** App 提供的动作面（latest-ref 恒稳对象——回合段 memo 的前提） */
 export interface ChatStreamActions {
@@ -39,6 +41,8 @@ export interface ChatStreamActions {
   openFileViewer: (rawPath: string) => void
   /** 0.28：会话产出文件（fs_write 卡片的路径）→ 右侧产出区的一个块 */
   openProduced: (rawPath: string) => void
+  /** 0.30.0 批 E（ZS-16）：打开某次文件变更的 diff（seq = toolResult 链 seq——file:diff / file:restore 的入参锚） */
+  openDiff: (seq: number) => void
   openSubagentChain: (subagentId: string) => void
   openAudit: () => void
   /** 定位到授权卡（滚动 + 闪一下） */
@@ -217,6 +221,12 @@ function ToolCardBody({ card }: { card: ToolCard }): ReactElement {
             )}
             {summary.kind === 'keys' && <code>{summary.text}</code>}
             {summary.kind === 'none' && <span className="dim">{summary.text}</span>}
+            {/* 0.30.0 批 E（E2）：fs_write / fs_delete 成功卡 = 「查看变更」入口（写前备份件 ↔ 链上 content 的行级 diff + 还原） */}
+            {card.change !== undefined && (
+              <button className="link-btn" data-testid="tool-diff-open" title="查看这次写入 / 删除前后内容的行级 diff（只读；可从 diff 视图安全还原）" onClick={() => actions.openDiff(card.change!.seq)}>
+                查看变更
+              </button>
+            )}
             {card.args !== null && (
               <button className="link-btn tc-args-toggle" data-testid="tool-args-toggle" title="原始参数 JSON（链上 toolCall.args）" onClick={() => setArgsOpen(!argsOpen)}>
                 {argsOpen ? '收起参数' : '参数'}
@@ -755,22 +765,38 @@ export interface ChatStreamProps {
   pendingAuthz: ReadonlyMap<string, string>
   /** 0.26.0 批 C：查找 / 问题地图的定位目标（null = 无） */
   focus?: FocusSeq | null
+  /** 0.30.0 批 E（E1）：回合 → 该回合的成功文件变更（回合级摘要行；无键 = 该回合无变更） */
+  turnChanges?: ReadonlyMap<string, readonly FileChange[]>
 }
 
-function ChatStreamBody({ rows, dividerIndex, stream, showThinking, actions, pendingAuthz, focus = null }: ChatStreamProps): ReactElement {
+/** 回合段的回合 id：首条 user 行（续轮分隔线也带 turnId），否则取首行 */
+const turnIdOfBlock = (rows: readonly FlowRow[]): string | null => {
+  for (const r of rows) {
+    if (r.kind === 'item' && r.item.kind === 'msg') return r.item.turnId ?? null
+    if (r.kind === 'item' && r.item.kind === 'tool') return r.item.card.turnId
+  }
+  return null
+}
+
+function ChatStreamBody({ rows, dividerIndex, stream, showThinking, actions, pendingAuthz, focus = null, turnChanges }: ChatStreamProps): ReactElement {
   const blocks = useMemo(() => splitTurnBlocks(rows), [rows])
   const dividerKey = dividerIndex >= 0 && dividerIndex < rows.length ? rowKey(rows[dividerIndex]!) : null
   return (
     <ActionsContext.Provider value={actions}>
       <PendingAuthzContext.Provider value={pendingAuthz}>
         <FocusSeqContext.Provider value={focus}>
-          {blocks.map((b) => (
-            <TurnBlock
-              key={b.key}
-              rows={b.rows}
-              dividerKey={dividerKey !== null && b.rows.some((r) => rowKey(r) === dividerKey) ? dividerKey : null}
-            />
-          ))}
+          {blocks.map((b) => {
+            const changes = turnChanges?.get(turnIdOfBlock(b.rows) ?? '') ?? null
+            return (
+              <Fragment key={b.key}>
+                <TurnBlock
+                  rows={b.rows}
+                  dividerKey={dividerKey !== null && b.rows.some((r) => rowKey(r) === dividerKey) ? dividerKey : null}
+                />
+                {changes !== null && <TurnChangesRow turnId={turnIdOfBlock(b.rows) ?? ''} changes={changes} onOpen={actions.openDiff} />}
+              </Fragment>
+            )
+          })}
           <StreamTail stream={stream} showThinking={showThinking} />
         </FocusSeqContext.Provider>
       </PendingAuthzContext.Provider>

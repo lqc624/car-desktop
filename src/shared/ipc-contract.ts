@@ -144,6 +144,11 @@ export const IpcChannel = {
   FileOpen: 'file:open',
   /** 系统打开（main 侧 shell 能力——同 backup:open-dir 先例，不入宿主 dispatch；可执行文件拒绝面） */
   FileShellOpen: 'file:shell-open',
+  // —— 0.30.0 批 E（ZS-16）：文件变更审查（变更摘要 + diff + 安全还原）——
+  /** 变更 diff 读取（只读：写前备份件 ↔ 链上 args.content；评估当前文件可否安全还原；alive 会话落 file/diff 叙事） */
+  FileDiff: 'file:diff',
+  /** 安全还原（校验当前 hash == 链上 after；不一致默认拒 + 逐项强制；先保后变 + file/restore 叙事落链；只还原文件不回滚链） */
+  FileRestore: 'file:restore',
   // —— T-FV-2：任务控制面（任务进程条——用户主动停子代理 / bash 输出尾部 / 停 bash；宿主动作不过授权门） ——
   /** 停止子代理（subagent/kill 落链在 manager 内；settled → fail-visible） */
   SubagentKill: 'subagent:kill',
@@ -920,6 +925,72 @@ export interface FileOpenResultDTO {
   logged: boolean
 }
 
+// ──────────────── 0.30.0 批 E（ZS-16）：文件变更审查 ───────────────—
+
+/** 文件变更种类（事实源 = 链上 fs_write / fs_delete 的成功结果：写前有备份 = 覆盖；无备份 = 新建） */
+export type FileChangeKind = 'create' | 'modify' | 'delete'
+
+/** 还原安全评估（只读判定——file:restore 执行时宿主重验，不信任渲染层缓存） */
+export interface FileRestoreAssessment {
+  /** safe = 当前盘面恰为该次变更的 after；unsafe = 其后被外部 / 后续修改（默认拒，须逐项强制）；unavailable = 原件不可得；readonly = 会话只读回放 */
+  state: 'safe' | 'unsafe' | 'unavailable' | 'readonly'
+  reason?: string
+  currentExists: boolean
+  /** 当前盘面 sha256（文件存在时；不打印路径值） */
+  currentSha256: string | null
+}
+
+/** file:diff 入参：seq = 该次变更的 toolResult 链 seq（备份记录所在事件） */
+export interface FileDiffRequest {
+  workspaceId: string
+  sessionId: string
+  seq: number
+}
+
+export interface FileDiffResultDTO {
+  /** 模型给出的路径原样（相对工作区或绝对） */
+  path: string
+  kind: FileChangeKind
+  tool: 'fs_write' | 'fs_delete'
+  turnId: string
+  seq: number
+  /** 写前原件（备份件；fs_read 同管线脱敏 + 截断）——新建 / 备份不可得 = null */
+  before: string | null
+  /** 写后内容（链上 args.content，同脱敏）——删除 = null */
+  after: string | null
+  /** none = 新建无写前备份；missing = 备份已被淘汰 / 移除；directory = 目录删除整树备份（不在还原范围）；binary = 原件疑似二进制；unreadable = 读取失败 */
+  beforeState: 'available' | 'none' | 'missing' | 'directory' | 'binary' | 'unreadable'
+  beforeBytes: number | null
+  afterBytes: number | null
+  /** after 指纹（写入回执 sha256 / 删除前 deletedSha256；老链缺席时可由 content 现算） */
+  afterSha256: string | null
+  truncated?: boolean
+  redactedCount: number
+  restore: FileRestoreAssessment
+  /** file/diff 叙事是否已落链（alive = true；只读回放 = false） */
+  logged: boolean
+}
+
+export interface FileRestoreRequest {
+  workspaceId: string
+  sessionId: string
+  seq: number
+  /** 不安全还原须显式 true（逐项强制确认）；其它取值一律按非强制处理 */
+  forced?: boolean
+}
+
+export interface FileRestoreResultDTO {
+  ok: true
+  path: string
+  fromSeq: number
+  forced: boolean
+  /** 还原前对当前内容的先保后变备份（目标不存在 = 无可保留内容 → null） */
+  backup: { path: string; bytes: number } | null
+  /** 还原落盘后校验的 sha256（== 原件） */
+  restoredSha256: string
+  logged: boolean
+}
+
 /** T-FV-2：bash 后台任务输出尾部（tail 已过内核 redact 脱敏；输出内容不落链） */
 export interface BashOutputResultDTO {
   taskId: string
@@ -1430,6 +1501,8 @@ export interface IpcRequestMap {
   [IpcChannel.FilePreview]: { workspaceId: string; sessionId: string; path: string }
   [IpcChannel.FileOpen]: { workspaceId: string; sessionId: string; path: string; how: 'system' | 'browser' }
   [IpcChannel.FileShellOpen]: { path: string; how: 'system' | 'browser' }
+  [IpcChannel.FileDiff]: FileDiffRequest
+  [IpcChannel.FileRestore]: FileRestoreRequest
   [IpcChannel.SubagentKill]: { workspaceId: string; sessionId: string; subagentId: string }
   [IpcChannel.BashOutput]: { workspaceId: string; sessionId: string; taskId: string }
   [IpcChannel.BashKill]: { workspaceId: string; sessionId: string; taskId: string }
@@ -1625,6 +1698,10 @@ export interface CarBridge {
   fileOpen(workspaceId: string, sessionId: string, path: string, how: 'system' | 'browser'): Promise<FileOpenResultDTO>
   /** T-FV：系统打开（main 侧 shell；可执行扩展拒绝面） */
   fileShellOpen(path: string, how: 'system' | 'browser'): Promise<{ ok: boolean; error?: string }>
+  /** 0.30.0 批 E（ZS-16）：变更 diff（写前备份件 ↔ 链上 content；含还原安全评估） */
+  fileDiff(workspaceId: string, sessionId: string, seq: number): Promise<FileDiffResultDTO>
+  /** 0.30.0 批 E（ZS-16）：安全还原（当前 hash == 链上 after；不一致须 forced:true 逐项强制；先保后变 + file/restore 叙事） */
+  fileRestore(workspaceId: string, sessionId: string, seq: number, forced?: boolean): Promise<FileRestoreResultDTO>
   /** T-FV-2：停止子代理（manager.kill 自落 subagent/kill 链） */
   killSubagent(workspaceId: string, sessionId: string, subagentId: string): Promise<{ ok: true; subagentId: string; note: string }>
   /** T-FV-2：bash 后台任务输出尾部（读取面已脱敏） */

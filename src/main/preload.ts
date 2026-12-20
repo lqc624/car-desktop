@@ -163,6 +163,9 @@ const bridge: CarBridge = {
   filePreview: (workspaceId, sessionId, path) => ipcRenderer.invoke(IpcChannel.FilePreview, { workspaceId, sessionId, path }),
   fileOpen: (workspaceId, sessionId, path, how) => ipcRenderer.invoke(IpcChannel.FileOpen, { workspaceId, sessionId, path, how }),
   fileShellOpen: (path, how) => ipcRenderer.invoke(IpcChannel.FileShellOpen, { path, how }),
+  // —— 0.30.0 批 E（ZS-16）：文件变更审查（diff 读取 / 安全还原 = 宿主） ——
+  fileDiff: (workspaceId, sessionId, seq) => ipcRenderer.invoke(IpcChannel.FileDiff, { workspaceId, sessionId, seq }),
+  fileRestore: (workspaceId, sessionId, seq, forced) => ipcRenderer.invoke(IpcChannel.FileRestore, { workspaceId, sessionId, seq, forced }),
   // —— T-FV-2：任务控制面（停子代理 / bash 输出尾部 / 停 bash——宿主动作不过授权门） ——
   killSubagent: (workspaceId, sessionId, subagentId) => ipcRenderer.invoke(IpcChannel.SubagentKill, { workspaceId, sessionId, subagentId }),
   bashOutput: (workspaceId, sessionId, taskId) => ipcRenderer.invoke(IpcChannel.BashOutput, { workspaceId, sessionId, taskId }),

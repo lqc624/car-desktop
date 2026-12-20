@@ -8,7 +8,7 @@
 //   ws/S-other（2 回合）· ws2/S-main（2 回合，同 sid 异工作区——草稿隔离）
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { SessionFileStore, SessionLog } from '@lqc123qwe/car-runtime'
 
 const filler = '这一行是填充文本，用来把工具结果撑过折叠阈值。'.repeat(24)
@@ -82,6 +82,12 @@ function buildChain(dir, sid, title, o) {
         log.append('model', 'toolCall', id, { id: cDel, tool: 'fs_delete', args: { path: 'out/notes.txt' } })
         log.append('plugin', 'toolResult', id, { id: cDel, result: { ok: true, path: 'out/notes.txt', deletedSha256: 'x', deletedBytes: 10 } })
       }
+    } else if (o.diff) {
+      // 批 E 夹具：逐回合的文件变更（fs_write / fs_delete 成功——args.content = 写后全文；结果带 sha256 与写前备份件指针）
+      for (const c of o.diff[t - 1] ?? []) {
+        log.append('model', 'toolCall', id, { id: c.id, tool: c.tool, args: c.args })
+        log.append('plugin', 'toolResult', id, { id: c.id, result: c.result })
+      }
     } else {
       const cidA = `call_${t}_a`
       log.append('model', 'toolCall', id, { id: cidA, tool: 'fs_read', args: { path: `src/mod${t}.ts` } })
@@ -148,6 +154,33 @@ export function prepareEnv({ envDir, mockBaseUrl }) {
   // browserEnabled:true = main 启动期对主窗口 appendSwitch(remote-debugging-port=CAR_CDP_PORT)——CDP 驱动缝
   writeFileSync(join(userData, 'browser-settings.json'), JSON.stringify({ browserEnabled: true }, null, 2), 'utf8')
 
+  // 批 E 夹具：文件变更审查（S-diff）——写前备份件落在 userData/backups/<夹具目录>/<sid>/op-N/ 下
+  // （宿主 file:diff 按备份根做词法校验后经 fs_read 管线读取）；工作区文件的当前盘面决定安全评估：
+  //   T1 新建 docs/change.md（无写前备份 → 不可还原）· T2 覆盖 docs/change.md（盘面 == after → safe）+ 新建 docs/other.md（两张卡成组 → 组头「修改 2 个文件」）
+  //   T3 删除 out/vanish.txt（盘面被外部重建 → unsafe）
+  const shaOf = (s) => createHash('sha256').update(s, 'utf8').digest('hex')
+  const diffSid = 'S-diff'
+  const backupFile = (n, name, content) => {
+    const p = join(userData, 'backups', 'e2e-ws', diffSid, `op-${n}`, name)
+    mkdirSync(dirname(p), { recursive: true })
+    writeFileSync(p, content, 'utf8')
+    return { path: p, bytes: Buffer.byteLength(content, 'utf8') }
+  }
+  const changeV1 = '# 变更走查\n\n第一行\n第二行\n第三行\n'
+  const changeV2 = '# 变更走查\n\n第一行（已改）\n第二行\n第三行\n第四行（新增）\n'
+  const changeBk = backupFile(2, 'change.md', changeV1)
+  writeFileSync(join(ws, 'docs', 'change.md'), changeV2, 'utf8')
+  writeFileSync(join(ws, 'docs', 'other.md'), '# 另一文件\n', 'utf8')
+  const vanish = '请删掉我\n'
+  const vanishBk = backupFile(3, 'vanish.txt', vanish)
+  writeFileSync(join(ws, 'out', 'vanish.txt'), '外部进程重建的内容\n', 'utf8')
+  const diffCalls = [
+    [{ id: 'call_1_create', tool: 'fs_write', args: { path: 'docs/change.md', content: changeV1 }, result: { ok: true, path: 'docs/change.md', bytes: Buffer.byteLength(changeV1, 'utf8'), sha256: shaOf(changeV1) } }],
+    [{ id: 'call_2_modify', tool: 'fs_write', args: { path: 'docs/change.md', content: changeV2 }, result: { ok: true, path: 'docs/change.md', bytes: Buffer.byteLength(changeV2, 'utf8'), sha256: shaOf(changeV2), backup: { path: changeBk.path, bytes: changeBk.bytes } } },
+     { id: 'call_2_other', tool: 'fs_write', args: { path: 'docs/other.md', content: '# 另一文件\n' }, result: { ok: true, path: 'docs/other.md', bytes: Buffer.byteLength('# 另一文件\n', 'utf8'), sha256: shaOf('# 另一文件\n') } }],
+    [{ id: 'call_3_delete', tool: 'fs_delete', args: { path: 'out/vanish.txt' }, result: { ok: true, path: 'out/vanish.txt', deletedSha256: shaOf(vanish), deletedBytes: Buffer.byteLength(vanish, 'utf8'), backup: { path: vanishBk.path, bytes: vanishBk.bytes } } }],
+  ]
+
   const out = {
     ws,
     ws2,
@@ -206,6 +239,13 @@ export function prepareEnv({ envDir, mockBaseUrl }) {
       tag: 'AUTO',
       userText: (t) => `这是批D自动标题夹具的首条消息，长度明显超过二十四个字，用来验证截断与省略号`,
       noTitle: true,
+    }),
+    // 批 E 夹具：文件变更审查会话——新建 / 覆盖（safe）/ 删除（unsafe）三次成功变更（变更摘要行 · 工具卡入口 · diff 页签 · 还原断言用）
+    diff: buildChain(ws, diffSid, '变更走查会话', {
+      turns: 3,
+      tag: 'DIFF',
+      userText: (t) => `DIFF-Q${t}：变更走查`,
+      diff: diffCalls,
     }),
   }
   return out

@@ -1133,6 +1133,43 @@ button.sp-reclaim:hover {
 .att-chip { cursor: pointer; }
 .att-chip:hover { border-color: var(--accent); color: var(--accent); }
 
+/* ── 0.30.0 批 E（ZS-16）：文件变更审查——回合级变更摘要行 / 会话级全部变更清单 / 查看器「变更」页签（行级 diff + 安全还原） ── */
+.turn-changes { margin: 2px 0 6px 46px; }
+.turn-changes .tc-head { display: inline-flex; align-items: center; gap: 8px; background: none; border: 0; padding: 0; cursor: pointer; font: inherit; }
+.turn-changes .tc-badge { background: var(--panel); border: 1px solid var(--border); color: var(--text-2); }
+.turn-changes-list { margin-top: 6px; display: flex; flex-direction: column; gap: 4px; }
+.turn-change { display: flex; align-items: center; gap: 8px; font-size: 0.74rem; padding: 4px 8px; border-left: 2px solid var(--border); background: var(--panel); border-radius: 6px; flex-wrap: wrap; }
+.turn-change .file-path { cursor: default; }
+.turn-change .file-path:hover { color: inherit; border-color: transparent; }
+.diff-kind { font-size: 0.64rem; font-weight: 600; padding: 1px 7px; border-radius: 99px; white-space: nowrap; }
+.diff-kind.k-create { color: #1a7f37; background: #dafbe1; }
+.diff-kind.k-modify { color: #9a6700; background: #fff8c5; }
+.diff-kind.k-delete { color: #cf222e; background: #ffebe9; }
+.fv-tabs { display: inline-flex; gap: 2px; margin-left: 8px; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 2px; }
+.fv-tab { border: 0; background: none; padding: 3px 10px; border-radius: 6px; font: inherit; font-size: 0.76rem; cursor: pointer; color: var(--text-2); }
+.fv-tab.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.fv.changes-modal { width: min(760px, 94vw); }
+.changes-list { flex: 1; min-height: 0; overflow: auto; padding: 12px 18px; display: flex; flex-direction: column; gap: 6px; }
+.diff-view { flex: 1; min-height: 0; display: flex; flex-direction: column; margin: 0 16px 12px; }
+.diff-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 0.76rem; padding: 8px 0 6px; }
+.diff-note { font-size: 0.74rem; margin: 0 0 6px; }
+.diff-note.warn { color: #b7791f; }
+.diff-stats { display: flex; gap: 12px; align-items: baseline; font-size: 0.74rem; font-family: Consolas, monospace; padding: 4px 0 6px; }
+.diff-add { color: #1a7f37; font-weight: 600; }
+.diff-del { color: #cf222e; font-weight: 600; }
+.diff-body { flex: 1; min-height: 0; overflow: auto; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); font-family: Consolas, monospace; font-size: 0.72rem; line-height: 1.5; }
+.diff-row { display: grid; grid-template-columns: 44px 44px 1fr; align-items: stretch; }
+.diff-row.add { background: #e6ffec; }
+.diff-row.del { background: #ffebe9; }
+.diff-row.same .diff-text { color: var(--text-2); }
+.diff-ln { text-align: right; padding: 0 8px; color: var(--text-3); user-select: none; border-right: 1px solid var(--border); font-variant-numeric: tabular-nums; }
+.diff-text { margin: 0; padding: 0 10px; white-space: pre-wrap; word-break: break-all; font: inherit; }
+.diff-gap { display: block; width: 100%; text-align: left; border: 0; border-top: 1px dashed var(--border); border-bottom: 1px dashed var(--border); background: var(--bg); color: var(--text-3); font: inherit; font-size: 0.7rem; padding: 3px 10px; cursor: pointer; }
+.diff-restore-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 0 0; font-size: 0.76rem; }
+.diff-restore-bar .warn { color: #b7791f; }
+.diff-restore-bar .ok { color: var(--ok); margin: 0; }
+.diff-confirm { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; color: var(--text); }
+
 /* ── T-FV-2：任务进程条（胶囊头 spinner/秒表/N 后台徽标/策略三态 + bash 行/停止/输出尾部——基面沿用 .subagent-panel） ── */
 .subagent-panel .sp-head { cursor: pointer; user-select: none; align-items: center; }
 .subagent-panel .sp-spin { width: 12px; height: 12px; border: 2px solid rgba(127, 127, 127, 0.3); border-top-color: var(--accent, #5e6ad2); border-radius: 50%; animation: sp-rotate 0.8s linear infinite; flex: none; }

@@ -137,7 +137,9 @@ import { CONTINUE_RUN_PROMPT } from '../shared/run-prompts.ts'
 import { thinkingRowsForDisplay, type StreamBuf } from './stream-thinking'
 import { todoRowsFrom, type TodoState } from './todo-rows'
 import { taskPanelExpandedOf } from './panel-expand.ts'
-import { generatedFilesOf, sortForDisplay } from './generated-files.ts'
+import { generatedFilesOf, pathKey, sortForDisplay } from './generated-files.ts'
+import { changeStatsOf, changesByTurn, fileChangesOf } from './file-changes.ts'
+import { SessionChangesModal } from './ChangesList'
 import { ProducedPane } from './ProducedPane'
 // 0.29.0 批 D：会话列表派生 / 阅读位持久化 / 系统通知裁决 / 子链只读视图
 import { archivedSessions, BADGE_LABEL, childChainLabel, childrenOf, sessionBadges, topLevelSessions, wsHeadSummary, type SessionBadge, type SessionSort } from './session-list.ts'
@@ -383,6 +385,11 @@ function buildChatItems(events: SessionEventDTO[], runningTurnId: string | undef
           card.result = r.answered === true ? `已作答（${r.answers?.length ?? 0} 问——明细见审计页）` : '未答（回合中断/会话关闭）'
         } else {
           card.result = JSON.stringify(p['result'])
+          // 0.30.0 批 E（ZS-16）：fs_write / fs_delete 成功 → 变更锚（「查看变更」入口；kind 与 file-changes 派生同口径）
+          if ((card.tool === 'fs_write' || card.tool === 'fs_delete') && p['result'] != null && typeof p['result'] === 'object' && (p['result'] as { ok?: unknown }).ok === true) {
+            const r = p['result'] as { backup?: unknown }
+            card.change = { seq: e.seq, kind: card.tool === 'fs_delete' ? 'delete' : r.backup != null && typeof r.backup === 'object' && typeof (r.backup as { path?: unknown }).path === 'string' ? 'modify' : 'create' }
+          }
           // 0.25.0（ZS-5）：bash 后台任务登记（退出事实由 bash/exit 叙事回填）
           if (card.tool === 'bash_run') {
             const taskId = (p['result'] as { taskId?: unknown } | null)?.['taskId']
@@ -846,6 +853,8 @@ export function App() {
   const [viewer, setViewer] = useState<ViewerTarget | null>(null)
   // 0.28：会话产出区（右侧多块展示）——打开的块按绝对路径记（会话内 UI 态，不落链）；切会话清空
   const [producedOpen, setProducedOpen] = useState(false)
+  // 0.30.0 批 E（ZS-16）：会话级「全部变更」清单开合（端侧 UI 态，不落链）
+  const [changesOpen, setChangesOpen] = useState(false)
   const [producedBlocks, setProducedBlocks] = useState<string[]>([])
   const [producedActive, setProducedActive] = useState<string | null>(null)
   useEffect(() => {
@@ -2145,6 +2154,9 @@ export function App() {
     () => sortForDisplay(generatedFilesOf(events)).map((f) => ({ ...f, abs: selected ? resolveViewerPath(selected.path, f.path) : f.path })),
     [events, selected],
   )
+  // 0.30.0 批 E（E1 / ZS-16）：本会话文件变更清单（fs_write / fs_delete 成功结果的纯投影——回合级摘要行 / 会话级清单 / 查看变更锚同源）
+  const fileChanges = useMemo(() => fileChangesOf(events), [events])
+  const turnChanges = useMemo(() => changesByTurn(fileChanges), [fileChanges])
   // T-MP：显示文件修改过程——过滤 fs_write/fs_delete 工具卡（fs_read 保留；pendingCount 只数 msg 不受影响）
   const visibleItems = useMemo(
     () => (showFsCards ? items : items.filter((it) => !(it.kind === 'tool' && (it.card.tool === 'fs_write' || it.card.tool === 'fs_delete')))),
@@ -2516,7 +2528,22 @@ export function App() {
   /** T-FV：打开文件查看器（相对路径按工作区 root 词法解析——与宿主 fsReadTool 同口径） */
   const openFileViewer = (rawPath: string, source: 'produced' | 'attach'): void => {
     if (!selected || !openId) return
-    setViewer({ workspaceId: selected.id, sessionId: openId, path: resolveViewerPath(selected.path, rawPath), source })
+    // 0.30.0 批 E（ZS-16）：产出文件带最近一次成功变更锚——查看器出「变更」页签
+    const last = [...fileChanges].reverse().find((c) => c.key === pathKey(rawPath))
+    setViewer({ workspaceId: selected.id, sessionId: openId, path: resolveViewerPath(selected.path, rawPath), source, ...(last ? { change: { seq: last.seq } } : {}) })
+  }
+
+  /** 0.30.0 批 E（ZS-16）：打开某次变更的 diff（查看器落在「变更」页签——行级 diff + 安全还原） */
+  const openDiff = (seq: number): void => {
+    if (!selected || !openId) return
+    const ch = fileChanges.find((c) => c.seq === seq)
+    if (!ch) return
+    setViewer({ workspaceId: selected.id, sessionId: openId, path: resolveViewerPath(selected.path, ch.path), source: 'produced', change: { seq }, openDiffTab: true })
+  }
+
+  /** 批 E 还原成功：file/restore 叙事经会话事件推送入链（投影自动更新）；这里只给状态条回执 */
+  const onFileRestored = (): void => {
+    setStatus('已还原到该次变更之前（file/restore 叙事落链 · 还原前的当前内容已先备份）')
   }
 
   /** 0.28：在右侧产出区打开 / 激活一个文件块（相对路径按工作区 root 词法解析——与查看器同口径） */
@@ -2589,6 +2616,7 @@ export function App() {
     copyText,
     openFileViewer: (rawPath) => openFileViewer(rawPath, 'produced'),
     openProduced,
+    openDiff: (seq) => openDiff(seq),
     openSubagentChain: (subagentId) => {
       setAuditFocus(subagentId)
       setView('audit')
@@ -2616,6 +2644,7 @@ export function App() {
       copyText: (text) => actionsRef.current.copyText(text),
       openFileViewer: (rawPath) => actionsRef.current.openFileViewer(rawPath),
       openProduced: (rawPath) => actionsRef.current.openProduced(rawPath),
+      openDiff: (seq) => actionsRef.current.openDiff(seq),
       openSubagentChain: (subagentId) => actionsRef.current.openSubagentChain(subagentId),
       openAudit: () => actionsRef.current.openAudit(),
       jumpToAuthz: (requestId) => actionsRef.current.jumpToAuthz(requestId),
@@ -3347,6 +3376,17 @@ export function App() {
                   📄 产出 {generatedFiles.length} ▸
                 </button>
               )}
+              {/* 0.30.0 批 E（E1）：会话级「全部变更」入口——本会话 fs_write / fs_delete 成功变更数（去重文件数） */}
+              {fileChanges.length > 0 && (
+                <button
+                  className={`pill${changesOpen ? ' on' : ''}`}
+                  data-testid="changes-toggle"
+                  onClick={() => setChangesOpen((v) => !v)}
+                  title="本会话的全部文件变更（新建 / 覆盖 / 删除——每次成功变更可查看 diff、安全还原）"
+                >
+                  ✎ 变更 {changeStatsOf(fileChanges).files} ▸
+                </button>
+              )}
               {/* 0.26.0 批 C（ZS-10）：会话切换器（Ctrl+K）——当前工作区会话清单按标题/ID 过滤 */}
               {showSwitcher && (
                 <div className="ctx-pop cap-menu" data-pop-root data-testid="session-switcher">
@@ -3957,7 +3997,7 @@ export function App() {
                   不同会话同 seq 的组会复用实例继承状态：S-prod 展开 g7 后切到 S-sentinel 其 g7 也是展开的） */}
               <ChatTickContext.Provider value={nowTick}>
                 <RunProgressContext.Provider value={runProgressLive}>
-                <ChatStream rows={flowRows} key={openId ?? ''} dividerIndex={dividerIndex} stream={stream} showThinking={showThinking} actions={streamActions} pendingAuthz={pendingAuthz} focus={focus} />
+                <ChatStream rows={flowRows} key={openId ?? ''} dividerIndex={dividerIndex} stream={stream} showThinking={showThinking} actions={streamActions} pendingAuthz={pendingAuthz} focus={focus} turnChanges={turnChanges} />
                 </RunProgressContext.Provider>
               </ChatTickContext.Provider>
             </div>
@@ -4370,7 +4410,18 @@ export function App() {
         )}
       </main>
       {/* T-FV：文件查看器弹层（全屏遮罩——Esc/遮罩点击/✕ 关闭） */}
-      {viewer && <FileViewer target={viewer} onClose={() => setViewer(null)} />}
+      {viewer && <FileViewer target={viewer} onClose={() => setViewer(null)} onRestored={onFileRestored} />}
+      {/* 0.30.0 批 E（E1）：会话级「全部变更」清单（纯派生；行上「查看变更」→ 查看器「变更」页签） */}
+      {changesOpen && fileChanges.length > 0 && (
+        <SessionChangesModal
+          changes={fileChanges}
+          onOpen={(seq) => {
+            setChangesOpen(false)
+            openDiff(seq)
+          }}
+          onClose={() => setChangesOpen(false)}
+        />
+      )}
       {chainView && (
         <ChainView
           state={chainView}

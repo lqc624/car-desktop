@@ -129,7 +129,7 @@ test('zb46-4 接线静态门：入口条件 / 产出区挂在会话列右侧 / �
   assert.ok(chatAt < paneAt && paneAt < rowCloseAt, '产出区在会话列之后、行容器闭合之前（同一行 → 右侧）')
   assert.match(app, /const openProduced = \(rawPath: string\): void => \{\n    if \(!selected \|\| !openId\) return\n    const p = resolveViewerPath\(selected\.path, rawPath\)\n    setProducedBlocks\(\(prev\) => \(prev\.includes\(p\) \? prev : \[...prev, p\]\)\)\n    setProducedActive\(p\)\n    setProducedOpen\(true\)\n  \}/, '开块：路径按工作区根解析、已在则不重复、设为活动块、打开产出区')
   assert.match(app, /setProducedBlocks\(\[\]\)\n    setProducedActive\(null\)\n  \}, \[openId\]\)/, '切会话清空已打开的块')
-  assert.match(app, /\{viewer && <FileViewer target=\{viewer\} onClose=\{\(\) => setViewer\(null\)\} \/>/, '查看器弹层仍在（fs_read 卡片 / 附件入口不走产出区）')
+  assert.match(app, /\{viewer && <FileViewer target=\{viewer\} onClose=\{\(\) => setViewer\(null\)\}(?: onRestored=\{onFileRestored\})? \/>/, '查看器弹层仍在（fs_read 卡片 / 附件入口不走产出区；0.30.0 批 E 多一个还原回执回调）')
   const stream = srcText('../src/renderer/ChatStream.tsx')
   assert.match(stream, /onClick=\{\(\) => \(card\.tool === 'fs_write' \? actions\.openProduced : actions\.openFileViewer\)\(card\.argsPath!\)\}/, '卡片路径分流：fs_write → 产出区块；其余 → 查看器')
   assert.match(stream, /openProduced: \(rawPath: string\) => void/, '聊天流动作面登记 openProduced')

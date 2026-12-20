@@ -55,6 +55,11 @@ export interface ToolCard {
   /** bash_run 后台任务 id（工具结果携带）与退出事实 */
   bgTaskId?: string
   bgExit?: BashExitFact
+  /**
+   * 0.30.0 批 E（ZS-16）：fs_write / fs_delete 成功结果的变更锚（seq = toolResult 链 seq——
+   * 「查看变更」入口 → file:diff / file:restore 的入参）；写失败 / 被拒的卡无此键
+   */
+  change?: { seq: number; kind: 'create' | 'modify' | 'delete' }
 }
 
 /** 0.26.0 批 D（P1）：压缩叙事分隔条事实（payload 取数；老链缺字段为 null，展示层退化旧文案） */

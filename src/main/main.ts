@@ -487,6 +487,9 @@ function registerIpc(): void {
   // —— T-FV：文件查看器（预览/落链走宿主；shell 打开 = main 侧能力，同 backup:open-dir 先例） ——
   ipcMain.handle(IpcChannel.FilePreview, (_event, payload: unknown) => callHost(IpcChannel.FilePreview, payload))
   ipcMain.handle(IpcChannel.FileOpen, (_event, payload: unknown) => callHost(IpcChannel.FileOpen, payload))
+  // 0.30.0 批 E（ZS-16）：文件变更审查——diff 读取 / 安全还原均走宿主（备份区读取与先保后变在宿主，main 只转发）
+  ipcMain.handle(IpcChannel.FileDiff, (_event, payload: unknown) => callHost(IpcChannel.FileDiff, payload))
+  ipcMain.handle(IpcChannel.FileRestore, (_event, payload: unknown) => callHost(IpcChannel.FileRestore, payload))
   ipcMain.handle(IpcChannel.FileShellOpen, async (_event, payload: unknown) => {
     const p = (payload ?? {}) as { path?: unknown; how?: unknown }
     const target = typeof p.path === 'string' ? p.path : ''

@@ -14,6 +14,7 @@ import { useCallback, useEffect, useRef, useState, type ReactElement } from 'rea
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
 import { MdBody } from './MdBody'
+import { DiffPane } from './DiffPane'
 import {
   classifyPreviewFile,
   extOf,
@@ -31,6 +32,10 @@ export interface ViewerTarget {
   path: string
   /** 徽标语义：fs_write 产出 / file/attach 附件 */
   source: 'produced' | 'attach'
+  /** 0.30.0 批 E（ZS-16）：该文件的某次变更锚（seq = toolResult 链 seq）——有则出「变更」页签（行级 diff + 安全还原） */
+  change?: { seq: number }
+  /** 打开即落在「变更」页签（从「查看变更」入口打开时）；缺省落在预览 */
+  openDiffTab?: true
 }
 
 const baseName = (p: string): string => p.split(/[\\/]/).pop() || p
@@ -114,10 +119,12 @@ export function PreviewBody({ data, path }: { data: FilePreviewResultDTO; path: 
   )
 }
 
-export function FileViewer({ target, onClose }: { target: ViewerTarget; onClose: () => void }): ReactElement {
+export function FileViewer({ target, onClose, onRestored }: { target: ViewerTarget; onClose: () => void; onRestored?: () => void }): ReactElement {
   const [data, setData] = useState<FilePreviewResultDTO | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
+  // 0.30.0 批 E（ZS-16）：「预览 | 变更」页签——变更页签只在带变更锚时出现；缺省落在预览（从「查看变更」入口打开时缺省落在变更页）
+  const [tab, setTab] = useState<'preview' | 'diff'>(target.change && target.openDiffTab ? 'diff' : 'preview')
   // ── Z-7 反向感知（0.12.0 / D-V12-2）：选区 + 滚动上报（main 持态防抖写盘 → fileviewer_get_view 数据源）──
   const bodyRef = useRef<HTMLDivElement | null>(null)
   const reportTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -233,10 +240,24 @@ export function FileViewer({ target, onClose }: { target: ViewerTarget; onClose:
           </div>
           <span className="fv-badge">{badge}</span>
           {data && !data.logged && <span className="fv-badge warn">回放会话 · 动作未落链</span>}
+          {/* 0.30.0 批 E（ZS-16）：带变更锚时的页签——预览（当前盘面）/ 变更（该次写入前后 diff + 安全还原） */}
+          {target.change !== undefined && (
+            <div className="fv-tabs" data-testid="fv-tabs">
+              <button className={`fv-tab${tab === 'preview' ? ' on' : ''}`} data-testid="fv-tab-preview" onClick={() => setTab('preview')}>
+                预览
+              </button>
+              <button className={`fv-tab${tab === 'diff' ? ' on' : ''}`} data-testid="fv-tab-diff" onClick={() => setTab('diff')}>
+                变更
+              </button>
+            </div>
+          )}
           <button className="fv-close" title="关闭" onClick={onClose}>
             ✕
           </button>
         </div>
+        {tab === 'diff' && target.change !== undefined ? (
+          <DiffPane workspaceId={target.workspaceId} sessionId={target.sessionId} seq={target.change.seq} onRestored={onRestored} />
+        ) : (
         <div className="fv-body" ref={bodyRef}>
           {error != null ? (
             <p className="fv-err">{error}</p>
@@ -246,6 +267,7 @@ export function FileViewer({ target, onClose }: { target: ViewerTarget; onClose:
             <PreviewBody data={data} path={target.path} />
           )}
         </div>
+        )}
         <div className="fv-foot">
           <button className="btn sm" disabled={data == null} onClick={() => void shellOpen('system')}>
             在系统中打开
