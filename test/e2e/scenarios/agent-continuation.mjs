@@ -12,7 +12,7 @@ export async function run(ctx) {
   const { api, page, ledger, shot, ws } = ctx
   await page.openSession('ws', 'S-other')
   await api.clickSel('[title="在此工作区新建会话"]')
-  await waitFor(api, `document.querySelector('.item.sess.sel')?.textContent?.includes('未命名会话') && document.querySelectorAll('.chat-scroll .msg.user').length === 0`, 10000)
+  await waitFor(api, `/会话 \\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}/.test(document.querySelector('.item.sess.sel')?.textContent || '') && document.querySelectorAll('.chat-scroll .msg.user').length === 0`, 10000)
   await page.setInput(TA, 'AGENT-PLAN：达到步数边界后续跑')
   await page.focusTa()
   await api.clickText('发送', '.chat-input button')
@@ -68,7 +68,7 @@ export async function run(ctx) {
   // CR-3 修「顶部状态条滞后」：续轮中途的 max-steps 收口由 scheduled 叙事承接——失败状态条不上屏 / 被取消（.status 不含「回合中止」）
   ledger.rec('AGENT-10', 'CR-3 修：续轮中途的 max-steps 收口不挂失败状态条（.status 不含「回合中止」；失败块仍由 R4 改判不出）', dom.resumedException && !String(dom.statusText ?? '').includes('回合中止'), { statusText: dom.statusText })
   await api.clickSel('[title="在此工作区新建会话"]')
-  await waitFor(api, `document.querySelector('.item.sess.sel')?.textContent?.includes('未命名会话') && document.querySelectorAll('.chat-scroll .msg.user').length === 0`, 10000)
+  await waitFor(api, `/会话 \\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}/.test(document.querySelector('.item.sess.sel')?.textContent || '') && document.querySelectorAll('.chat-scroll .msg.user').length === 0`, 10000)
   await page.setInput(TA, 'AGENT：正常连续工具环')
   await page.focusTa()
   await api.clickText('发送', '.chat-input button')
@@ -99,7 +99,7 @@ export async function run(ctx) {
   const saved = await api.eval(`window.car.continuationSettingsGet()`)
   const changed = await api.eval(`window.car.continuationSettingsSet({ budget: { maxRounds: 1, checkpointEverySteps: 1 }, wrapup: true })`)
   await api.clickSel('[title="在此工作区新建会话"]')
-  await waitFor(api, `document.querySelector('.item.sess.sel')?.textContent?.includes('未命名会话') && document.querySelectorAll('.chat-scroll .msg.user').length === 0`, 10000)
+  await waitFor(api, `/会话 \\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}/.test(document.querySelector('.item.sess.sel')?.textContent || '') && document.querySelectorAll('.chat-scroll .msg.user').length === 0`, 10000)
   await page.setInput(TA, 'AGENT-WRAPUP：达到预算边界后收尾')
   await page.focusTa()
   await api.clickText('发送', '.chat-input button')
@@ -181,7 +181,7 @@ export async function run(ctx) {
 
   // CR-3 修反例（AGENT-11）：没被驱动器承接的失败（白名单外 error）照 0.23.1 仍上失败状态条 + 失败块（无续段叙事 / 无止损行）
   await api.clickSel('[title="在此工作区新建会话"]')
-  await waitFor(api, `document.querySelector('.item.sess.sel')?.textContent?.includes('未命名会话') && document.querySelectorAll('.chat-scroll .msg.user').length === 0`, 10000)
+  await waitFor(api, `/会话 \\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}/.test(document.querySelector('.item.sess.sel')?.textContent || '') && document.querySelectorAll('.chat-scroll .msg.user').length === 0`, 10000)
   await page.setInput(TA, 'FAIL：触发一次不可重试的失败（状态条面）')
   await page.focusTa()
   await api.clickText('发送', '.chat-input button')

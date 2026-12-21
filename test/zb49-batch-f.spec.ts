@@ -17,6 +17,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import {
   SESSION_LIST_CACHE_FILE,
+  defaultSessionTitle,
   listSessions,
   noteSessionAppended,
   readSessionListCache,
@@ -106,7 +107,9 @@ test('zb49-1 F1 冷启动建账: 首次列表逐文件读内容建侧车（size/
   }
   assert.equal(list.find((s) => s.sessionId === 'A')!.title, '帮我看一下登录页的样式问题', '自动标题 = 首条 user 消息')
   assert.equal(list.find((s) => s.sessionId === 'A')!.titleAuto, true)
-  assert.equal(list.find((s) => s.sessionId === 'B')!.title, '未命名会话', '无 user 消息 = 未命名')
+  // 2026-12-21 会话命名：无 user 消息 = 默认名（创建时刻）——旧口径「未命名会话」
+  assert.equal(list.find((s) => s.sessionId === 'B')!.title, defaultSessionTitle(statSync(fx.file('B')).birthtimeMs), '无 user 消息 = 默认名（创建时刻）')
+  assert.match(list.find((s) => s.sessionId === 'B')!.title, /^会话 \d{2}-\d{2} \d{2}:\d{2}:\d{2}$/)
   assert.equal(list.find((s) => s.sessionId === 'B')!.titleAuto, undefined)
   assert.equal(list.find((s) => s.sessionId === 'C')!.title, '手工标题', '索引标题优先')
   assert.equal(list.find((s) => s.sessionId === 'C')!.titleAuto, undefined, '手工标题不标 titleAuto')
@@ -247,8 +250,10 @@ test('zb49-4 F1 写路径同步维护: 条目在 store.append 之后按行推进
   list = listSessions(fx.root, fx.wsId, fx.plan)
   const fr = list.find((s) => s.sessionId === 'F')!
   assert.equal(fr.eventCount, 3)
-  assert.equal(fr.title, '未命名会话', '与旧算法同口径：首条 user（空白）即基准')
-  assert.equal(fr.titleAuto, true)
+  // 2026-12-21 会话命名：空白首条 = 无可用自动标题 → 默认名（创建时刻），不再显示「未命名会话」也不标「自动」
+  assert.equal(fr.title, defaultSessionTitle(statSync(fx.file('F')).birthtimeMs), '与旧算法同口径：首条 user（空白）即基准')
+  assert.match(fr.title, /^会话 \d{2}-\d{2} \d{2}:\d{2}:\d{2}$/)
+  assert.equal(fr.titleAuto, undefined, '没有可用的自动标题就不标 titleAuto')
   // C：手工标题的会话追加驱动续轮 → 标题不变、不标 titleAuto
   const cLine = line(3, 'user', '驱动器代写', { meta: { source: 'wrapup' } })
   appendFileSync(fx.file('C'), cLine + '\n', 'utf8')

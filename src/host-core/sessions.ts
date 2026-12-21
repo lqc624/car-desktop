@@ -447,7 +447,7 @@ export const AUTO_TITLE_MAX = 24
 
 /**
  * 自动标题派生（0.29.0 批 D / ZS-13）：首条 user 消息文本去首尾空白、空白折叠后截前 ~24 字
- * （ surrogate 对不劈开）；无可用文本 = null（仍显示「未命名会话」）。
+ * （ surrogate 对不劈开）；无可用文本 = null（走默认名 defaultSessionTitle——不再显示「未命名会话」）。
  */
 export function autoTitleOf(firstUserText: string | null | undefined): string | null {
   const squashed = String(firstUserText ?? '').replace(/\s+/g, ' ').trim()
@@ -456,10 +456,72 @@ export function autoTitleOf(firstUserText: string | null | undefined): string | 
   return chars.length <= AUTO_TITLE_MAX ? squashed : chars.slice(0, AUTO_TITLE_MAX).join('') + '…'
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// 2026-12-21 · 会话命名（用户令：「新建会话执行时需要命名下会话名称，现在一堆都是显示未命名会话，都分不清是哪个」）
+//
+// 口径：
+//  - 无可用标题（新建未发消息 / 只有续轮 / 空白首条）→ 默认名 = 创建时刻本地时间
+//    「会话 MM-DD HH:mm:ss」（可区分，不再一律「未命名会话」）；首条 user 消息落链后仍由
+//    自动标题（~24 字）接管；
+//  - 分叉子链标题 = 父会话**有效标题**（索引标题 ?? 自动标题 ?? 默认名）+ ' ⎇'——旧版把兜底
+//    「未命名会话」当父标题持久化进索引（'未命名会话 ⎇…'），子链被锁死无名，此处一并修正；
+//  - 旧版占位标题（'未命名会话' / '未命名会话 ⎇…'）读时自愈：按未命名重算派生名 + 保留原 ⎇
+//    后缀数（只派生不写回索引）；"未命名会话笔记" 这类正常手工标题不在此列；
+//  - 有效标题单点 resolveSessionTitle：列表 / session:open / session:fork / 句柄恢复共用。
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** 分叉谱系后缀（D-Z13-4：子会话标题 = 父有效标题 + 该后缀） */
+export const FORK_TITLE_SUFFIX = ' ⎇'
+
+/** 旧版占位标题（≤0.32 无标题兜底——产出点已全部改走 resolveSessionTitle；存量索引读时自愈） */
+const LEGACY_PLACEHOLDER_TITLE = '未命名会话'
+
+/** 无可用标题时的默认名：按创建时刻（本地时间）生成可区分名「会话 MM-DD HH:mm:ss」 */
+export function defaultSessionTitle(createdAt: number): string {
+  if (!Number.isFinite(createdAt) || createdAt <= 0) return '会话'
+  const d = new Date(createdAt)
+  const p2 = (n: number): string => String(n).padStart(2, '0')
+  return `会话 ${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())}`
+}
+
+/** 旧版占位标题 → 谱系后缀数（'未命名会话' = 0；'未命名会话 ⎇ ⎇' = 2）；不是旧版占位形态 = null */
+function legacyPlaceholderForks(title: string): number | null {
+  if (title === LEGACY_PLACEHOLDER_TITLE) return 0
+  if (!title.startsWith(LEGACY_PLACEHOLDER_TITLE + FORK_TITLE_SUFFIX)) return null
+  const rest = title.slice(LEGACY_PLACEHOLDER_TITLE.length)
+  let n = 0
+  while (rest.startsWith(FORK_TITLE_SUFFIX, n * FORK_TITLE_SUFFIX.length)) n++
+  return n * FORK_TITLE_SUFFIX.length === rest.length ? n : null
+}
+
+export interface ResolvedSessionTitle {
+  title: string
+  titleAuto: boolean
+}
+
+/**
+ * 有效标题单点（sessionInfo / session:open / session:fork / buildResumedHandle 共用）：
+ *  - 索引有标题（且非旧版占位）= 显式标题（重命名 / 分叉持久化 / 子 Agent 派生）原样用，不标自动；
+ *  - 否则派生：自动标题（首条 user 前 ~24 字）优先，无则默认名（创建时刻）；
+ *  - 旧版占位读时自愈：重算派生名 + 保留原 ⎇ 后缀数；
+ *  - titleAuto 只在「派生自首条 user 消息、且无分叉后缀」时为 true（空白首条 / 默认名不算自动标题）。
+ */
+export function resolveSessionTitle(entry: SessionIndexEntry | undefined, autoTitle: string | null, createdAt: number): ResolvedSessionTitle {
+  const raw = entry?.title
+  if (raw !== undefined) {
+    const forks = legacyPlaceholderForks(raw)
+    if (forks === null) return { title: raw, titleAuto: false }
+    const base = autoTitle ?? defaultSessionTitle(createdAt)
+    return { title: base + FORK_TITLE_SUFFIX.repeat(forks), titleAuto: autoTitle !== null && forks === 0 }
+  }
+  return { title: autoTitle ?? defaultSessionTitle(createdAt), titleAuto: autoTitle !== null }
+}
+
 /**
  * 会话元信息（列表行数据源）。idx 可选传入（列表路径已读——避免逐会话重读索引文件）。
  * 0.29.0 批 D（ZS-13）：+headSeq / lastEventAt（链尾行）/ pinned / archived（索引）/ 自动标题
  * （索引无标题时由首条 user 消息派生，titleAuto=true；手动重命名写索引标题后不再派生）。
+ * 2026-12-21：标题统一走 resolveSessionTitle（默认名兜底 + 旧版占位读时自愈）。
  */
 export function sessionInfo(workspaceRoot: string, workspaceId: string, sessionId: string, plan: SessionStoragePlan, idxIn?: SessionIndexFile): SessionInfo {
   const p = plan.fileFor(sessionId)
@@ -469,14 +531,14 @@ export function sessionInfo(workspaceRoot: string, workspaceId: string, sessionI
   // 0.31.0 批 F（ZS-17）：整文件读盘数行 → 侧车 stat 对拍（命中不读内容；漂移重读该文件）
   const meta = listCacheEntryFor(workspaceRoot, sessionId, p, st)
   const entry = idx.sessions[sessionId]
-  const titleAuto = entry?.title === undefined && meta.firstUser
+  const resolved = resolveSessionTitle(entry, meta.autoTitle, st.birthtimeMs)
   return {
     sessionId,
     workspaceId,
     createdAt: st.birthtimeMs,
     eventCount: meta.eventCount,
-    title: entry?.title ?? (meta.autoTitle ?? '未命名会话'),
-    ...(titleAuto ? { titleAuto: true } : {}),
+    title: resolved.title,
+    ...(resolved.titleAuto ? { titleAuto: true } : {}),
     ...(entry?.pinned ? { pinned: true } : {}),
     ...(entry?.archived ? { archived: true } : {}),
     headSeq: meta.headSeq,

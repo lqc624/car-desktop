@@ -1776,7 +1776,8 @@ export function createHostService(opts: HostServiceOptions): HostService {
             exists: true,
             eventCount: known.length,
             headSeq: headSeqOf(known),
-            title: alive.title,
+            // 2026-12-21 会话命名：title 与列表同一派生单点（活句柄的 alive.title 不随自动标题更新——不再透传）
+            title: sessionInfo(root, workspaceId, sessionId, sessionPlanFor(workspaceId, root)).title,
             model: alive.sessionModel,
             modelError: alive.modelError,
             contextWindow: alive.sessionWindow ?? alive.contextWindow,
@@ -1828,7 +1829,8 @@ export function createHostService(opts: HostServiceOptions): HostService {
           else console.error(`[host] session:open 断链（brokenAt seq=${l.brokenAt}）——保持只读回放`)
         }
         if (loaded) {
-          const handle = await buildResumedHandle(workspaceId, sessionId, idx.sessions[sessionId]?.title ?? '未命名会话')
+          // 2026-12-21 会话命名：句柄标题取有效标题单点（自动标题 / 默认名 / 旧占位自愈——不再字面「未命名会话」）
+          const handle = await buildResumedHandle(workspaceId, sessionId, sessionInfo(root, workspaceId, sessionId, plan, idx).title)
           // 1.27.4/0.23.0（S-10）：pendingSteers 更名 pendingAfterRecovery（恢复后仍排队——不自动重跑）
           const pendingAfterRecovery = pendingSteerTurns(handle.log).length
           const rec = handle.recoveryReport
@@ -1889,7 +1891,8 @@ export function createHostService(opts: HostServiceOptions): HostService {
           exists: true,
           eventCount: events.length,
           headSeq: headSeqOf(events),
-          title: idx.sessions[sessionId]?.title ?? '未命名会话',
+          // 2026-12-21 会话命名：只读回放同样走有效标题单点（自动标题 / 默认名）
+          title: sessionInfo(root, workspaceId, sessionId, plan, idx).title,
           model,
           events: afterSeq != null ? events.filter((e) => e.seq > afterSeq) : events,
           recovery: null,
@@ -1909,11 +1912,13 @@ export function createHostService(opts: HostServiceOptions): HostService {
           // 跨运行续写兜底（T-22 起 session:open 已即建句柄——本分支覆盖未打开直发形态）：
           // 已删除 fail-visible（索引面权威）；验链/重建走公共路径（与 open 同构，禁漂移）。
           assertSafeId('会话', sessionId)
-          const idx = readSessionIndex(registry.pathOf(workspaceId))
+          const root = registry.pathOf(workspaceId)
+          const idx = readSessionIndex(root)
           if (idx.sessions[sessionId]?.deleted) {
             throw new Error(`CAR-E-DESKTOP: 会话已删除（${sessionId}）——拒绝续写`)
           }
-          handle = await buildResumedHandle(workspaceId, sessionId, idx.sessions[sessionId]?.title ?? '未命名会话')
+          // 2026-12-21 会话命名：句柄标题取有效标题单点（与 open / 列表同源）
+          handle = await buildResumedHandle(workspaceId, sessionId, sessionInfo(root, workspaceId, sessionId, sessionPlanFor(workspaceId, root), idx).title)
         }
         // 批 C（S-06）：回包自带权威快照（普通回合 = beginActiveTurn 之后；引导 = 入队之后）——
         // 渲染层忙态 / 队列的唯一写权是运行时快照，回包与推送不保序故两路同走新者胜
@@ -2007,7 +2012,9 @@ export function createHostService(opts: HostServiceOptions): HostService {
         mkdirSync(forkPlan.primary, { recursive: true })
         writeFileSync(join(forkPlan.primary, childId + '.jsonl'), fork.log.exportJSONL(), 'utf8')
         const idx = readSessionIndex(root)
-        const parentTitle = idx.sessions[sessionId]?.title ?? '未命名会话'
+        // 2026-12-21 会话命名：父标题取**有效标题**（索引标题 ?? 自动标题 ?? 默认名）——旧版直接读索引
+        // 兜底 `?? '未命名会话'`，把占位符持久化进子链索引（'未命名会话 ⎇…' 且锁死自动标题）
+        const parentTitle = sessionInfo(root, workspaceId, sessionId, forkPlan, idx).title
         idx.sessions[childId] = { title: parentTitle + ' ⎇', forkedFrom: sessionId }
         writeSessionIndex(root, idx)
         return { childSessionId: childId, migrated: fork.migrated }
@@ -2083,9 +2090,11 @@ export function createHostService(opts: HostServiceOptions): HostService {
           }
         }
         writeSessionIndex(root, idx)
-        const file = sessionPlanFor(workspaceId, root).fileFor(sessionId)
+        const restorePlan = sessionPlanFor(workspaceId, root)
+        const file = restorePlan.fileFor(sessionId)
         if (existsSync(file) && loadSessionLog(file).brokenAt === null) {
-          const handle = await buildResumedHandle(workspaceId, sessionId, self.title ?? '未命名会话')
+          // 2026-12-21 会话命名：恢复句柄标题同走有效标题单点（与列表 / open 同源）
+          const handle = await buildResumedHandle(workspaceId, sessionId, sessionInfo(root, workspaceId, sessionId, restorePlan, idx).title)
           handle.appendNarrative('session/restore', restored.length > 1 ? { cascaded: restored.length - 1 } : undefined)
         }
         return { ok: true, restored } satisfies SessionRestoreResult

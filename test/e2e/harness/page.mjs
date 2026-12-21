@@ -31,11 +31,11 @@ export function makePage(api) {
       api.eval(`(() => { const el = document.querySelector(${JSON.stringify(sel)}); if (!el) return null; const proto = el.tagName === 'TEXTAREA' ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype; const s = Object.getOwnPropertyDescriptor(proto, 'value').set; s.call(el, ${JSON.stringify(v)}); el.dispatchEvent(new Event('input', { bubbles: true })); return el.value })()`),
     status: () => api.eval(`document.querySelector('.status')?.textContent ?? null`),
     err: () => api.eval(`document.querySelector('.error[role="alert"]')?.textContent ?? null`),
-    openId: () => api.eval(`(() => { const r = document.querySelector('.item.sess.sel small'); return r ? r.textContent.trim().split(' ')[0] : null })()`),
+    openId: () => api.eval(`document.querySelector('.item.sess.sel')?.getAttribute('data-session-id') ?? null`),
     sessionsOf: (wsName) =>
-      api.eval(`(() => { const g = [...document.querySelectorAll('.ws-group')].find((x) => x.querySelector('.ws-head b')?.textContent === ${JSON.stringify(wsName)}); return g ? [...g.querySelectorAll('.item.sess')].map((s) => (s.querySelector('small')?.textContent ?? '').trim().split(' ')[0]) : null })()`),
+      api.eval(`(() => { const g = [...document.querySelectorAll('.ws-group')].find((x) => x.querySelector('.ws-head b')?.textContent === ${JSON.stringify(wsName)}); return g ? [...g.querySelectorAll('[data-testid="sess-row"]')].map((s) => s.getAttribute('data-session-id')) : null })()`),
     clickSession: (wsName, sid) =>
-      api.eval(`(() => { const g = [...document.querySelectorAll('.ws-group')].find((x) => x.querySelector('.ws-head b')?.textContent === ${JSON.stringify(wsName)}); if (!g) return { ok: false, why: 'no-group' }; const row = [...g.querySelectorAll('.item.sess')].find((s) => (s.querySelector('small')?.textContent ?? '').includes(${JSON.stringify(sid)})); if (!row) return { ok: false, why: 'no-row' }; row.querySelector('.item-main').click(); return { ok: true } })()`),
+      api.eval(`(() => { const g = [...document.querySelectorAll('.ws-group')].find((x) => x.querySelector('.ws-head b')?.textContent === ${JSON.stringify(wsName)}); if (!g) return { ok: false, why: 'no-group' }; const row = [...g.querySelectorAll('.item.sess')].find((s) => s.getAttribute('data-session-id') === ${JSON.stringify(sid)}); if (!row) return { ok: false, why: 'no-row' }; row.querySelector('.item-main').click(); return { ok: true } })()`),
     clickWsHead: (wsName) =>
       api.eval(`(() => { const g = [...document.querySelectorAll('.ws-group')].find((x) => x.querySelector('.ws-head b')?.textContent === ${JSON.stringify(wsName)}); if (!g) return { ok: false }; g.querySelector('.ws-head .item-main').click(); return { ok: true, open: !!g.querySelector('.ws-sessions') } })()`),
     has: (sel) => api.eval(`!!document.querySelector(${JSON.stringify(sel)})`),
@@ -55,7 +55,7 @@ export function makePage(api) {
       return { before, after: await page.openId() }
     },
     wsState: (wsName) =>
-      api.eval(`(() => { const g = [...document.querySelectorAll('.ws-group')].find((x) => x.querySelector('.ws-head b')?.textContent === ${JSON.stringify(wsName)}); if (!g) return null; return { open: !!g.querySelector('.ws-sessions'), ids: [...g.querySelectorAll('.item.sess small')].map((s) => s.textContent.trim().split(' ')[0]) } })()`),
+      api.eval(`(() => { const g = [...document.querySelectorAll('.ws-group')].find((x) => x.querySelector('.ws-head b')?.textContent === ${JSON.stringify(wsName)}); if (!g) return null; return { open: !!g.querySelector('.ws-sessions'), ids: [...g.querySelectorAll('[data-testid="sess-row"]')].map((s) => s.getAttribute('data-session-id')) } })()`),
   }
   return page
 }

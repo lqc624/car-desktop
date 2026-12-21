@@ -20,7 +20,7 @@ export async function run(ctx) {
   // ── 准备：新会话 + 发送 BGSTREAM ──
   await page.openSession('ws', 'S-other')
   await api.clickSel('[title="在此工作区新建会话"]')
-  await waitFor(api, `document.querySelector('.item.sess.sel')?.textContent?.includes('未命名会话') && document.querySelectorAll('.chat-scroll .msg.user').length === 0`, 10000)
+  await waitFor(api, `/会话 \\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}/.test(document.querySelector('.item.sess.sel')?.textContent || '') && document.querySelectorAll('.chat-scroll .msg.user').length === 0`, 10000)
   await page.setInput(TA, 'BGSTREAM：派生后台子代理并继续输出')
   await page.focusTa()
   await api.clickText('发送', '.chat-input button')

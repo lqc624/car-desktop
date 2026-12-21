@@ -10,6 +10,7 @@ import { useEffect, useState } from 'react'
 import type { SessionInfo } from '../shared/ipc-contract'
 import { buildLineage, pickComparePair, forkPointFromEvents, type LineageNode } from './lineage'
 import { alignBranches, type BranchDiff, type DiffSegment } from './branch-diff'
+import { formatFullTime, formatSessionTime, sessionUpdatedAt } from './session-list.ts'
 
 interface ForkPointLite {
   upToSeq: number
@@ -36,6 +37,9 @@ function NodeRow(props: {
   const { node, depth, currentId, forkPoint, picked, onPick, onJump } = props
   const s = node.session
   const selectable = Boolean(s.forkedFrom)
+  const updTs = sessionUpdatedAt(s)
+  const updShort = formatSessionTime(updTs)
+  const updFull = formatFullTime(updTs)
   return (
     <>
       <div className={`lg-row${s.sessionId === currentId ? ' cur' : ''}${picked ? ' picked' : ''}`} style={{ paddingLeft: 12 + depth * 18 }}>
@@ -55,7 +59,7 @@ function NodeRow(props: {
           title={node.orphaned ? '源会话已删/不存在——谱系孤儿节点如实呈现（R-1）' : `打开会话${forkPoint ? `（⎇ 从父第 ${forkPoint.upToSeq} 条消息分出）` : ''}`}
         >
           <span className="lg-title">{s.forkedFrom ? '⎇ ' : ''}{s.title}</span>
-          <span className="lg-meta">{s.eventCount} 件{node.orphaned ? ' · 源已删' : ''}</span>
+          <span className="lg-meta" title={updFull ? `最近更新：${updFull}` : undefined}>{s.eventCount} 件{updShort ? ` · 更新 ${updShort}` : ''}{node.orphaned ? ' · 源已删' : ''}</span>
         </button>
         {forkPoint && (
           <div className="lg-forkpoint">⎇ 从父第 {forkPoint.upToSeq} 条消息分出</div>

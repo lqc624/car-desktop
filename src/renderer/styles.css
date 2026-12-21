@@ -541,6 +541,17 @@ button.sp-reclaim:hover {
   gap: 4px;
   padding: 2px 4px;
 }
+/* 2026-12-21 会话区布局：两行行内——标题单行省略（自动/草稿徽标不换行）+ 最新更新日期 / 事件数（会话 id 移 hover 提示与搜索） */
+.item.sess .sess-text { flex: 1; min-width: 0; display: block; }
+.item.sess .sess-tline { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.item.sess .sess-title { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.item.sess .sess-tline .sess-auto,
+.item.sess .sess-tline .sess-draft { flex-shrink: 0; margin-left: 0; }
+.item.sess .sess-sub { display: block; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.sess-time { font-variant-numeric: tabular-nums; }
+.mm-pick .mm-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mm-pick .mm-time { flex-shrink: 0; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.mm-pick .mm-id { flex-shrink: 0; }
 .item .item-main {
   flex: 1;
   min-width: 0;
@@ -565,6 +576,8 @@ button.sp-reclaim:hover {
   display: none;
   gap: 2px;
 }
+/* 2026-12-21 会话区布局复核：行内操作钮压缩（悬停时尽量少挤占标题/日期，标题省略 + hover 完整提示兜底） */
+.sess-ops .mini { padding: 1px 4px; font-size: 10.5px; }
 .item.sess:hover .sess-ops {
   display: flex;
 }
@@ -649,8 +662,14 @@ button.sp-reclaim:hover {
 .sess-auto { display: inline-block; font-size: 9px; line-height: 1; padding: 2px 4px; margin-left: 6px; border-radius: 6px; color: var(--text-3); border: 1px solid var(--border); vertical-align: middle; font-weight: 400; }
 .sess-kids { flex-shrink: 0; font-size: 10px; padding: 2px 6px; }
 .sess-kids.open { background: var(--accent-soft); color: var(--accent); }
-.sess-children { display: flex; flex-direction: column; gap: 1px; padding-left: 18px; margin-left: 12px; border-left: 1px dashed var(--border); }
+.sess-children { display: flex; flex-direction: column; gap: 1px; padding-left: 12px; margin-left: 10px; border-left: 1px dashed var(--border); }
 .item.sess.child .item-main .ico { font-size: 11px; }
+/* 2026-12-21 会话区布局复核：子链行——标题/更新时间占满整行（不跟操作钮挤在一条线），操作钮（对话↗ / 审计↗）折到下一行右对齐；
+   链接按钮补专属样式（原为浏览器默认灰按钮） */
+.item.sess.child { flex-wrap: wrap; row-gap: 1px; }
+.item.sess.child .sess-ops.always { flex-basis: 100%; justify-content: flex-end; gap: 4px; padding-right: 2px; }
+.sess-children .link-btn { font-family: inherit; font-size: 10px; line-height: 15px; padding: 0 6px; border-radius: 5px; border: 1px solid color-mix(in srgb, var(--accent, #5e6ad2) 45%, transparent); background: transparent; color: var(--accent, #5e6ad2); cursor: pointer; white-space: nowrap; }
+.sess-children .link-btn:hover { background: var(--accent-soft, rgba(94, 106, 210, 0.14)); }
 .sess-ops.always { display: flex; }
 .sess-confirm { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 2px 4px 4px 10px; padding: 6px 8px; border-radius: 6px; font-size: 11px; line-height: 16px; background: color-mix(in srgb, var(--danger, #d9534f) 10%, transparent); border: 1px solid color-mix(in srgb, var(--danger, #d9534f) 35%, transparent); }
 .sess-confirm > span { flex: 1; min-width: 0; }

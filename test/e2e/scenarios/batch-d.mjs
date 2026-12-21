@@ -14,7 +14,7 @@ const ROW = (sid) => `(${GROUP} ? [...${GROUP}.querySelectorAll('[data-testid="s
 const clickIn = (api, sid, testid) =>
   api.eval(`(() => { const row = ${ROW(sid)}; if (!row) return { ok: false, why: 'no-row' }; const b = row.querySelector('[data-testid="${testid}"]'); if (!b) return { ok: false, why: 'no-btn' }; b.click(); return { ok: true } })()`)
 const rowsOf = (api) =>
-  api.eval(`(${GROUP} ? [...${GROUP}.querySelectorAll('[data-testid="sess-row"]')].map((r) => ({ id: r.getAttribute('data-session-id'), title: r.querySelector('b')?.textContent ?? '', auto: !!r.querySelector('[data-testid="sess-auto"]'), kids: r.querySelector('[data-testid="sess-kids"]')?.textContent ?? null, badges: [...r.querySelectorAll('[data-testid^="sess-badge-"]')].map((b) => b.textContent), pinned: r.classList.contains('pinned'), archived: r.parentElement.classList.contains('archived') })) : null)`)
+  api.eval(`(${GROUP} ? [...${GROUP}.querySelectorAll('[data-testid="sess-row"]')].map((r) => ({ id: r.getAttribute('data-session-id'), title: r.querySelector('b')?.textContent ?? '', auto: !!r.querySelector('[data-testid="sess-auto"]'), kids: r.querySelector('[data-testid="sess-kids"]')?.textContent ?? null, badges: [...r.querySelectorAll('[data-testid^="sess-badge-"]')].map((b) => b.textContent), pinned: r.classList.contains('pinned'), archived: r.parentElement.classList.contains('archived'), time: r.querySelector('[data-testid="sess-time"]')?.textContent ?? null })) : null)`)
 const index = (ctx) => JSON.parse(readFileSync(join(ctx.ws, '.car', 'session-index.json'), 'utf8')).sessions
 const lastChainEvent = (ctx, sid) => {
   const text = readFileSync(join(ctx.ws, '.car', 'sessions', `${sid}.jsonl`), 'utf8').trim().split('\n')
@@ -43,7 +43,8 @@ export async function run(ctx) {
     && autoRow?.auto === true
     && autoRow?.title.startsWith('这是批D自动标题夹具的首条消息，长度明显超过二十…')
     && summaryCount === baseCount
-  ledger.rec('D-1', '侧栏：子链归父（S-child 不单独成行，父行「1 子链」）· 无索引标题会话自动标题 = 首条 user 前 24 字 + … 并标「自动」· 组头「N 会话」只计顶层（与行数互证）', d1, { initial, summary, baseCount, summaryCount })
+    && initial.every((r) => typeof r.time === 'string' && /^更新 (今天 \d{2}:\d{2}|昨天 \d{2}:\d{2}|\d{2}-\d{2} \d{2}:\d{2}|\d{4}-\d{2}-\d{2})$/.test(r.time))
+  ledger.rec('D-1', '侧栏：子链归父（S-child 不单独成行，父行「1 子链」）· 无索引标题会话自动标题 = 首条 user 前 24 字 + … 并标「自动」· 组头「N 会话」只计顶层（与行数互证）· 每行显示最新更新日期（更新 今天 HH:mm / 昨天 HH:mm / MM-DD HH:mm / YYYY-MM-DD）', d1, { initial, summary, baseCount, summaryCount })
   await shot('batch-d-sidebar')
 
   // ── D-2 搜索：标题 / id 子串；子链不因父标题命中而浮出；清空恢复 ──
@@ -107,7 +108,7 @@ export async function run(ctx) {
   // ── D-6 子链归父：父行「N 子链」展开 → 子链行（对话 / 审计）→ 只读对话视图（快照时刻 + 刷新 + 关闭）──
   await clickIn(api, 'S-main', 'sess-kids')
   await waitFor(api, `!!document.querySelector('[data-testid="sess-children"] [data-testid="sess-child-row"]')`, 8000)
-  const childRows = await api.eval(`[...document.querySelectorAll('[data-testid="sess-child-row"]')].map((r) => ({ id: r.getAttribute('data-session-id'), title: r.querySelector('b')?.textContent, chat: !!r.querySelector('[data-testid="sess-child-chat"]'), audit: !!r.querySelector('[data-testid="sess-child-audit"]') }))`)
+  const childRows = await api.eval(`[...document.querySelectorAll('[data-testid="sess-child-row"]')].map((r) => ({ id: r.getAttribute('data-session-id'), title: r.querySelector('b')?.textContent, chat: !!r.querySelector('[data-testid="sess-child-chat"]'), audit: !!r.querySelector('[data-testid="sess-child-audit"]'), time: r.querySelector('[data-testid="sess-time"]')?.textContent ?? null }))`)
   await api.eval(`document.querySelector('[data-testid="sess-child-row"] [data-testid="sess-child-chat"]').click()`)
   await waitFor(api, `!!document.querySelector('[data-testid="chain-view"] [data-testid="chain-snapshot-at"]') && !document.querySelector('[data-testid="chain-snapshot-at"]')?.textContent?.includes('读取中')`, 15000)
   const chain1 = await api.eval(`(() => { const v = document.querySelector('[data-testid="chain-view"]'); return {
@@ -129,6 +130,7 @@ export async function run(ctx) {
   await clickIn(api, 'S-main', 'sess-kids') // 收起子链列表（不留展开态给后续场景）
   await sleep(150)
   const d6 = childRows.length === 1 && childRows[0].id === 'S-child' && childRows[0].chat && childRows[0].audit
+    && typeof childRows[0].time === 'string' && childRows[0].time.startsWith('更新 ')
     && chain1.child === 'S-child' && chain1.snapshot.includes('只读快照')
     && chain1.users.length === 1 && chain1.users[0].includes('CHILD-Q1') && chain1.agents >= 1 && chain1.tools >= 1
     && chain1.foot.includes('不订阅增量')

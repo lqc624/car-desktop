@@ -7,7 +7,9 @@
  *  - 搜索 = 标题 / 会话 id 子串（大小写不敏感、首尾空白忽略）；置顶恒在非置顶前，再按创建 / 最近更新
  *    降序，同刻按 id 稳定排序（禁随机漂移）；归档会话不进主列表（归档区单独列出）；
  *  - 子链归父：parentSessionId 非空的行不单独成行（归到父行「N 子链」入口——渲染层过滤，列表面不改）；
- *  - 工作区组头聚合：N 会话 · a 运行 · b 待批 · c 待答 · d 失败 · e 未读（为零的项不列）。
+ *  - 工作区组头聚合：N 会话 · a 运行 · b 待批 · c 待答 · d 失败 · e 未读（为零的项不列）；
+ *  - 最新更新日期（2026-12-21）：行内短标签按本地日历日分档（今天 / 昨天 HH:mm · 同年 MM-DD HH:mm · 跨年 YYYY-MM-DD），
+ *    数据源 = 链尾事件 ts（lastEventAt），空链回退创建时刻（createdAt）；hover 完整时刻 YYYY-MM-DD HH:mm:ss。
  */
 import type { SessionRuntimeState } from '../shared/ipc-contract.ts'
 
@@ -130,4 +132,45 @@ export function wsHeadSummary<T extends SessionRowLike>(sessions: readonly T[], 
 export function childChainLabel<T extends SessionRowLike>(children: readonly T[], badgeOf: (s: T) => SessionBadge[]): string {
   const active = children.filter((c) => badgeOf(c).some((b) => b === 'running' || b === 'paused' || b === 'authz' || b === 'question'))
   return active.length > 0 ? `${children.length} 子链 · ${active.length} 活跃` : `${children.length} 子链`
+}
+
+// ──────── 会话区布局（2026-12-21）：每个会话显示「最新更新日期」——纯函数面 ────────
+
+const pad2 = (n: number): string => String(n).padStart(2, '0')
+
+/**
+ * 会话「最新更新时刻」：链尾事件 ts（lastEventAt）优先；空链（尚无事件）回退文件创建时刻（createdAt）。
+ * 非法 / ≤0 → null（行上不渲染时间，禁显示 1970 之类假日期）。
+ */
+export function sessionUpdatedAt(s: Pick<SessionRowLike, 'lastEventAt' | 'createdAt'>): number | null {
+  const ev = s.lastEventAt
+  const t = typeof ev === 'number' && Number.isFinite(ev) && ev > 0 ? ev : s.createdAt
+  return typeof t === 'number' && Number.isFinite(t) && t > 0 ? t : null
+}
+
+/**
+ * 会话行「最新更新」短标签（按本地日历日分档——聊天列表惯例，精确到分）：
+ *  - 今天 → `今天 HH:mm`；昨天 → `昨天 HH:mm`（含跨年夜）
+ *  - 同年更早 → `MM-DD HH:mm`
+ *  - 跨年 → `YYYY-MM-DD`（年份必须可见，时分只在 hover 完整提示里）
+ * 时间戳非法 / ≤0 → ''（不占位）。
+ */
+export function formatSessionTime(ts: number | null | undefined, now: number = Date.now()): string {
+  if (typeof ts !== 'number' || !Number.isFinite(ts) || ts <= 0) return ''
+  const d = new Date(ts)
+  const n = new Date(now)
+  const dayStart = (x: Date): number => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime()
+  const dayDiff = Math.round((dayStart(n) - dayStart(d)) / 86_400_000)
+  const hm = `${pad2(d.getHours())}:${pad2(d.getMinutes())}`
+  if (dayDiff === 0) return `今天 ${hm}`
+  if (dayDiff === 1) return `昨天 ${hm}`
+  if (d.getFullYear() === n.getFullYear()) return `${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${hm}`
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`
+}
+
+/** 完整本地时刻：`YYYY-MM-DD HH:mm:ss`（会话行 hover 提示用）；非法 / ≤0 → '' */
+export function formatFullTime(ts: number | null | undefined): string {
+  if (typeof ts !== 'number' || !Number.isFinite(ts) || ts <= 0) return ''
+  const d = new Date(ts)
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`
 }

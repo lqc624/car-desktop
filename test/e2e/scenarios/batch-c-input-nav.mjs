@@ -249,11 +249,8 @@ export async function run(ctx) {
     const badgeOf = (wsName, sid) =>
       api.eval(`(() => {
         const g = [...document.querySelectorAll('.ws-group')].find((x) => (x.querySelector('.ws-head b')?.textContent ?? '').trim() === ${JSON.stringify(wsName)});
-        const rows = g ? [...g.querySelectorAll('.item.sess')] : [];
-        const row = rows.find((r) => {
-          const sm = r.querySelector('small');
-          return sm ? (sm.textContent ?? '').trim().startsWith(${JSON.stringify(sid + ' ·')}) : false;
-        });
+        const rows = g ? [...g.querySelectorAll('[data-testid="sess-row"]')] : [];
+        const row = rows.find((r) => r.getAttribute('data-session-id') === ${JSON.stringify(sid)});
         const b = row?.querySelector('.sess-draft');
         return { rowFound: !!row, has: !!b, text: b?.textContent ?? null, title: b?.getAttribute('title') ?? null };
       })()`)
@@ -429,7 +426,7 @@ export async function run(ctx) {
     const before = await page.sessionsOf('ws')
     await page.blur()
     await api.press(K.ctrlN)
-    await waitFor(api, `(() => { const r = document.querySelector('.item.sess.sel small'); return !!r && !r.textContent.includes('S-main') && !r.textContent.includes('S-other'); })()`, 15000)
+    await waitFor(api, `(() => { const r = document.querySelector('.item.sess.sel'); const id = r?.getAttribute('data-session-id') ?? ''; return !!r && id !== 'S-main' && id !== 'S-other' && id.length > 0; })()`, 15000)
     await sleep(500)
     const afterNew = await page.sessionsOf('ws')
     const newId = await page.openId()
@@ -481,7 +478,7 @@ export async function run(ctx) {
     await sleep(300)
     const switcherItems = await api.eval(`[...document.querySelectorAll('[data-testid="session-switcher"] .mm-pick')].map((b) => b.textContent.trim())`)
     await api.eval(`document.querySelector('[data-testid="session-switcher"] .mm-pick').click()`)
-    await waitFor(api, `(document.querySelector('.item.sess.sel small')?.textContent ?? '').includes('S-main')`, 15000)
+    await waitFor(api, `document.querySelector('.item.sess.sel')?.getAttribute('data-session-id') === 'S-main'`, 15000)
     await sleep(400)
     const switcherGone = (await page.has('[data-testid="session-switcher"]')) === false
     ledger.rec('C2K-3', 'Ctrl+K 会话切换器（按标题过滤 + 选中即切）', Array.isArray(switcherItems) && switcherItems.length === 1 && (await page.openId()) === 'S-main' && switcherGone, { switcherItems, openId: await page.openId(), switcherGone })
@@ -584,7 +581,7 @@ export async function run(ctx) {
     const sessBefore = await page.sessionsOf('ws')
     await page.blur()
     await api.press(K.ctrlJ)
-    await waitFor(api, `(() => { const r = document.querySelector('.item.sess.sel small'); return !!r && !r.textContent.includes('S-main'); })()`, 15000)
+    await waitFor(api, `(() => { const r = document.querySelector('.item.sess.sel'); const id = r?.getAttribute('data-session-id') ?? ''; return !!r && id.length > 0 && id !== 'S-main'; })()`, 15000)
     await sleep(500)
     const sessAfter = await page.sessionsOf('ws')
     ledger.rec('C2R-2', '单项恢复默认 + 偏好落 localStorage + 重载后保持且改绑键生效', (afterResetOne ?? '').includes('Ctrl+N') && storedAfterReset === '{}' && (afterReload ?? '').includes('Ctrl+J') && (sessAfter?.length ?? 0) === (sessBefore?.length ?? 0) + 1, {

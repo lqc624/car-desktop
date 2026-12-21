@@ -16,7 +16,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { createHostService, type HostService, type PushMessage } from '../src/host-core/service.ts'
-import { autoTitleOf, sessionInfo, sessionStoragePlan } from '../src/host-core/sessions.ts'
+import { autoTitleOf, defaultSessionTitle, sessionInfo, sessionStoragePlan } from '../src/host-core/sessions.ts'
 import type { SessionHandle } from '../src/host-core/session-handle.ts'
 import type { ChildModelFnOpts } from '../src/host-core/subagent.ts'
 import type { HostModelFn } from '../src/host-core/types.ts'
@@ -87,7 +87,9 @@ async function list(env: Env): Promise<SessionInfo[]> {
 test('zb47-1 D1 列表面派生: headSeq / lastEventAt 取链尾；自动标题 = 首条 user 消息前 24 字（titleAuto），改名后不再派生', async () => {
   const env = await makeEnv(stopWith('好的'))
   const empty = (await list(env)).find((s) => s.sessionId === env.sess.sessionId)!
-  assert.equal(empty.title, '未命名会话')
+  // 2026-12-21 会话命名：无消息会话的默认名 = 创建时刻「会话 MM-DD HH:mm:ss」（旧口径「未命名会话」）
+  assert.equal(empty.title, defaultSessionTitle(statSync(findSessionFile(env, env.sess.sessionId)).birthtimeMs))
+  assert.match(empty.title, /^会话 \d{2}-\d{2} \d{2}:\d{2}:\d{2}$/)
   assert.equal(empty.titleAuto, undefined, '无首条消息 = 不标自动')
   assert.equal(empty.headSeq, 0, '链头 = session-start 的 seq 0（空会话无可读内容）')
   assert.equal(typeof empty.lastEventAt, 'number')
@@ -349,7 +351,9 @@ test('zb47-11 自动标题边界: 驱动器续轮 / 收尾轮不算首条消息�
     line(1, 'user', '[自动续跑] 只有续轮', { source: 'continuation' }),
   ].join('\n') + '\n', 'utf8')
   const only = sessionInfo(root, 'wsx', 'S-only', plan)
-  assert.equal(only.title, '未命名会话', '没有用户亲手写的消息 = 不派生、不标自动')
+  // 2026-12-21 会话命名：无用户亲手写的消息 = 不派生自动标题，落默认名（创建时刻）——旧口径「未命名会话」
+  assert.equal(only.title, defaultSessionTitle(statSync(join(root, '.car', 'sessions', 'S-only.jsonl')).birthtimeMs), '没有用户亲手写的消息 = 不派生、不标自动')
+  assert.match(only.title, /^会话 \d{2}-\d{2} \d{2}:\d{2}:\d{2}$/)
   assert.equal(only.titleAuto, undefined)
 
   const emoji = autoTitleOf('a'.repeat(23) + '😀' + '尾部')

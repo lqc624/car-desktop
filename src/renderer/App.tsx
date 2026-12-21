@@ -142,7 +142,8 @@ import { changeStatsOf, changesByTurn, fileChangesOf } from './file-changes.ts'
 import { SessionChangesModal } from './ChangesList'
 import { ProducedPane } from './ProducedPane'
 // 0.29.0 批 D：会话列表派生 / 阅读位持久化 / 系统通知裁决 / 子链只读视图
-import { archivedSessions, BADGE_LABEL, childChainLabel, childrenOf, sessionBadges, topLevelSessions, wsHeadSummary, type SessionBadge, type SessionSort } from './session-list.ts'
+// 2026-12-21 会话区布局：每个会话显示最新更新日期（最后更新时刻 / 短标签 / 完整时刻）
+import { archivedSessions, BADGE_LABEL, childChainLabel, childrenOf, formatFullTime, formatSessionTime, sessionBadges, sessionUpdatedAt, topLevelSessions, wsHeadSummary, type SessionBadge, type SessionSort } from './session-list.ts'
 import { isUnread, loadSeen, SEEN_KEY_PREFIX, seenKey, writeSeen, type KVEnumerable } from './session-seen.ts'
 import { createNotifyMemory, notifyTextOf, readNotifyEnabled, shouldNotify, writeNotifyEnabled, type NotifyKind, type NotifyMemory } from './notifications.ts'
 import { ChainView, type ChainViewState } from './ChainView'
@@ -729,6 +730,25 @@ const BADGE_TITLE: Record<SessionBadge, string> = {
   running: '运行中：有回合正在执行（运行时快照 activeTurnId）',
   paused: '暂停：回合在跑但排队已暂停（【继续队列】解除）',
   unread: '未读：离开后链上有新内容（端侧阅读位 < 链头 seq）',
+}
+
+/**
+ * 2026-12-21 会话区布局：每个会话显示「最新更新日期」——行内短标签（今天 HH:mm / 昨天 HH:mm / MM-DD HH:mm /
+ * 跨年 YYYY-MM-DD）与 hover 完整时刻同源单点（sessionUpdatedAt：链尾事件 ts 优先，空链回退创建时刻）。
+ */
+function updatedLabelOf(s: Pick<SessionInfo, 'lastEventAt' | 'createdAt'>): { short: string; full: string; fromCreate: boolean } {
+  const ts = sessionUpdatedAt(s)
+  const ev = s.lastEventAt
+  return { short: formatSessionTime(ts), full: formatFullTime(ts), fromCreate: !(typeof ev === 'number' && Number.isFinite(ev) && ev > 0) }
+}
+
+/** 会话行 hover 提示：完整标题（省略号截断时可读）+ 最近更新完整时刻 + 会话 id / 事件数（id 移到提示与搜索，行内让位给日期） */
+function sessionRowHint(s: SessionInfo): string {
+  const { full, fromCreate } = updatedLabelOf(s)
+  const lines = [s.title]
+  if (full) lines.push(`最近更新：${full}${fromCreate ? '（尚无事件，取创建时刻）' : ''}`)
+  lines.push(`会话 ${s.sessionId} · ${s.eventCount} 事件`)
+  return lines.join('\n')
 }
 
 /** 0.26.0 批 C：端侧偏好存储句柄（隐私模式 / 配额满 = null 或抛——降级不阻塞输入与快捷键） */
@@ -1942,6 +1962,12 @@ export function App() {
     setSendInFlight(true)
     try {
       const r = await window.car.sendTurn(target.wsId, target.sessionId, text, memoryInjectOn, retryOf, opts.resumeQueue === true ? true : undefined)
+      // 2026-12-21 会话命名：首条消息被宿主受理即刷会话列表——自动标题立刻上屏（旧口径等 turn 收口才刷新，
+      // 新建会话在整个首回合执行期间一直挂「未命名会话」）
+      void window.car
+        .listSessions(target.wsId)
+        .then((list) => setSessionsByWs((prev) => ({ ...prev, [target.wsId]: list })))
+        .catch(() => {})
       // 回包自带权威快照（与推送不保序——两路同走新者胜）；已切走的会话回包不落地
       // （其运行时态随下次 session:open 重建）——发送本身已被宿主受理
       if (openRef.current?.wsId !== target.wsId || openRef.current.sessionId !== target.sessionId) return true
@@ -2946,6 +2972,8 @@ export function App() {
     const isCurrent = selected?.id === w.id && openId === s.sessionId
     const childKey = runtimeKeyOf(w.id, s.sessionId)
     const confirming = confirmDelete !== null && confirmDelete.wsId === w.id && confirmDelete.sessionId === s.sessionId
+    const upd = updatedLabelOf(s)
+    const updHint = upd.full ? `最近更新：${upd.full}${upd.fromCreate ? '（尚无事件，取创建时刻）' : ''}` : undefined
     const renderBadges = (list: SessionBadge[]) =>
       list.length > 0 ? (
         <span className="sess-badges" data-testid="sess-badges">
@@ -2969,16 +2997,16 @@ export function App() {
               }}
             />
           ) : (
-            <button className="item-main" onClick={() => void openSessionById(w, s.sessionId)}>
+            <button className="item-main" title={sessionRowHint(s)} onClick={() => void openSessionById(w, s.sessionId)}>
               <span className="ico">{s.pinned === true ? '📌' : '◇'}</span>
-              <span>
-                <b>
-                  {s.title}
+              <span className="sess-text">
+                <b className="sess-tline">
+                  <span className="sess-title">{s.title}</span>
                   {s.titleAuto === true ? <span className="sess-auto" data-testid="sess-auto" title="自动标题：取自首条消息前 ~24 字（重命名后不再自动派生）">自动</span> : null}
                   {draftKeys.has(draftKey(w.id, s.sessionId)) ? <span className="sess-draft" data-testid="sess-draft" title="有未发送的草稿（端侧保存，不落链）">✎ 草稿</span> : null}
                 </b>
-                <small>
-                  {s.sessionId} · {s.eventCount} 事件
+                <small className="sess-sub" title={updHint}>
+                  {upd.short ? <span className="sess-time" data-testid="sess-time">更新 {upd.short}</span> : null}{upd.short ? ' · ' : ''}{s.eventCount} 事件
                 </small>
               </span>
             </button>
@@ -3035,14 +3063,17 @@ export function App() {
         )}
         {children.length > 0 && childrenOpenKey === childKey && (
           <div className="sess-children" data-testid="sess-children">
-            {children.map((c) => (
+            {children.map((c) => {
+              const cUpd = updatedLabelOf(c)
+              const cHint = `子链（独立哈希链，授权卡在父会话处理）——点【对话】看只读对话视图\n${sessionRowHint(c)}`
+              return (
               <div key={c.sessionId} className="item sess child" data-session-id={c.sessionId} data-testid="sess-child-row">
-                <button className="item-main" title="子链（独立哈希链，授权卡在父会话处理）——点【对话】看只读对话视图" onClick={() => void openChainView(w.id, s.sessionId, c.sessionId)}>
+                <button className="item-main" title={cHint} onClick={() => void openChainView(w.id, s.sessionId, c.sessionId)}>
                   <span className="ico">⑂</span>
-                  <span>
-                    <b>{c.title}</b>
-                    <small>
-                      {c.sessionId} · {c.eventCount} 事件
+                  <span className="sess-text">
+                    <b className="sess-tline"><span className="sess-title">{c.title}</span></b>
+                    <small className="sess-sub" title={cUpd.full ? `最近更新：${cUpd.full}${cUpd.fromCreate ? '（尚无事件，取创建时刻）' : ''}` : undefined}>
+                      {cUpd.short ? <span className="sess-time" data-testid="sess-time">更新 {cUpd.short}</span> : null}{cUpd.short ? ' · ' : ''}{c.eventCount} 事件
                     </small>
                   </span>
                 </button>
@@ -3063,7 +3094,8 @@ export function App() {
                   </button>
                 </span>
               </div>
-            ))}
+              )
+            })}
           </div>
         )}
       </div>
@@ -3528,23 +3560,28 @@ export function App() {
                   />
                   {sessions
                     .filter((s) => (switcherQuery.trim() ? (s.title + s.sessionId).toLowerCase().includes(switcherQuery.trim().toLowerCase()) : true))
-                    .map((s) => (
-                      <button
-                        key={s.sessionId}
-                        className="mm-pick"
-                        onClick={() => {
-                          setShowSwitcher(false)
-                          if (selected) void openSessionById(selected, s.sessionId)
-                        }}
-                      >
-                        <span className="mm-check">{s.sessionId === openId ? '✓' : ''}</span>
-                        <span className="mm-name">
-                          {s.parentSessionId ? '〔子 Agent〕' : ''}
-                          {s.title}
-                        </span>
-                        <small className="dim">{s.sessionId}</small>
-                      </button>
-                    ))}
+                    .map((s) => {
+                      const upd = updatedLabelOf(s)
+                      return (
+                        <button
+                          key={s.sessionId}
+                          className="mm-pick"
+                          title={sessionRowHint(s)}
+                          onClick={() => {
+                            setShowSwitcher(false)
+                            if (selected) void openSessionById(selected, s.sessionId)
+                          }}
+                        >
+                          <span className="mm-check">{s.sessionId === openId ? '✓' : ''}</span>
+                          <span className="mm-name">
+                            {s.parentSessionId ? '〔子 Agent〕' : ''}
+                            {s.title}
+                          </span>
+                          {upd.short ? <small className="dim mm-time" data-testid="sess-time">更新 {upd.short}</small> : null}
+                          <small className="dim mm-id">{s.sessionId}</small>
+                        </button>
+                      )
+                    })}
                   {sessions.length === 0 && <div className="empty">当前工作区没有会话</div>}
                 </div>
               )}
