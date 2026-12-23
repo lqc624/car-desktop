@@ -46,13 +46,15 @@ export interface SessionChangesModalProps {
   changes: readonly FileChange[]
   onOpen: (seq: number) => void
   onClose: () => void
+  /** 0.33.0 会话窗口 P0-3：嵌入右栏 dock（保留 .fv-mask / data-testid 语义，去掉全屏 fixed 遮罩） */
+  embedded?: boolean
 }
 
-export function SessionChangesModal({ changes, onOpen, onClose }: SessionChangesModalProps): ReactElement {
+export function SessionChangesModal({ changes, onOpen, onClose, embedded = false }: SessionChangesModalProps): ReactElement {
   const stats = changeStatsOf(changes)
   return (
     <div
-      className="fv-mask"
+      className={`fv-mask${embedded ? ' fv-embed' : ''}`}
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose()
       }}

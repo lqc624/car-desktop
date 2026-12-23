@@ -119,12 +119,17 @@ export function PreviewBody({ data, path }: { data: FilePreviewResultDTO; path: 
   )
 }
 
-export function FileViewer({ target, onClose, onRestored }: { target: ViewerTarget; onClose: () => void; onRestored?: () => void }): ReactElement {
+export function FileViewer({ target, onClose, onRestored, embedded = false }: { target: ViewerTarget; onClose: () => void; onRestored?: () => void; embedded?: boolean }): ReactElement {
   const [data, setData] = useState<FilePreviewResultDTO | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   // 0.30.0 批 E（ZS-16）：「预览 | 变更」页签——变更页签只在带变更锚时出现；缺省落在预览（从「查看变更」入口打开时缺省落在变更页）
   const [tab, setTab] = useState<'preview' | 'diff'>(target.change && target.openDiffTab ? 'diff' : 'preview')
+  // 0.33.0 会话窗口 P0-3：同一 tab 内换目标（带变更锚的产出文件重新打开）时同步页签——首次挂载仍按 openDiffTab 落地
+  const openDiffFlag = target.openDiffTab === true
+  useEffect(() => {
+    setTab(openDiffFlag ? 'diff' : 'preview')
+  }, [target.path, target.change?.seq, openDiffFlag])
   // ── Z-7 反向感知（0.12.0 / D-V12-2）：选区 + 滚动上报（main 持态防抖写盘 → fileviewer_get_view 数据源）──
   const bodyRef = useRef<HTMLDivElement | null>(null)
   const reportTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -193,12 +198,13 @@ export function FileViewer({ target, onClose, onRestored }: { target: ViewerTarg
   }, [target.path, target.sessionId, target.workspaceId])
 
   useEffect(() => {
+    if (embedded) return // 嵌入右栏 dock：不抢全局 Esc（关闭走右栏 tab 关闭 / 查看器 ✕）
     const onKey = (e: KeyboardEvent): void => {
       if (e.key === 'Escape') onClose()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
+  }, [onClose, embedded])
 
   const shellOpen = async (how: 'system' | 'browser'): Promise<void> => {
     setActionError(null)
@@ -226,7 +232,7 @@ export function FileViewer({ target, onClose, onRestored }: { target: ViewerTarg
 
   return (
     <div
-      className="fv-mask"
+      className={`fv-mask${embedded ? ' fv-embed' : ''}`}
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose()
       }}

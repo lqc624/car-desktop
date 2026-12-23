@@ -151,6 +151,33 @@ import { ChainView, type ChainViewState } from './ChainView'
 import { applyChainDelta, applyChainEvent, CHAIN_LIVE_MAX_ALIGN, chainRunningOf, initChainLive, markChainAlignFailed, markChainError, seedChainLive, setChainFollow } from './chain-live.ts'
 import { reduceSubagentTail, tailCountText, tailLineOf, type SubagentTail } from './subagent-tail.ts'
 import type { NavigateSessionPush } from '../shared/ipc-contract'
+// 0.33.0 会话窗口 P0（0.33 壳）：会话头 / View tabs / 右栏统一停靠面 / 空会话 Hero / 过程折叠档位
+import { ChatHeader } from './ChatHeader'
+import { RightDock } from './RightDock'
+import { SessionFilesView } from './SessionFilesView'
+import { EmptySessionHero } from './EmptySessionHero'
+import { DEFAULT_COLLAPSE_TIMING, DEFAULT_FOLD_MODE, type CollapseTiming, type FoldMode } from './chat-fold.ts'
+import { DEFAULT_SESSION_WINDOW_PREFS, readSessionWindowPrefs, writeSessionWindowPrefs, type SessionView, type SessionWindowPrefs } from './session-window.ts'
+import {
+  EMPTY_DOCK,
+  activateDockTab,
+  activeDockTabOf,
+  changesTab,
+  closeDockTab,
+  fileTab,
+  isDockTabShown,
+  isDockVisible,
+  lineageTab,
+  openDockTab,
+  producedTab,
+  readDock,
+  subchainTab,
+  toggleDockCollapsed,
+  toggleDockFullscreen,
+  writeDock,
+  type DockState,
+  type DockTab,
+} from './right-dock.ts'
 
 /** T-FV：内置文件三工具（toolcard 目标路径可点开查看器的工具面） */
 const FS_TOOLS = new Set(['fs_read', 'fs_write', 'fs_delete'])
@@ -864,20 +891,101 @@ export function App() {
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editTitle, setEditTitle] = useState('')
   const [showCtx, setShowCtx] = useState(false)
-  // Z-1 延伸（0.15.0 / D-Z15-1）：谱系抽屉开关 + 当前会话 fork-in 分叉点（open 返回 events 零额外请求提取）
-  const [showLineage, setShowLineage] = useState(false)
+  // Z-1 延伸（0.15.0 / D-Z15-1）：当前会话 fork-in 分叉点（open 返回 events 零额外请求提取）
   const [openForkPoint, setOpenForkPoint] = useState<ForkPoint | null>(null)
   const [showModelMenu, setShowModelMenu] = useState(false)
   const [modelSearch, setModelSearch] = useState('')
   const [view, setView] = useState<'chat' | 'audit' | 'dash' | 'security' | 'plugins' | 'mcp' | 'settings' | 'memory' | 'caps' | 'persona' | 'repowiki' | 'deploy'>('chat')
   // v0.4（T-29）：子链审计跳转目标——叙事行「查看子链」→ 审计页预选该子链
   const [auditFocus, setAuditFocus] = useState<string | null>(null)
-  // T-FV：文件查看器（会话产出/附件点击预览——toolcard fs_* 目标路径与附件 chip 两入口）
-  const [viewer, setViewer] = useState<ViewerTarget | null>(null)
+  // ── 0.33.0 会话窗口 P0：右栏统一停靠面（产出 / 变更 / 文件预览 / diff / 谱系 / 子链）+ 会话 View / 折叠偏好 ──
+  // 端侧元数据（localStorage，按 ws::sid 隔离，不落链）；旧的 showLineage / viewer / producedOpen / changesOpen 四个
+  // 开关改为 dock 的派生态 + 适配函数（外部调用点与既有 testid 保持兼容）
+  const [dock, setDock] = useState<DockState>(() => ({ ...EMPTY_DOCK, tabs: [] }))
+  const dockRef = useRef<DockState>(dock)
+  dockRef.current = dock
+  const dockSessionRef = useRef<{ wsId: string; sid: string } | null>(null)
+  const [sessionWindow, setSessionWindow] = useState<SessionWindowPrefs>({ ...DEFAULT_SESSION_WINDOW_PREFS })
+  const sessionWindowRef = useRef(sessionWindow)
+  sessionWindowRef.current = sessionWindow
+  const commitDock = (fn: (prev: DockState) => DockState): void => {
+    const next = fn(dockRef.current)
+    if (next === dockRef.current) return
+    dockRef.current = next
+    setDock(next)
+    const key = dockSessionRef.current
+    if (key) writeDock(kvStore(), key.wsId, key.sid, next)
+  }
+  /** 载入某会话的右栏 dock + 会话窗口偏好（openSessionById 落地；写盘目标同步切换） */
+  const loadSessionWindowState = (wsId: string, sid: string): DockState => {
+    const loaded = readDock(kvStore(), wsId, sid)
+    dockSessionRef.current = { wsId, sid }
+    dockRef.current = loaded
+    setDock(loaded)
+    const prefs = readSessionWindowPrefs(kvStore(), wsId, sid)
+    sessionWindowRef.current = prefs
+    setSessionWindow(prefs)
+    return loaded
+  }
+  const resetSessionWindowState = (): void => {
+    dockSessionRef.current = null
+    const empty: DockState = { ...EMPTY_DOCK, tabs: [] }
+    dockRef.current = empty
+    setDock(empty)
+    sessionWindowRef.current = { ...DEFAULT_SESSION_WINDOW_PREFS }
+    setSessionWindow({ ...DEFAULT_SESSION_WINDOW_PREFS })
+  }
+  const producedOpen = isDockTabShown(dock, 'produced')
+  const changesOpen = isDockTabShown(dock, 'changes')
+  const showLineage = isDockTabShown(dock, 'lineage')
+  const dockVisible = isDockVisible(dock)
+  const toggleDockKind = (mk: () => DockTab, shown: boolean, next?: boolean | ((open: boolean) => boolean)): void => {
+    const want = next === undefined ? !shown : typeof next === 'function' ? next(shown) : next
+    commitDock((prev) => (want ? openDockTab(prev, mk()) : closeDockTab(prev, mk().id)))
+  }
+  const setProducedOpen = (next?: boolean | ((open: boolean) => boolean)): void => toggleDockKind(producedTab, producedOpen, next)
+  const setChangesOpen = (next?: boolean | ((open: boolean) => boolean)): void => toggleDockKind(changesTab, changesOpen, next)
+  const setShowLineage = (next?: boolean | ((open: boolean) => boolean)): void => toggleDockKind(lineageTab, showLineage, next)
+  /** 当前活动 dock tab（渲染分支与 viewer 派生共用） */
+  const activeDockTab = activeDockTabOf(dock)
+  // T-FV：文件查看器目标——由活动 dock tab 派生（文件 / diff 统一在右栏 tab 中打开）
+  const viewer: ViewerTarget | null =
+    selected && openId && dockVisible && activeDockTab?.kind === 'file'
+      ? {
+          workspaceId: selected.id,
+          sessionId: openId,
+          path: activeDockTab.path,
+          source: activeDockTab.source,
+          ...(activeDockTab.changeSeq !== undefined ? { change: { seq: activeDockTab.changeSeq } } : {}),
+          ...(activeDockTab.openDiffTab ? { openDiffTab: true } : {}),
+        }
+      : null
+  const setViewer = (next: ViewerTarget | null): void => {
+    if (next === null) {
+      const cur = activeDockTabOf(dockRef.current)
+      if (cur?.kind === 'file') commitDock((prev) => closeDockTab(prev, cur.id))
+      return
+    }
+    commitDock((prev) =>
+      openDockTab(
+        prev,
+        fileTab({
+          path: next.path,
+          source: next.source,
+          ...(next.change ? { changeSeq: next.change.seq } : {}),
+          ...(next.openDiffTab ? { openDiffTab: true } : {}),
+        }),
+      ),
+    )
+  }
+  const updateSessionWindow = (patch: Partial<SessionWindowPrefs>): void => {
+    const next = { ...sessionWindowRef.current, ...patch }
+    sessionWindowRef.current = next
+    setSessionWindow(next)
+    const key = dockSessionRef.current
+    if (key) writeSessionWindowPrefs(kvStore(), key.wsId, key.sid, next)
+  }
   // 0.28：会话产出区（右侧多块展示）——打开的块按绝对路径记（会话内 UI 态，不落链）；切会话清空
-  const [producedOpen, setProducedOpen] = useState(false)
-  // 0.30.0 批 E（ZS-16）：会话级「全部变更」清单开合（端侧 UI 态，不落链）
-  const [changesOpen, setChangesOpen] = useState(false)
   const [producedBlocks, setProducedBlocks] = useState<string[]>([])
   const [producedActive, setProducedActive] = useState<string | null>(null)
   useEffect(() => {
@@ -1540,6 +1648,11 @@ export function App() {
     setSelected(w)
     setOpenId(null)
     openRef.current = null // 批 D（S-07）：当前会话作废——旧工作区旧会话的现场推送不得再写当前视图（只并入其自身投影）
+    resetSessionWindowState() // 0.33.0：右栏 dock / 会话窗口偏好随工作区切换清空（按会话持久化，回来再载入）
+    chainViewNonceRef.current++
+    chainStreamResetRef.current()
+    chainViewRef.current = null
+    setChainView(null)
     setEvents([])
     setRetryableTurns([]) // S-10：重发列表随会话视图清空
     clearStream() // 1.19.0：换工作区清流式缓冲（跨会话临时态禁串）
@@ -1678,6 +1791,16 @@ export function App() {
       openRef.current = { wsId: ws.id, sessionId }
       setView('chat')
       setOpenId(sessionId)
+      // 0.33.0 会话窗口 P0：按会话载入右栏 dock（活动 tab）+ View tab / 过程折叠偏好
+      const loadedDock = loadSessionWindowState(ws.id, sessionId)
+      const curChain = chainViewRef.current
+      if (!curChain || !loadedDock.tabs.some((t) => t.kind === 'subchain' && t.childId === curChain.childId)) {
+        // 新会话的 dock 内没有同一子链 → 视图收口（若含 subchain tab 由 seeding effect 重新打开）
+        chainViewNonceRef.current++
+        chainStreamResetRef.current()
+        chainViewRef.current = null
+        setChainView(null)
+      }
       // 0.26.0 批 C（ZS-9）：恢复该会话草稿（同批落地——草稿是端侧元数据，不落链）；历史态随会话复位
       historyRef.current = historyInitial()
       setInput(readDraft(kvStore(), draftKey(ws.id, sessionId)))
@@ -1734,7 +1857,9 @@ export function App() {
     }
   }
 
-  const newSession = async (ws: WorkspaceInfo) => {
+  /** 新建会话并打开；initialText 给出 = P0-4 空会话 Hero「发送即新建会话 + 落链首条消息」。
+   *  返回 true = 会话已创建（且有 initialText 时首条消息已被宿主受理）。 */
+  const newSession = async (ws: WorkspaceInfo, initialText?: string): Promise<boolean> => {
     setError(null)
     try {
       const info = await window.car.createSession(ws.id)
@@ -1758,8 +1883,30 @@ export function App() {
           setSessionModel(target)
         } catch { /* 默认模型不可用 = 保留装配锚点，不阻塞 */ }
       }
+      const text = initialText?.trim()
+      if (!text) return true
+      if (info.modelError) {
+        setInput(text) // 模型未装配：会话已建并打开，文本回填输入框（修好模型后可手动发送）
+        return false
+      }
+      // 0.33.0 会话窗口 P0-4：首条消息直接按权威会话 id 发送（此闭包里 openId 仍是旧值——不走 sendText 的闭包快照）
+      try {
+        const memOn = localStorage.getItem(`mem-inject:${info.sessionId}`) !== '0'
+        await window.car.sendTurn(ws.id, info.sessionId, text, memOn)
+        void window.car
+          .listSessions(ws.id)
+          .then((list) => setSessionsByWs((prev) => ({ ...prev, [ws.id]: list })))
+          .catch(() => {})
+        setStatus('已新建会话并发送首条消息（session-start + 首条 user 事件落链）')
+        return true
+      } catch (e) {
+        fail(e)
+        setInput(text)
+        return false
+      }
     } catch (e) {
       fail(e)
+      return false
     }
   }
 
@@ -1770,6 +1917,19 @@ export function App() {
     try {
       await window.car.renameSession(ws.id, sessionId, title)
       await refreshSessions(ws.id)
+    } catch (e) {
+      fail(e)
+    }
+  }
+
+  /** 0.33.0 会话窗口 P0-1：会话头双击标题重命名（rename 落索引元数据，不落链） */
+  const renameCurrent = async (title: string): Promise<void> => {
+    if (!selected || !openId) return
+    const t = title.trim()
+    if (!t) return
+    try {
+      await window.car.renameSession(selected.id, openId, t)
+      await refreshSessions(selected.id)
     } catch (e) {
       fail(e)
     }
@@ -1792,6 +1952,11 @@ export function App() {
       if (current?.wsId === ws.id && current.sessionId === sessionId) {
         openRef.current = null // 批 D（S-07）：已删会话的残留推送不得重建投影、不得写视图
         setOpenId(null)
+        resetSessionWindowState()
+        chainViewNonceRef.current++
+        chainStreamResetRef.current()
+        chainViewRef.current = null
+        setChainView(null)
         setEvents([])
         setInput('') // 0.26.0 批 C（ZS-9）：会话已删——草稿键随会话作废，输入框清空
         setFindOpen(false)
@@ -1870,9 +2035,9 @@ export function App() {
       fail(e)
     }
   }
-  /** 子链对话视图：打开 = session:open 回放种子；0.32.0 翻案⑧：子链仍在跑 → 实时跟随（事件 / 增量经订阅并入），
-   *  已收口 → 只读快照（批 D 形态不变）。顺手用这份全量给当前父会话的尾部计数播种（零额外读盘） */
-  const openChainView = async (workspaceId: string, parentSessionId: string, childId: string): Promise<void> => {
+  /** 子链实时视图加载：打开 = session:open 回放种子；子链仍在跑 → 实时跟随（事件 / 增量经订阅并入），
+   *  已收口 → 只读快照。顺手用这份全量给当前父会话的尾部计数播种（零额外读盘） */
+  const loadChainLive = async (workspaceId: string, parentSessionId: string, childId: string): Promise<void> => {
     const nonce = ++chainViewNonceRef.current
     const target = { workspaceId, childId, parentSessionId }
     chainAlignRef.current = 0
@@ -1891,10 +2056,37 @@ export function App() {
       setChainView((prev) => (prev ? markChainError(prev, err) : prev))
     }
   }
+  /** 子链对话视图（0.33.0 P0-3）：登记右栏 subchain tab；父会话未打开时先打开父会话（旧弹层可跨会话浮于任意会话之上） */
+  const openChainView = async (workspaceId: string, parentSessionId: string, childId: string): Promise<void> => {
+    const cur = openRef.current
+    if (!cur || cur.wsId !== workspaceId || cur.sessionId !== parentSessionId) {
+      const ws = workspacesRef.current.find((w) => w.id === workspaceId)
+      if (ws) await openSessionById(ws, parentSessionId)
+    }
+    commitDock((prev) => openDockTab(prev, subchainTab(childId, parentSessionId)))
+    await loadChainLive(workspaceId, parentSessionId, childId)
+  }
   const closeChainView = (): void => {
     chainViewNonceRef.current++
     chainStreamResetRef.current()
+    const cid = chainViewRef.current?.childId
+    chainViewRef.current = null
     setChainView(null)
+    commitDock((prev) => {
+      const t = prev.tabs.find((x) => x.kind === 'subchain' && (cid === undefined || x.childId === cid))
+      return t ? closeDockTab(prev, t.id) : prev
+    })
+  }
+  /** 0.33.0 P0-3：右栏 tab 关闭（子链 tab 同步收口 chain-live 单例） */
+  const closeDockTabById = (id: string): void => {
+    const t = dockRef.current.tabs.find((x) => x.id === id)
+    if (t?.kind === 'subchain' && chainViewRef.current?.childId === t.childId) {
+      chainViewNonceRef.current++
+      chainStreamResetRef.current()
+      chainViewRef.current = null
+      setChainView(null)
+    }
+    commitDock((prev) => closeDockTab(prev, id))
   }
   // 0.32.0 翻案⑧（S1）：缺口补拉——并入后 seq 有空洞 = 整链重拉合并（有界：CHAIN_LIVE_MAX_ALIGN 轮仍缺 = error）。
   // 补拉后缺口值可能不变（同一 seq 仍缺）——用计数器驱动下一轮，deps 不能只看 gap 值
@@ -1925,6 +2117,17 @@ export function App() {
         setChainView((prev) => (prev && prev.childId === v.childId ? markChainError(prev, e) : prev))
       })
   }, [chainView?.gap, chainView?.childId, chainAlignTick])
+
+  // 0.33.0 会话窗口 P0-3：右栏活动 tab = 子链时确保 chain-live 已播种（从 localStorage 恢复 subchain tab / 切回子链 tab）
+  useEffect(() => {
+    if (!selected || !openId) return
+    if (!isDockVisible(dockRef.current)) return
+    const t = activeDockTabOf(dockRef.current)
+    if (!t || t.kind !== 'subchain') return
+    if (chainViewRef.current?.childId === t.childId) return
+    void openChainView(selected.id, t.parentSessionId, t.childId)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 仅随活动 tab / 会话变化触发（openChainView 每次渲染新闭包）
+  }, [dock.activeId, dock.tabs.length, dock.collapsed, selected?.id, openId])
 
   // ── turn / 授权 / 模型 ────────────────────────────────────────────────
   // S6（D-S6-2）：会话级记忆注入开关（localStorage 端侧偏好，默认开——与 ★ 默认模型同手法）
@@ -2288,6 +2491,9 @@ export function App() {
   // ── 渲染 ──────────────────────────────────────────────────────────────
   // v0.3-R1：派生——选中工作区的会话（审计页等视图数据源）+ 展开集合
   const sessions = selected ? (sessionsByWs[selected.id] ?? []) : []
+  // 0.33.0 会话窗口 P0：会话头部标题源 / 子链 View tab 数据源
+  const currentSession = openId ? (sessions.find((s) => s.sessionId === openId) ?? null) : null
+  const subchains = openId ? sessions.filter((s) => s.parentSessionId === openId) : []
   const expandedSet = new Set(expandedWs ?? workspaces.map((w) => w.id))
   // 运行回合 = 快照 activeTurnId；仅发送在途且尚无活动回合时取乐观值（新消息的 user 事件可先于
   // 快照到达——不让运行中的消息闪待执行徽标；回包/推送的快照一到即接管）
@@ -3438,7 +3644,95 @@ export function App() {
           <CapabilityView selected={selected} openId={openId} onFail={fail} onStatus={setStatus} onChanged={capsChanged} />
         ) : openId && selected ? (
           <div className="chat-row">
-          <section className="chat">
+          <section className={`chat${sessionWindow.view !== 'chat' ? ' alt-view' : ''}`}>
+            {/* 0.33.0 会话窗口 P0-1/P0-2：会话头（标题 / 工作区 / 状态摘要 / 导出 / 右栏开关）+ View tabs + 折叠档位 */}
+            <ChatHeader
+              workspaceName={selected.name}
+              workspacePath={selected.path}
+              title={currentSession?.title ?? '未命名会话'}
+              titleAuto={currentSession?.titleAuto === true}
+              forkPoint={openForkPoint}
+              status={{
+                busy,
+                queueCount: queueBanner.count,
+                queuePaused: queueBanner.paused,
+                pendingAuthz: pendings.length,
+                pendingAsk: askCards.length,
+                retryable: retryableTurns.length,
+                policyLabel: policy === 'default' ? '默认安全' : policy === 'session' ? '会话内放行' : '只读模式',
+                modelLabel: sessionModel ?? '默认模型',
+              }}
+              view={sessionWindow.view}
+              onViewChange={(v) => updateSessionWindow({ view: v })}
+              viewCounts={{
+                ...(generatedFiles.length + fileChanges.length > 0 ? { files: String(generatedFiles.length + fileChanges.length) } : {}),
+                ...(subchains.length > 0 ? { subchains: String(subchains.length) } : {}),
+              }}
+              foldMode={sessionWindow.foldMode}
+              onFoldModeChange={(m) => updateSessionWindow({ foldMode: m })}
+              collapseTiming={sessionWindow.collapseTiming}
+              onCollapseTimingChange={(t) => updateSessionWindow({ collapseTiming: t })}
+              onRename={renameCurrent}
+              onExport={() => void exportAudit()}
+              onToggleDock={() => {
+                if (dock.tabs.length === 0) {
+                  // 首次打开右栏：优先落「产出」（有产出时）→「变更」→「谱系」
+                  if (generatedFiles.length > 0) setProducedOpen(true)
+                  else if (fileChanges.length > 0) setChangesOpen(true)
+                  else setShowLineage(true)
+                } else {
+                  commitDock((prev) => toggleDockCollapsed(prev))
+                }
+              }}
+              dockOpen={dockVisible}
+              dockCount={dock.tabs.length}
+            />
+            {sessionWindow.view === 'trace' && (
+              <div className="session-altpane trace-pane" data-testid="session-trace-view">
+                <AuditView selected={selected} sessions={sessions} focusSid={openId} />
+              </div>
+            )}
+            {sessionWindow.view === 'files' && (
+              <SessionFilesView
+                files={generatedFiles}
+                changes={fileChanges}
+                onOpenFile={(f) => openFileViewer(f.abs, 'produced')}
+                onOpenChange={(seq) => openDiff(seq)}
+              />
+            )}
+            {sessionWindow.view === 'subchains' && (
+              <div className="session-altpane subchains-pane" data-testid="session-subchains-view">
+                <div className="sa-head">
+                  <b>子链</b>
+                  <span className="dim">
+                    {subchains.length} 条 · subagent 派生（父会话 {selected.name}）
+                  </span>
+                </div>
+                {subchains.length === 0 ? (
+                  <div className="dim sa-empty">
+                    本会话还没有派生子链——主 Agent 调 subagent 后，子链会在这里逐条列出（点击打开子链对话）。
+                  </div>
+                ) : (
+                  <div className="sa-list">
+                    {subchains.map((c) => (
+                      <button
+                        key={c.sessionId}
+                        type="button"
+                        className="sa-row"
+                        data-testid="subchain-item"
+                        data-child-id={c.sessionId}
+                        onClick={() => void openChainView(selected.id, openId, c.sessionId)}
+                      >
+                        <span className="sa-ico">⑂</span>
+                        <span className="sa-title">{c.title}</span>
+                        <span className="dim sa-id">{c.sessionId}</span>
+                        <span className="link-btn">打开子链 ↗</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
             <div className="chat-toolbar">
               <div style={{ position: 'relative' }} data-pop-root>
                 <button
@@ -3701,17 +3995,6 @@ export function App() {
                   </div>
                 )}
               </div>
-            )}
-            {showLineage && selected && (
-              <LineagePanel
-                sessions={sessionsByWs[selected.id] ?? []}
-                currentId={openId}
-                onClose={() => setShowLineage(false)}
-                onJump={(sid) => {
-                  setShowLineage(false)
-                  void openSessionById(selected, sid)
-                }}
-              />
             )}
             {authzSel.size > 0 && (
               <div className="authz batch" data-testid="authz-batch-bar">
@@ -4174,7 +4457,7 @@ export function App() {
                   不同会话同 seq 的组会复用实例继承状态：S-prod 展开 g7 后切到 S-sentinel 其 g7 也是展开的） */}
               <ChatTickContext.Provider value={nowTick}>
                 <RunProgressContext.Provider value={runProgressLive}>
-                <ChatStream rows={flowRows} key={openId ?? ''} dividerIndex={dividerIndex} stream={stream} showThinking={showThinking} actions={streamActions} pendingAuthz={pendingAuthz} focus={focus} turnChanges={turnChanges} />
+                <ChatStream rows={flowRows} key={openId ?? ''} dividerIndex={dividerIndex} stream={stream} showThinking={showThinking} actions={streamActions} pendingAuthz={pendingAuthz} focus={focus} turnChanges={turnChanges} foldMode={sessionWindow.foldMode} collapseTiming={sessionWindow.collapseTiming} />
                 </RunProgressContext.Provider>
               </ChatTickContext.Provider>
             </div>
@@ -4549,73 +4832,98 @@ export function App() {
               </div>
             </div>
           </section>
-          {/* 0.28 会话产出区：右侧多块展示（文件条 = 本会话 fs_write 落盘的文件；点开一块一块看） */}
-          {producedOpen && (
-            <ProducedPane
-              workspaceId={selected.id}
-              sessionId={openId}
-              files={generatedFiles}
-              blocks={producedBlocks}
-              activePath={producedActive}
-              onActivate={(p) => {
-                setProducedBlocks((prev) => (prev.includes(p) ? prev : [...prev, p]))
-                setProducedActive(p)
-              }}
-              onRemove={(p) => {
-                const next = producedBlocks.filter((x) => x !== p)
-                setProducedBlocks(next)
-                if (producedActive === p) setProducedActive(next[next.length - 1] ?? null)
-              }}
-              onRemoveAll={() => {
-                setProducedBlocks([])
-                setProducedActive(null)
-              }}
-              onClose={() => setProducedOpen(false)}
-            />
+          {/* 0.33.0 会话窗口 P0-3：右栏统一停靠面——产出 / 变更 / 文件预览 / diff / 谱系 / 子链（多 tab · 全屏 · 按会话持久化） */}
+          {dockVisible && (
+            <RightDock
+              state={dock}
+              onActivate={(id) => commitDock((prev) => activateDockTab(prev, id))}
+              onCloseTab={closeDockTabById}
+              onToggleFullscreen={() => commitDock((prev) => toggleDockFullscreen(prev))}
+            >
+              {activeDockTab?.kind === 'produced' && (
+                <ProducedPane
+                  workspaceId={selected.id}
+                  sessionId={openId}
+                  files={generatedFiles}
+                  blocks={producedBlocks}
+                  activePath={producedActive}
+                  onActivate={(p) => {
+                    setProducedBlocks((prev) => (prev.includes(p) ? prev : [...prev, p]))
+                    setProducedActive(p)
+                  }}
+                  onRemove={(p) => {
+                    const next = producedBlocks.filter((x) => x !== p)
+                    setProducedBlocks(next)
+                    if (producedActive === p) setProducedActive(next[next.length - 1] ?? null)
+                  }}
+                  onRemoveAll={() => {
+                    setProducedBlocks([])
+                    setProducedActive(null)
+                  }}
+                  onClose={() => setProducedOpen(false)}
+                />
+              )}
+              {activeDockTab?.kind === 'changes' && (
+                <SessionChangesModal
+                  embedded
+                  changes={fileChanges}
+                  onOpen={(seq) => openDiff(seq)}
+                  onClose={() => setChangesOpen(false)}
+                />
+              )}
+              {activeDockTab?.kind === 'lineage' && (
+                <div className="right-dock-lineage" data-testid="right-dock-lineage">
+                  <LineagePanel
+                    sessions={sessions}
+                    currentId={openId}
+                    onClose={() => setShowLineage(false)}
+                    onJump={(sid) => {
+                      setShowLineage(false)
+                      if (selected) void openSessionById(selected, sid)
+                    }}
+                  />
+                </div>
+              )}
+              {activeDockTab?.kind === 'file' && viewer && (
+                <FileViewer target={viewer} onClose={() => setViewer(null)} onRestored={onFileRestored} embedded />
+              )}
+              {activeDockTab?.kind === 'subchain' &&
+                (chainView && chainView.childId === activeDockTab.childId ? (
+                  <ChainView
+                    embedded
+                    state={chainView}
+                    items={chainItems}
+                    parentSessionId={chainView.parentSessionId ?? ''}
+                    statusLine={chainStatusLine(chainView)}
+                    showThinking={showThinking}
+                    onFollowChange={setChainFollowNow}
+                    onClose={closeChainView}
+                    onRefresh={() => void openChainView(chainView.workspaceId, chainView.parentSessionId ?? '', chainView.childId)}
+                    onOpenAudit={() => {
+                      setAuditFocus(chainView.childId)
+                      setView('audit')
+                      closeChainView()
+                    }}
+                  />
+                ) : (
+                  <div className="rd-loading dim" data-testid="subchain-loading">
+                    子链视图载入中…
+                  </div>
+                ))}
+            </RightDock>
           )}
           </div>
         ) : (
-          <section className="card">
-            <h2>会话主旅程</h2>
-            <p className="dim">
-              选择/新建会话开始。S5 能力：chat 事件级流式 · M3 授权门三档（120s 超时默认拒绝）·
-              模型菜单（搜索/分组/★默认）· 思考程度（reasoning_effort）· 模型池（降级 fail-visible）·
-              立即压缩（context/compact 落链）· 文件安全规则 · 自动备份 · 会话策略三档 ·
-              审计流水 · 计量仪表盘 · 跨运行续写。
-            </p>
-          </section>
+          /* 0.33.0 会话窗口 P0-4：空会话 Hero——工作区选择 + 策略 / 模型提示 + Composer（发送即建会话 + 落链首条消息） */
+          <EmptySessionHero
+            workspaces={workspaces}
+            initialWsId={selected?.id ?? null}
+            policyLabel={policy === 'default' ? '默认安全' : policy === 'session' ? '会话内放行' : '只读模式'}
+            modelLabel={sessionModel ?? '默认模型'}
+            onSend={(ws, text) => newSession(ws, text)}
+          />
         )}
       </main>
-      {/* T-FV：文件查看器弹层（全屏遮罩——Esc/遮罩点击/✕ 关闭） */}
-      {viewer && <FileViewer target={viewer} onClose={() => setViewer(null)} onRestored={onFileRestored} />}
-      {/* 0.30.0 批 E（E1）：会话级「全部变更」清单（纯派生；行上「查看变更」→ 查看器「变更」页签） */}
-      {changesOpen && fileChanges.length > 0 && (
-        <SessionChangesModal
-          changes={fileChanges}
-          onOpen={(seq) => {
-            setChangesOpen(false)
-            openDiff(seq)
-          }}
-          onClose={() => setChangesOpen(false)}
-        />
-      )}
-      {chainView && (
-        <ChainView
-          state={chainView}
-          items={chainItems}
-          parentSessionId={chainView.parentSessionId ?? ''}
-          statusLine={chainStatusLine(chainView)}
-          showThinking={showThinking}
-          onFollowChange={setChainFollowNow}
-          onClose={closeChainView}
-          onRefresh={() => void openChainView(chainView.workspaceId, chainView.parentSessionId ?? '', chainView.childId)}
-          onOpenAudit={() => {
-            setAuditFocus(chainView.childId)
-            setView('audit')
-            closeChainView()
-          }}
-        />
-      )}
     </div>
   )
 }

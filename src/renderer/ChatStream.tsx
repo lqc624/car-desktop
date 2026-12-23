@@ -22,6 +22,7 @@ import { renderAgentMdDom } from './agent-md'
 import { MdBody } from './MdBody'
 import { toolArgSummary, toolLifecycle, toolNeedsAttention } from './tool-rows'
 import { bigMessagePreview, foldToolResult, groupAutoOpen, groupSummaryText, rowKey, sameRows, splitTurnBlocks, type FlowRow, type GroupRow } from './chat-flow'
+import { foldProcessRows, normalizeCollapseTiming, normalizeFoldMode, type CollapseTiming, type FoldMode, type FoldSegment } from './chat-fold.ts'
 import { formatDuration } from './task-rows'
 import { TurnChangesRow } from './ChangesList'
 import type { FileChange } from './file-changes'
@@ -693,22 +694,84 @@ interface TurnBlockProps {
   rows: FlowRow[]
   /** 分隔线插在哪一行之前（行键；null = 本段无分隔线） */
   dividerKey: string | null
+  /** 0.33.0 会话窗口 P0-5：过程折叠档位 / 收起时机（缺省 = 完全展开，与既有逐行渲染一致） */
+  foldMode: FoldMode
+  collapseTiming: CollapseTiming
+  /** 本段是否最近一个用户回合（onNextSend 收起时机用） */
+  latestTurn: boolean
 }
 
-function TurnBlockBody({ rows, dividerKey }: TurnBlockProps): ReactElement {
+/** 0.33.0 会话窗口 P0-5：过程折叠段——思考 / 工具调用收成一行摘要；点击展开/收起（端侧 UI 态，不落链） */
+function ProcessFoldBody({ seg, dividerKey }: { seg: Extract<FoldSegment, { kind: 'fold' }>; dividerKey: string | null }): ReactElement {
+  const [userOpen, setUserOpen] = useState<boolean | null>(null)
+  const open = userOpen ?? seg.defaultOpen
+  const hasDivider = dividerKey !== null && seg.rows.some((r) => rowKey(r) === dividerKey)
+  return (
+    <div className={`process-fold${open ? ' open' : ''}`} data-testid="process-fold" data-seq={seg.rows[0]!.seq}>
+      {hasDivider && <NewContentDivider />}
+      <button
+        type="button"
+        className="pf-head"
+        data-testid="process-fold-toggle"
+        aria-expanded={open}
+        onClick={() => setUserOpen(!open)}
+        title={open ? '收起本段过程（思考 / 工具调用）' : '展开本段过程（思考 / 工具调用原文）'}
+      >
+        <span className="pf-caret">{open ? '▾' : '▸'}{' '}</span>
+        <span className="pf-summary">{seg.summaryText}</span>
+        {seg.summary.running && (
+          <span className="tc-badge tc-run">
+            <span className="sp-spin" />
+            执行中
+          </span>
+        )}
+        {seg.summary.attention > 0 && <span className="tc-badge tc-warn">{seg.summary.attention} 项需关注</span>}
+        <span className="pf-hint dim">{open ? '收起' : '展开'}</span>
+      </button>
+      {open && (
+        <div className="pf-body">
+          {seg.rows.map((r) => (
+            <Fragment key={rowKey(r)}>
+              {r.kind === 'item' ? <ItemViewMemo item={r.item} /> : <ToolGroupView row={r} />}
+            </Fragment>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+const ProcessFold = memo(ProcessFoldBody)
+
+function TurnBlockBody({ rows, dividerKey, foldMode, collapseTiming, latestTurn }: TurnBlockProps): ReactElement {
+  const segments = useMemo(
+    () => foldProcessRows(rows, { mode: foldMode, collapseTiming, latestTurn }),
+    [rows, foldMode, collapseTiming, latestTurn],
+  )
   return (
     <>
-      {rows.map((row) => (
-        <Fragment key={rowKey(row)}>
-          {dividerKey !== null && dividerKey === rowKey(row) && <NewContentDivider />}
-          {row.kind === 'item' ? <ItemViewMemo item={row.item} /> : <ToolGroupView row={row} />}
-        </Fragment>
-      ))}
+      {segments.map((seg) =>
+        seg.kind === 'row' ? (
+          <Fragment key={seg.key}>
+            {dividerKey !== null && dividerKey === rowKey(seg.row) && <NewContentDivider />}
+            {seg.row.kind === 'item' ? <ItemViewMemo item={seg.row.item} /> : <ToolGroupView row={seg.row} />}
+          </Fragment>
+        ) : (
+          <ProcessFold key={seg.key} seg={seg} dividerKey={dividerKey} />
+        ),
+      )}
     </>
   )
 }
 /** 回合段 memo：新事件只重渲它所在的回合段（判据按值——见 chat-flow sameRows） */
-export const TurnBlock = memo(TurnBlockBody, (a, b) => a.dividerKey === b.dividerKey && sameRows(a.rows, b.rows))
+export const TurnBlock = memo(
+  TurnBlockBody,
+  (a, b) =>
+    a.dividerKey === b.dividerKey &&
+    a.foldMode === b.foldMode &&
+    a.collapseTiming === b.collapseTiming &&
+    a.latestTurn === b.latestTurn &&
+    sameRows(a.rows, b.rows),
+)
 
 function StreamTailBody({ stream, showThinking }: { stream: StreamBuf | null; showThinking: boolean }): ReactElement {
   return (
@@ -767,6 +830,10 @@ export interface ChatStreamProps {
   focus?: FocusSeq | null
   /** 0.30.0 批 E（E1）：回合 → 该回合的成功文件变更（回合级摘要行；无键 = 该回合无变更） */
   turnChanges?: ReadonlyMap<string, readonly FileChange[]>
+  /** 0.33.0 会话窗口 P0-5：过程折叠档位（缺省 expanded = 逐行不折，兼容既有行为） */
+  foldMode?: FoldMode
+  /** 0.33.0 会话窗口 P0-5：收起时机（缺省 onComplete） */
+  collapseTiming?: CollapseTiming
 }
 
 /** 回合段的回合 id：首条 user 行（续轮分隔线也带 turnId），否则取首行 */
@@ -778,22 +845,38 @@ const turnIdOfBlock = (rows: readonly FlowRow[]): string | null => {
   return null
 }
 
-function ChatStreamBody({ rows, dividerIndex, stream, showThinking, actions, pendingAuthz, focus = null, turnChanges }: ChatStreamProps): ReactElement {
+/** 最近一个用户回合的 turnId（onNextSend 收起时机：该回合的过程段保持展开，直到下一条用户消息出现） */
+const latestUserTurnIdOf = (rows: readonly FlowRow[]): string | null => {
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const r = rows[i]!
+    if (r.kind === 'item' && r.item.kind === 'msg' && r.item.role === 'user') return r.item.turnId ?? null
+  }
+  return null
+}
+
+function ChatStreamBody({ rows, dividerIndex, stream, showThinking, actions, pendingAuthz, focus = null, turnChanges, foldMode = 'expanded', collapseTiming = 'onComplete' }: ChatStreamProps): ReactElement {
   const blocks = useMemo(() => splitTurnBlocks(rows), [rows])
+  const mode = normalizeFoldMode(foldMode)
+  const timing = normalizeCollapseTiming(collapseTiming)
+  const latestTurnId = useMemo(() => latestUserTurnIdOf(rows), [rows])
   const dividerKey = dividerIndex >= 0 && dividerIndex < rows.length ? rowKey(rows[dividerIndex]!) : null
   return (
     <ActionsContext.Provider value={actions}>
       <PendingAuthzContext.Provider value={pendingAuthz}>
         <FocusSeqContext.Provider value={focus}>
           {blocks.map((b) => {
-            const changes = turnChanges?.get(turnIdOfBlock(b.rows) ?? '') ?? null
+            const turnId = turnIdOfBlock(b.rows)
+            const changes = turnChanges?.get(turnId ?? '') ?? null
             return (
               <Fragment key={b.key}>
                 <TurnBlock
                   rows={b.rows}
                   dividerKey={dividerKey !== null && b.rows.some((r) => rowKey(r) === dividerKey) ? dividerKey : null}
+                  foldMode={mode}
+                  collapseTiming={timing}
+                  latestTurn={turnId !== null && turnId === latestTurnId}
                 />
-                {changes !== null && <TurnChangesRow turnId={turnIdOfBlock(b.rows) ?? ''} changes={changes} onOpen={actions.openDiff} />}
+                {changes !== null && <TurnChangesRow turnId={turnId ?? ''} changes={changes} onOpen={actions.openDiff} />}
               </Fragment>
             )
           })}

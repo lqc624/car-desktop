@@ -77,7 +77,7 @@ export function followHintOf(mode: ChainLiveState['mode']): string {
   }
 }
 
-export function ChainView({ state, items, parentSessionId, statusLine, showThinking, onFollowChange, onClose, onRefresh, onOpenAudit }: {
+export function ChainView({ state, items, parentSessionId, statusLine, showThinking, onFollowChange, onClose, onRefresh, onOpenAudit, embedded = false }: {
   state: ChainViewState
   /** App 用 buildChatItems 投影好的行（与主聊天流同一纯函数） */
   items: ChatItem[]
@@ -91,6 +91,8 @@ export function ChainView({ state, items, parentSessionId, statusLine, showThink
   onClose: () => void
   onRefresh: () => void
   onOpenAudit: () => void
+  /** 0.33.0 会话窗口 P0-3：嵌入右栏 dock（保留 .fv-mask / data-testid 语义，去掉全屏 fixed 遮罩） */
+  embedded?: boolean
 }): ReactElement {
   const { childId, events, stream, mode, error } = state
   const bodyRef = useRef<HTMLDivElement | null>(null)
@@ -145,7 +147,7 @@ export function ChainView({ state, items, parentSessionId, statusLine, showThink
   }
   return (
     <div
-      className="fv-mask"
+      className={`fv-mask${embedded ? ' fv-embed' : ''}`}
       data-testid="chain-view"
       data-child-id={childId}
       data-mode={mode}
