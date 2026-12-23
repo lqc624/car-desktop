@@ -548,3 +548,82 @@ export function sessionInfo(workspaceRoot: string, workspaceId: string, sessionI
     ...(entry?.forkedFrom ? { forkedFrom: entry.forkedFrom } : {}),
   }
 }
+
+// ──────── 0.34.0 P1-6：会话内容搜索（Host 扫链上 user/assistant 正文） ────────
+
+function eventTextOf(kind: string, payload: unknown): string | null {
+  if (kind !== 'user' && kind !== 'assistant') return null
+  if (typeof payload === 'string') return payload
+  if (payload && typeof payload === 'object') {
+    const p = payload as { text?: unknown; content?: unknown }
+    if (typeof p.text === 'string') return p.text
+    if (typeof p.content === 'string') return p.content
+  }
+  return null
+}
+
+export function snippetAround(text: string, query: string, radius = 36): string {
+  const flat = text.replace(/\s+/g, ' ').trim()
+  const lower = flat.toLowerCase()
+  const q = query.toLowerCase()
+  const at = lower.indexOf(q)
+  if (at < 0) return flat.slice(0, radius * 2)
+  const start = Math.max(0, at - radius)
+  const end = Math.min(flat.length, at + q.length + radius)
+  return `${start > 0 ? '…' : ''}${flat.slice(start, end)}${end < flat.length ? '…' : ''}`
+}
+
+/**
+ * 会话内容搜索：扫各会话 JSONL 的 user / assistant 正文（大小写不敏感子串）。
+ * 限制：每会话最多 2 条命中、总命中 ≤ 60；跳过已删除会话；坏行跳过不抛（读路径 fail-soft，不影响列表）。
+ */
+export function searchSessionContents(
+  workspaceRoot: string,
+  workspaceId: string,
+  plan: SessionStoragePlan,
+  query: string,
+): Array<{ sessionId: string; seq: number; kind: 'user' | 'assistant'; snippet: string }> {
+  assertSafeId('工作区', workspaceId)
+  const q = String(query ?? '').trim()
+  if (q.length === 0) return []
+  const needle = q.toLowerCase()
+  const idx = readSessionIndex(workspaceRoot)
+  const seen = new Set<string>()
+  const hits: Array<{ sessionId: string; seq: number; kind: 'user' | 'assistant'; snippet: string }> = []
+  const perSession = new Map<string, number>()
+  const MAX_HITS = 60
+  for (const dir of plan.scanDirs) {
+    if (!existsSync(dir)) continue
+    for (const f of readdirSync(dir)) {
+      if (!f.endsWith('.jsonl')) continue
+      const sid = f.slice(0, -'.jsonl'.length)
+      if (seen.has(sid) || idx.sessions[sid]?.deleted) continue
+      seen.add(sid)
+      if (hits.length >= MAX_HITS) return hits
+      let text = ''
+      try {
+        text = readFileSync(join(dir, f), 'utf8')
+      } catch {
+        continue
+      }
+      for (const line of text.split('\n')) {
+        if (line.trim().length === 0) continue
+        let ev: { seq?: unknown; kind?: unknown; payload?: unknown }
+        try {
+          ev = JSON.parse(line) as { seq?: unknown; kind?: unknown; payload?: unknown }
+        } catch {
+          continue
+        }
+        if (typeof ev.kind !== 'string' || typeof ev.seq !== 'number') continue
+        const body = eventTextOf(ev.kind, ev.payload)
+        if (body === null || !body.toLowerCase().includes(needle)) continue
+        const n = perSession.get(sid) ?? 0
+        if (n >= 2) break
+        perSession.set(sid, n + 1)
+        hits.push({ sessionId: sid, seq: ev.seq, kind: ev.kind as 'user' | 'assistant', snippet: snippetAround(body, q) })
+        if (hits.length >= MAX_HITS) return hits
+      }
+    }
+  }
+  return hits
+}

@@ -54,6 +54,7 @@ import {
 } from './repoWiki.ts'
 import { probeSeam } from './probe.ts'
 import { WorkspaceRegistry } from './workspaces.ts'
+import { listWorkspaceEntries } from './workspace-files.ts'
 import { SessionHandle, usageOver, type AuthzResponse } from './session-handle.ts'
 import { SubagentManager, childSessionIds, recoverChildSessions, type ChildModelFnOpts } from './subagent.ts'
 import { BashTaskManager } from './bashTasks.ts'
@@ -67,6 +68,7 @@ import {
   noteSessionAppended,
   parseSessionEvents,
   readSessionIndex,
+  searchSessionContents,
   sessionInfo,
   sessionStoragePlan,
   writeSessionIndex,
@@ -1760,6 +1762,19 @@ export function createHostService(opts: HostServiceOptions): HostService {
       case IpcChannel.SessionList: {
         const workspaceId = requireString(p.workspaceId, 'workspaceId')
         return listSessions(registry.pathOf(workspaceId), workspaceId, sessionPlanFor(workspaceId, registry.pathOf(workspaceId)))
+      }
+      // 0.34.0 P1-6：会话内容搜索（Host 扫 JSONL user/assistant 正文；按会话返回命中片段）
+      case IpcChannel.SessionSearch: {
+        const workspaceId = requireString(p.workspaceId, 'workspaceId')
+        const query = requireString(p.query, 'query')
+        const root = registry.pathOf(workspaceId)
+        return { query, hits: searchSessionContents(root, workspaceId, sessionPlanFor(workspaceId, root), query) }
+      }
+      // 0.34.0 P1-7：@ 文件/目录引用候选（只读列举工作区，相对路径，限深限量）
+      case IpcChannel.WorkspaceListFiles: {
+        const workspaceId = requireString(p.workspaceId, 'workspaceId')
+        const query = typeof p.query === 'string' ? p.query : ''
+        return { entries: listWorkspaceEntries(registry.pathOf(workspaceId), query) }
       }
       case IpcChannel.SessionOpen: {
         const workspaceId = requireString(p.workspaceId, 'workspaceId')

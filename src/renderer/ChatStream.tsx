@@ -26,6 +26,8 @@ import { foldProcessRows, normalizeCollapseTiming, normalizeFoldMode, type Colla
 import { formatDuration } from './task-rows'
 import { TurnChangesRow } from './ChangesList'
 import type { FileChange } from './file-changes'
+import { toggleVote, type FeedbackVote, type MessageFeedback } from './message-feedback.ts'
+import { turnUsageText, type TurnUsage } from './turn-usage.ts'
 
 /** App 提供的动作面（latest-ref 恒稳对象——回合段 memo 的前提） */
 export interface ChatStreamActions {
@@ -52,6 +54,17 @@ export interface ChatStreamActions {
   continueRun: () => void
   /** CR-3（R9）止损动作条：【调整预算】= 去设置页的连续执行一节 */
   openContinuationSettings: () => void
+  // ── 0.34.0 P1-8：消息操作（赞/踩反馈 · 选区引用 · 轮次用量行）──
+  /** 端侧会话键 ws::sid（反馈端侧键用；不落链） */
+  sessionKey?: string
+  /** 写入 / 取消消息反馈（vote=null 取消；note 仅踩附原因） */
+  feedback?: (seq: number, vote: FeedbackVote | null, note?: string) => void
+  /** 读取当前反馈（初始态；无 = null） */
+  readFeedback?: (seq: number) => MessageFeedback | null
+  /** 选区引用进 Composer 原子引用胶囊 */
+  quote?: (text: string) => void
+  /** 回合 → token 用量（链上 turnEnd.meta.usage 派生；无键 = 不显示） */
+  turnUsage?: ReadonlyMap<string, TurnUsage>
 }
 
 const ActionsContext = createContext<ChatStreamActions | null>(null)
@@ -114,10 +127,35 @@ function CopyButton({ text, testid }: { text: string; testid: string }): ReactEl
 function AgentBubbleBody({ text, streaming = false }: { text: string; streaming?: boolean }): ReactElement {
   const actions = useActions()
   const [full, setFull] = useState(false)
+  const [quotePop, setQuotePop] = useState<{ text: string; left: number; top: number } | null>(null)
   // 流式中间帧不预览（正文还在长——截断反而让人以为断了）；成文后超大消息只给前缀
   const big = useMemo(() => (streaming ? null : bigMessagePreview(text)), [text, streaming])
   const shown = big !== null && big.previewed && !full ? big.head : text
   const html = useMemo(() => renderAgentMdDom(shown, { cache: !streaming }), [shown, streaming])
+  /** 0.34.0 P1-8：选区引用——仅助手正文选区出【引用】浮钮，点击进 Composer 原子引用胶囊（不改写原链） */
+  const onSelectQuote = (e: MouseEvent<HTMLDivElement>): void => {
+    if (streaming) return
+    const sel = window.getSelection()
+    const picked = sel?.toString().trim() ?? ''
+    const anchor = sel?.anchorNode ?? null
+    if (!picked || !anchor || !(e.currentTarget as HTMLElement).contains(anchor)) {
+      setQuotePop(null)
+      return
+    }
+    const range = sel!.rangeCount > 0 ? sel!.getRangeAt(0) : null
+    const rect = range?.getBoundingClientRect()
+    setQuotePop({
+      text: picked.slice(0, 4000),
+      left: Math.max(8, Math.min((rect?.left ?? 0) + (rect?.width ?? 0) / 2, window.innerWidth - 90)),
+      top: Math.max(8, (rect?.top ?? 0) - 34),
+    })
+  }
+  const takeQuote = (): void => {
+    if (!quotePop) return
+    actions.quote?.(quotePop.text)
+    setQuotePop(null)
+    window.getSelection()?.removeAllRanges()
+  }
   /** 代码块复制（钮在 dangerouslySetInnerHTML 之内——命令式改钮文案；该节点 React 不 diff） */
   const onCopyCode = (e: MouseEvent<HTMLDivElement>): void => {
     const btn = (e.target as HTMLElement | null)?.closest?.<HTMLElement>('[data-code-copy]')
@@ -134,9 +172,22 @@ function AgentBubbleBody({ text, streaming = false }: { text: string; streaming?
   }
   return (
     <>
-      <div className="md-wrap" onClickCapture={onCopyCode}>
+      <div className="md-wrap" onClickCapture={onCopyCode} onMouseUp={onSelectQuote}>
         <MdBody className="md-body" html={html} />
       </div>
+      {quotePop && (
+        <button
+          type="button"
+          className="quote-pop"
+          data-testid="quote-btn"
+          style={{ left: quotePop.left, top: quotePop.top }}
+          title="引用所选文字到输入框（原子引用胶囊；发送时随正文带上，不改写原链）"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={takeQuote}
+        >
+          ❝ 引用
+        </button>
+      )}
       {big !== null && big.previewed && (
         <button className="link-btn msg-full-toggle" data-testid="msg-full-toggle" onClick={() => setFull(!full)}>
           {full ? '收起全文' : `显示全文（共 ${big.chars} 字符）`}
@@ -534,6 +585,81 @@ function UserMsgBody({ item }: { item: UserMsgItem }): ReactElement {
 }
 const UserMsgView = memo(UserMsgBody)
 
+/** 0.34.0 P1-8：赞 / 踩反馈（端侧元数据，不进模型上下文、不落链；踩可附原因） */
+function FeedbackButtons({ seq }: { seq: number }): ReactElement {
+  const actions = useActions()
+  const [cur, setCur] = useState<MessageFeedback | null>(() => actions.readFeedback?.(seq) ?? null)
+  const [noteOpen, setNoteOpen] = useState(false)
+  const [note, setNote] = useState('')
+  const pick = (vote: FeedbackVote): void => {
+    if (vote === 'down') {
+      const next = cur && cur.vote === 'down' ? toggleVote(cur, 'down', note) : { vote: 'down' as const, ts: Date.now() }
+      if (next === null) {
+        setCur(null)
+        setNoteOpen(false)
+        actions.feedback?.(seq, null)
+        return
+      }
+      setCur(next)
+      setNoteOpen(true)
+      actions.feedback?.(seq, 'down', cur?.note)
+      return
+    }
+    const next = toggleVote(cur, 'up')
+    setCur(next)
+    setNoteOpen(false)
+    actions.feedback?.(seq, next ? 'up' : null)
+  }
+  const submitNote = (): void => {
+    actions.feedback?.(seq, 'down', note)
+    setCur({ vote: 'down', note: note.trim(), ts: Date.now() })
+    setNoteOpen(false)
+  }
+  return (
+    <>
+      <button
+        type="button"
+        className={`mini fb-btn${cur?.vote === 'up' ? ' on' : ''}`}
+        data-testid={`msg-feedback-up-${seq}`}
+        aria-pressed={cur?.vote === 'up'}
+        title="赞（端侧记录，不进模型上下文）"
+        onClick={() => pick('up')}
+      >
+        👍
+      </button>
+      <button
+        type="button"
+        className={`mini fb-btn${cur?.vote === 'down' ? ' on' : ''}`}
+        data-testid={`msg-feedback-down-${seq}`}
+        aria-pressed={cur?.vote === 'down'}
+        title="踩（可附原因；端侧记录，不进模型上下文）"
+        onClick={() => pick('down')}
+      >
+        👎
+      </button>
+      {noteOpen && (
+        <span className="fb-note" data-testid={`msg-feedback-note-${seq}`}>
+          <input
+            className="fb-note-input"
+            data-testid={`msg-feedback-input-${seq}`}
+            placeholder="哪里不好？（可选，≤300 字）"
+            maxLength={300}
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault()
+                submitNote()
+              }
+            }}
+          />
+          <button className="mini" data-testid={`msg-feedback-submit-${seq}`} onClick={submitNote}>提交</button>
+        </span>
+      )}
+    </>
+  )
+}
+
 function AgentMsgBody({ item }: { item: MsgItem }): ReactElement {
   return (
     <div className="msg agent" data-seq={item.seq}>
@@ -544,6 +670,8 @@ function AgentMsgBody({ item }: { item: MsgItem }): ReactElement {
       <div className="msg-actions">
         {/* 0.26.0 批 C（C4）：气泡复制——仅 assistant 正文文本（Markdown 源） */}
         <CopyButton text={item.text} testid={`msg-copy-agent-${item.seq}`} />
+        {/* 0.34.0 P1-8：赞 / 踩反馈（端侧） */}
+        <FeedbackButtons seq={item.seq} />
       </div>
     </div>
   )
@@ -867,6 +995,7 @@ function ChatStreamBody({ rows, dividerIndex, stream, showThinking, actions, pen
           {blocks.map((b) => {
             const turnId = turnIdOfBlock(b.rows)
             const changes = turnChanges?.get(turnId ?? '') ?? null
+            const usage = actions.turnUsage?.get(turnId ?? '') ?? null
             return (
               <Fragment key={b.key}>
                 <TurnBlock
@@ -877,6 +1006,11 @@ function ChatStreamBody({ rows, dividerIndex, stream, showThinking, actions, pen
                   latestTurn={turnId !== null && turnId === latestTurnId}
                 />
                 {changes !== null && <TurnChangesRow turnId={turnId ?? ''} changes={changes} onOpen={actions.openDiff} />}
+                {usage !== null && (
+                  <div className="turn-usage" data-testid="turn-usage" data-turn={turnId ?? ''} title="本回合 token 用量（链上 turnEnd.meta.usage 派生；缺失不估算）">
+                    {turnUsageText(usage)}
+                  </div>
+                )}
               </Fragment>
             )
           })}

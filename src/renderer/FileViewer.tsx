@@ -41,13 +41,54 @@ export interface ViewerTarget {
 const baseName = (p: string): string => p.split(/[\\/]/).pop() || p
 
 export function PreviewBody({ data, path }: { data: FilePreviewResultDTO; path: string }): ReactElement {
+  // 0.34.0 P1-8：图片灯箱（全屏查看；点击 / Esc 关闭——捕获态阻止冒泡，不误触外层 FileViewer 的 Esc 关闭）
+  const [lightbox, setLightbox] = useState(false)
+  useEffect(() => {
+    if (!lightbox) return
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key !== 'Escape') return
+      e.stopImmediatePropagation()
+      e.preventDefault()
+      setLightbox(false)
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [lightbox])
   if (data.kind === 'image' && data.dataUrl) {
     return (
       <div>
-        <img src={data.dataUrl} alt={baseName(path)} style={{ maxWidth: '100%', maxHeight: '70vh', display: 'block', margin: '0 auto' }} />
+        <img
+          src={data.dataUrl}
+          alt={baseName(path)}
+          className="fv-img"
+          data-testid="fv-image"
+          title="点击放大查看（灯箱）"
+          onClick={() => setLightbox(true)}
+          style={{ maxWidth: '100%', maxHeight: '70vh', display: 'block', margin: '0 auto', cursor: 'zoom-in' }}
+        />
         <p className="fv-note" style={{ marginTop: 8, textAlign: 'center' }}>
-          图片内嵌预览 · {formatBytes(data.size)} · {baseName(path)}
+          图片内嵌预览 · {formatBytes(data.size)} · {baseName(path)} · 点击放大
         </p>
+        {lightbox && (
+          <div
+            className="img-lightbox"
+            data-testid="img-lightbox"
+            role="dialog"
+            aria-modal="true"
+            aria-label={`图片预览：${baseName(path)}`}
+            onClick={() => setLightbox(false)}
+          >
+            <img src={data.dataUrl} alt={baseName(path)} onClick={(e) => e.stopPropagation()} />
+            <button
+              type="button"
+              className="img-lightbox-close"
+              data-testid="img-lightbox-close"
+              onClick={() => setLightbox(false)}
+            >
+              ✕ 关闭（Esc）
+            </button>
+          </div>
+        )}
       </div>
     )
   }

@@ -337,6 +337,12 @@ function registerIpc(): void {
   ipcMain.handle(IpcChannel.SessionList, (_event, payload: { workspaceId: string }) =>
     callHost(IpcChannel.SessionList, payload),
   )
+  ipcMain.handle(IpcChannel.SessionSearch, (_event, payload: { workspaceId: string; query: string }) =>
+    callHost(IpcChannel.SessionSearch, payload),
+  )
+  ipcMain.handle(IpcChannel.WorkspaceListFiles, (_event, payload: { workspaceId: string; query?: string }) =>
+    callHost(IpcChannel.WorkspaceListFiles, payload),
+  )
   ipcMain.handle(IpcChannel.SessionOpen, (_event, payload: { workspaceId: string; sessionId: string }) =>
     callHost(IpcChannel.SessionOpen, payload),
   )

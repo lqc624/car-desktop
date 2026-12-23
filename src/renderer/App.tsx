@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactElement } from 'react'
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactElement } from 'react'
 import type {
   AuthzPendingPush,
   AuthzResolvedPush,
@@ -17,6 +17,8 @@ import type {
   SessionDeltaPush,
   SessionEventDTO,
   SessionEventPush,
+  SessionSearchHit,
+  SessionSearchResult,
   SessionInfo,
   SessionPolicyDTO,
   SessionRuntimeState,
@@ -50,7 +52,7 @@ import { forkPointFromEvents, type ForkPoint } from './lineage'
 import { resolveViewerPath } from '../shared/file-preview'
 import { taskRowsFrom, formatDuration, subagentActiveOf, type TaskRow } from './task-rows'
 // 0.24.0 批 A（ZS-1/2/3）：队列横幅三态 / 已撤回回合派生 / 失败回合重发数据源——纯函数（链即真值）
-import { failedTurnRetryOf, queueBannerOf, retractedTurnsOf, type QueueBanner } from './queue-rows'
+import { failedTurnRetryOf, queueBannerOf, queuedEntriesOf, retractedTurnsOf, type QueueBanner } from './queue-rows'
 // 0.25.0 批 B（ZS-4 ~ ZS-8 / ZS-17②）：消息流阅读面——行模型 / 流式节流 / 行组织 / 聊天流组件（逻辑全在纯函数模块）
 import type { BashExitFact, ChatItem, FailActions, ToolCard } from './chat-items'
 import { createDeltaThrottle, type DeltaThrottle } from './stream-throttle'
@@ -169,6 +171,7 @@ import {
   isDockVisible,
   lineageTab,
   openDockTab,
+  planTab,
   producedTab,
   readDock,
   subchainTab,
@@ -178,6 +181,65 @@ import {
   type DockState,
   type DockTab,
 } from './right-dock.ts'
+// 0.34.0 P2-10 / P2-11：外壳响应式（侧栏折叠调宽 / 断点 / 右栏 push|fullscreen 约束）+ 渲染层最小 registry
+import {
+  SIDEBAR_DEFAULT_WIDTH,
+  clampSidebarWidth,
+  computeShellLayout,
+  readDockWidth,
+  readSidebarCollapsed,
+  readSidebarWidth,
+  writeDockWidth,
+  writeSidebarCollapsed,
+  writeSidebarWidth,
+} from './shell-layout.ts'
+import {
+  getConversationView,
+  getHeaderAction,
+  listExtraConversationViews,
+  listHeaderActions,
+  subscribeUiRegistry,
+  uiRegistryVersion,
+} from './ui-registry.ts'
+// 0.34.0 P1：会话列表增强 / Composer 原子引用与队列 / 消息操作 / Plan 模式与导出
+import {
+  ARCHIVE_FILTER_KEY,
+  ARCHIVE_FILTER_LABEL,
+  applyWaterline,
+  contentHitIdSet,
+  filteredSessionGroups,
+  nextArchiveFilter,
+  normalizeArchiveFilter,
+  normalizeSortMode,
+  readManualOrders,
+  reorderSessionIds,
+  sessionHoverInfo,
+  sortSessionsMode,
+  writeManualOrders,
+  type ArchiveFilter,
+  type SessionSortMode,
+} from './session-list-p1.ts'
+import {
+  addComposerRef,
+  composeSendText,
+  deliveryModeLabel,
+  makeRef,
+  normalizeDeliveryMode,
+  readComposerRefs,
+  readDeliveryMode,
+  removeComposerRef,
+  writeComposerRefs,
+  writeDeliveryMode,
+  type ComposerRef,
+  type DeliveryMode,
+} from './composer-refs.ts'
+import { readFeedback, writeFeedback, type FeedbackVote } from './message-feedback.ts'
+import { turnUsageOf } from './turn-usage.ts'
+import { applyPlanMode, PLAN_APPROVE_TEXT, readPlanDoc, readPlanMode, writePlanDoc, writePlanMode, type PlanDoc } from './plan-mode.ts'
+import { buildSessionMarkdown, buildSessionZip, exportFileName } from './session-export.ts'
+import { QueueDock, type LocalQueuedItem } from './QueueDock'
+import { PlanPane } from './PlanPane'
+import { QuestionTimer } from './QuestionTimer'
 
 /** T-FV：内置文件三工具（toolcard 目标路径可点开查看器的工具面） */
 const FS_TOOLS = new Set(['fs_read', 'fs_write', 'fs_delete'])
@@ -739,10 +801,10 @@ function writeGroupToolRuns(on: boolean): void {
 
 /** 0.29.0 批 D（ZS-13）：会话列表排序偏好（created 按创建 / updated 按最近更新；缺省 created；端侧不落链） */
 const SESSION_SORT_KEY = 'car-desktop.sessionSort'
-function readSessionSort(): SessionSort {
-  try { return localStorage.getItem(SESSION_SORT_KEY) === 'updated' ? 'updated' : 'created' } catch { return 'created' }
+function readSessionSort(): SessionSortMode {
+  try { return normalizeSortMode(localStorage.getItem(SESSION_SORT_KEY)) } catch { return 'created' }
 }
-function writeSessionSort(sort: SessionSort): void {
+function writeSessionSort(sort: SessionSortMode): void {
   try { localStorage.setItem(SESSION_SORT_KEY, sort) } catch { /* 存储不可用 = 端侧偏好降级，不阻塞 */ }
 }
 /** 批 D（ZS-13）：删除撤销窗口（毫秒）——到期撤销条消失，索引 deleted 标志定型（JSONL 仍保留） */
@@ -875,6 +937,46 @@ export function App() {
   /** 输入框最新值（切会话 / 保存草稿时在异步流程里读最新，不吃闭包旧值） */
   const inputRef = useRef('')
   inputRef.current = input
+  // ── 0.34.0 P1-7：Composer 升级（原子引用胶囊 / 附件队列 / Queue dock / Enter 投递模式）──
+  const [composerRefs, setComposerRefs] = useState<ComposerRef[]>([])
+  const composerRefsRef = useRef<ComposerRef[]>([])
+  composerRefsRef.current = composerRefs
+  const [deliveryMode, setDeliveryModeState] = useState<DeliveryMode>(() => readDeliveryMode(kvStore()))
+  const deliveryModeRef = useRef(deliveryMode)
+  deliveryModeRef.current = deliveryMode
+  const [heldQueue, setHeldQueue] = useState<LocalQueuedItem[]>([])
+  const heldQueueRef = useRef<LocalQueuedItem[]>([])
+  heldQueueRef.current = heldQueue
+  /** 附件登记队列（端侧进度：queued → adding → done/error；并发 2；发送等待队列清空） */
+  const [attachQueue, setAttachQueue] = useState<Array<{ id: string; name: string; path: string; status: 'queued' | 'adding' | 'error'; error?: string }>>([])
+  const attachSeqRef = useRef(0)
+  // 0.34.0 P1-7：附件队列批次汇总（并发 2 完成顺序不定；状态条展示本批累计进度与两态计数）
+  const attachBatchRef = useRef({ total: 0, done: 0, fulltext: 0, pathRef: 0 })
+  /** @ 文件/目录候选（Host 工作区只读列举；菜单开时按 capSearch 防抖拉取） */
+  const [mentionFiles, setMentionFiles] = useState<Array<{ path: string; kind: 'file' | 'dir' }>>([])
+  const mentionFilesRef = useRef(mentionFiles)
+  mentionFilesRef.current = mentionFiles
+  /** 0.34.0 P1-9：Plan 模式 + 右栏计划审阅 + 归档停止确认 + 会话 hover 卡 */
+  const [planMode, setPlanModeState] = useState(false)
+  const planModeRef = useRef(false)
+  planModeRef.current = planMode
+  const [planDoc, setPlanDocState] = useState<PlanDoc | null>(null)
+  const planDocRef = useRef<PlanDoc | null>(null)
+  planDocRef.current = planDoc
+  const planArmedRef = useRef<{ wsId: string; sid: string; afterSeq: number } | null>(null)
+  const [archiveStop, setArchiveStop] = useState<{ ws: WorkspaceInfo; s: SessionInfo; activeTurnId: string | null; queueCount: number; authzCount: number; askCount: number } | null>(null)
+  const setPlanDoc = (doc: PlanDoc | null): void => {
+    planDocRef.current = doc
+    setPlanDocState(doc)
+    const cur = openRef.current
+    if (cur) writePlanDoc(kvStore(), cur.wsId, cur.sessionId, doc)
+  }
+  const setPlanMode = (on: boolean): void => {
+    planModeRef.current = on
+    setPlanModeState(on)
+    const cur = openRef.current
+    if (cur) writePlanMode(kvStore(), cur.wsId, cur.sessionId, on)
+  }
   // 0.26.0 批 C（ZS-10）：快捷键绑定（端侧 localStorage 偏好；设置页改绑后经 onKeybindingsChanged 重读）
   const [bindings, setBindings] = useState<Record<KeyAction, Combo>>(() => readBindings(kvStore()))
   // 0.26.0 批 C（C3）：会话内查找（全事件域）+ 定位目标（nonce = 每次跳转唯一）
@@ -908,6 +1010,19 @@ export function App() {
   const [sessionWindow, setSessionWindow] = useState<SessionWindowPrefs>({ ...DEFAULT_SESSION_WINDOW_PREFS })
   const sessionWindowRef = useRef(sessionWindow)
   sessionWindowRef.current = sessionWindow
+  // ── 0.34.0 P2-10：外壳响应式状态（视口宽度 / 侧栏宽与折叠 / 右栏偏好宽；端侧 localStorage 全局一份）──
+  const [viewportW, setViewportW] = useState(() => (typeof window === 'undefined' ? 1280 : window.innerWidth))
+  const [sidebarWidth, setSidebarWidth] = useState(() => readSidebarWidth(kvStore()))
+  const sidebarWidthRef = useRef(sidebarWidth)
+  sidebarWidthRef.current = sidebarWidth
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => readSidebarCollapsed(kvStore()))
+  /** compact 窥视展开 / drawer 抽屉打开（内存态，不持久化） */
+  const [sidebarOpen, setSidebarOpen] = useState(false)
+  const [dockPreferredWidth, setDockPreferredWidth] = useState<number | null>(() => readDockWidth(kvStore()))
+  const dockPreferredWidthRef = useRef<number | null>(dockPreferredWidth)
+  dockPreferredWidthRef.current = dockPreferredWidth
+  // ── 0.34.0 P2-11：ui-registry 订阅版本（运行期追加 View / 会话头 action / dock kind 时即时重渲染）──
+  const [registryRev, setRegistryRev] = useState(() => uiRegistryVersion())
   const commitDock = (fn: (prev: DockState) => DockState): void => {
     const next = fn(dockRef.current)
     if (next === dockRef.current) return
@@ -934,11 +1049,68 @@ export function App() {
     setDock(empty)
     sessionWindowRef.current = { ...DEFAULT_SESSION_WINDOW_PREFS }
     setSessionWindow({ ...DEFAULT_SESSION_WINDOW_PREFS })
+    composerRefsRef.current = []
+    setComposerRefs([])
+    planModeRef.current = false
+    setPlanModeState(false)
+    planDocRef.current = null
+    setPlanDocState(null)
+    heldQueueRef.current = []
+    setHeldQueue([])
   }
   const producedOpen = isDockTabShown(dock, 'produced')
   const changesOpen = isDockTabShown(dock, 'changes')
   const showLineage = isDockTabShown(dock, 'lineage')
   const dockVisible = isDockVisible(dock)
+  // 0.34.0 P2-10：外壳几何（断点 / 侧栏 rail 或 drawer / 右栏 push 宽度与 400px 中栏保底 / 窄屏自动全屏）
+  const shell = useMemo(
+    () =>
+      computeShellLayout({
+        viewportWidth: viewportW,
+        sidebarWidth,
+        sidebarCollapsed,
+        sidebarOpen,
+        dockVisible,
+        dockPreferredWidth,
+        dockFullscreen: dock.fullscreen,
+      }),
+    [viewportW, sidebarWidth, sidebarCollapsed, sidebarOpen, dockVisible, dockPreferredWidth, dock.fullscreen],
+  )
+  const shellRef = useRef(shell)
+  shellRef.current = shell
+  useEffect(() => {
+    const onResize = (): void => setViewportW(window.innerWidth)
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [])
+  // 离开 drawer 时收起抽屉（compact 窥视展开在模式切换时也复位）
+  useEffect(() => {
+    if (shell.mode !== 'drawer') setSidebarOpen(false)
+  }, [shell.mode])
+  // compact：打开右栏时自动收起手动展开的左栏（DSH 口径）
+  useEffect(() => {
+    if (shell.mode === 'compact' && dockVisible) setSidebarOpen(false)
+  }, [shell.mode, dockVisible])
+  // drawer：Esc 关闭抽屉
+  useEffect(() => {
+    if (!(shell.mode === 'drawer' && shell.sidebarDrawerOpen)) return
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') setSidebarOpen(false)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [shell.mode, shell.sidebarDrawerOpen])
+  useEffect(() => subscribeUiRegistry(() => setRegistryRev(uiRegistryVersion())), [])
+  const extraViews = useMemo(() => listExtraConversationViews(), [registryRev])
+  const headerActions = useMemo(() => listHeaderActions(), [registryRev])
+  // 扩展 View 被注销后，已保存的 view 偏好回退到内置「对话」
+  useEffect(() => {
+    const v = sessionWindow.view
+    if (v !== 'chat' && v !== 'trace' && v !== 'files' && v !== 'subchains' && !getConversationView(v)) {
+      updateSessionWindow({ view: 'chat' })
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [registryRev, sessionWindow.view])
   const toggleDockKind = (mk: () => DockTab, shown: boolean, next?: boolean | ((open: boolean) => boolean)): void => {
     const want = next === undefined ? !shown : typeof next === 'function' ? next(shown) : next
     commitDock((prev) => (want ? openDockTab(prev, mk()) : closeDockTab(prev, mk().id)))
@@ -994,8 +1166,22 @@ export function App() {
   }, [openId])
   // ── 0.29.0 批 D（ZS-11 / ZS-13）：会话列表——搜索 / 排序 / 归档区 / 子链展开 / 删除确认与撤销 ──
   const [sessionQuery, setSessionQuery] = useState('')
-  const [sessionSort, setSessionSortState] = useState<SessionSort>(() => readSessionSort())
-  const [showArchived, setShowArchived] = useState(false)
+  const [sessionSort, setSessionSortState] = useState<SessionSortMode>(() => readSessionSort())
+  // 0.34.0 P1-6：归档三态（hide / all / only）+ 三档排序（created / updated / manual）+ 手动序 + 水位线 + 内容命中 + hover 卡
+  const [archiveFilter, setArchiveFilterState] = useState<ArchiveFilter>(() => {
+    try { return normalizeArchiveFilter(localStorage.getItem(ARCHIVE_FILTER_KEY)) } catch { return 'hide' }
+  })
+  const setArchiveFilter = useCallback((next: ArchiveFilter): void => {
+    setArchiveFilterState(next)
+    try { localStorage.setItem(ARCHIVE_FILTER_KEY, next) } catch { /* 端侧偏好降级 */ }
+  }, [])
+  const [manualOrders, setManualOrders] = useState<Record<string, string[]>>(() => readManualOrders(kvStore()))
+  const manualOrdersRef = useRef(manualOrders)
+  manualOrdersRef.current = manualOrders
+  const [draggingSid, setDraggingSid] = useState<{ wsId: string; sid: string } | null>(null)
+  const [waterlineExpanded, setWaterlineExpanded] = useState<Set<string>>(new Set())
+  const [hoverSess, setHoverSess] = useState<{ ws: WorkspaceInfo; s: SessionInfo; top: number; left: number } | null>(null)
+  const [contentHits, setContentHits] = useState<Record<string, SessionSearchHit[]>>({})
   /** 子链列表展开的父会话 id（`wsId::sid`；null = 全收起） */
   const [childrenOpenKey, setChildrenOpenKey] = useState<string | null>(null)
   /** 删除确认条目标（✕ 先弹确认——事件数 / 级联子链数 / JSONL 保留明示） */
@@ -1004,7 +1190,7 @@ export function App() {
   const [undoDelete, setUndoDelete] = useState<{ wsId: string; sessionId: string; title: string } | null>(null)
   const undoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   useEffect(() => () => { if (undoTimerRef.current) clearTimeout(undoTimerRef.current) }, [])
-  const setSessionSort = useCallback((next: SessionSort): void => {
+  const setSessionSort = useCallback((next: SessionSortMode): void => {
     setSessionSortState(next)
     writeSessionSort(next)
   }, [])
@@ -1161,6 +1347,65 @@ export function App() {
     writeDraft(kvStore(), draftKey(selected.id, openId), input)
     markDraft(selected.id, openId, input)
   }, [input, openId, selected?.id, markDraft])
+  // 0.34.0 P1-7：原子引用胶囊按会话持久化（端侧元数据，不落链）
+  useEffect(() => {
+    if (!selected || !openId) return
+    writeComposerRefs(kvStore(), selected.id, openId, composerRefs)
+  }, [composerRefs, openId, selected?.id])
+  // 0.34.0 P1-6：会话内容搜索（Host 防抖 250ms——标题/id 命中之外的内容命中补充）
+  useEffect(() => {
+    const q = sessionQuery.trim()
+    if (!q || workspaces.length === 0) {
+      setContentHits({})
+      return
+    }
+    let alive = true
+    const timer = setTimeout(() => {
+      void Promise.all(
+        workspaces.map(async (w): Promise<[string, SessionSearchHit[]]> => {
+          try {
+            const r: SessionSearchResult = await window.car.searchSessionContent(w.id, q)
+            return [w.id, r.hits]
+          } catch {
+            return [w.id, []]
+          }
+        }),
+      ).then((entries) => {
+        if (!alive) return
+        const next: Record<string, SessionSearchHit[]> = {}
+        for (const [wsId, hits] of entries) {
+          if (hits.length > 0) next[wsId] = hits
+        }
+        setContentHits(next)
+      })
+    }, 250)
+    return () => {
+      alive = false
+      clearTimeout(timer)
+    }
+  }, [sessionQuery, workspaces])
+  // 0.34.0 P1-7：@ 文件/目录候选（菜单开时按 capSearch 防抖只读列举工作区）
+  useEffect(() => {
+    if (!showCapMenu || !mentionArmed || !selected) {
+      setMentionFiles([])
+      return
+    }
+    let alive = true
+    const timer = setTimeout(() => {
+      void window.car
+        .listWorkspaceFiles(selected.id, capSearch)
+        .then((r) => {
+          if (alive) setMentionFiles(r.entries)
+        })
+        .catch(() => {
+          if (alive) setMentionFiles([])
+        })
+    }, 120)
+    return () => {
+      alive = false
+      clearTimeout(timer)
+    }
+  }, [showCapMenu, mentionArmed, capSearch, selected?.id])
   /** 批 D（ZS-13）：当前会话贴底时读到链头即记阅读位（内存 + localStorage）——未读徽标、重启后的阅读位
    *  与「离开时记位」同源同值（否则关掉应用时正在看的会话下次会被误标未读） */
   useEffect(() => {
@@ -1804,6 +2049,22 @@ export function App() {
       // 0.26.0 批 C（ZS-9）：恢复该会话草稿（同批落地——草稿是端侧元数据，不落链）；历史态随会话复位
       historyRef.current = historyInitial()
       setInput(readDraft(kvStore(), draftKey(ws.id, sessionId)))
+      // 0.34.0 P1-7/P1-9：按会话恢复原子引用胶囊 / Plan 模式与计划文档；本地待发队列与附件登记进度随会话复位
+      const loadedRefs = readComposerRefs(kvStore(), ws.id, sessionId)
+      composerRefsRef.current = loadedRefs
+      setComposerRefs(loadedRefs)
+      const loadedPlanMode = readPlanMode(kvStore(), ws.id, sessionId)
+      planModeRef.current = loadedPlanMode
+      setPlanModeState(loadedPlanMode)
+      const loadedPlanDoc = readPlanDoc(kvStore(), ws.id, sessionId)
+      planDocRef.current = loadedPlanDoc
+      setPlanDocState(loadedPlanDoc)
+      planArmedRef.current = null
+      heldQueueRef.current = []
+      setHeldQueue([])
+      setAttachQueue([])
+      attachBatchRef.current = { total: 0, done: 0, fulltext: 0, pathRef: 0 }
+      setContentHits({})
       setEvents(mergedEvents)
       clearStream() // 1.19.0：换会话清流式缓冲（回放/重开会话不带上一会话临时态）
       // 0.25.0（ZS-8）：阅读位恢复 + 窗口复位——留有未读（上翻中离开 / 离开期间有新内容）则停在分隔线处并计未读；
@@ -2027,10 +2288,45 @@ export function App() {
   /** 归档 / 取消归档（运行中归档由宿主按活句柄 busy 拒绝——fail-visible） */
   const setSessionArchived = async (ws: WorkspaceInfo, s: SessionInfo, archived: boolean): Promise<void> => {
     setError(null)
+    // 0.34.0 P1-9：运行中（当前会话忙 / 有排队 / 待批 / 待答）归档 → 先弹「停止并归档」确认对话框
+    if (archived && selected?.id === ws.id && openId === s.sessionId && (busy || turnQueue.length > 0 || pendings.length > 0 || askCards.length > 0)) {
+      setArchiveStop({ ws, s, activeTurnId, queueCount: turnQueue.length, authzCount: pendings.length, askCount: askCards.length })
+      return
+    }
     try {
       await window.car.setSessionMeta(ws.id, s.sessionId, { archived })
       await refreshSessions(ws.id)
       setStatus(archived ? '已归档（主列表隐藏，归档区可见；端侧列表态，不落链）' : '已取消归档')
+    } catch (e) {
+      fail(e)
+    }
+  }
+  /** 0.34.0 P1-9：「停止并归档」确认——abort 在途回合（锚定 activeTurnId）后立即归档；宿主仍 busy 拒绝则 fail-visible */
+  const confirmArchiveStop = async (): Promise<void> => {
+    const target = archiveStop
+    if (!target) return
+    setArchiveStop(null)
+    setError(null)
+    try {
+      if (target.activeTurnId) {
+        await window.car.abortTurn(target.ws.id, target.s.sessionId, target.activeTurnId)
+        setStatus('已请求停止当前回合——正在归档…')
+      }
+      // abort 收口是异步的：宿主仍报 busy 时短暂重试（最多 4 次），仍失败则上抛 fail-visible
+      let lastErr: unknown = null
+      for (let i = 0; i < 4; i++) {
+        try {
+          await window.car.setSessionMeta(target.ws.id, target.s.sessionId, { archived: true })
+          lastErr = null
+          break
+        } catch (e) {
+          lastErr = e
+          await new Promise((r) => setTimeout(r, 350))
+        }
+      }
+      if (lastErr) throw lastErr
+      await refreshSessions(target.ws.id)
+      setStatus('已停止并归档（主列表隐藏，归档区可见；端侧列表态，不落链）')
     } catch (e) {
       fail(e)
     }
@@ -2202,8 +2498,34 @@ export function App() {
     }
   }
 
+  /** 0.34.0 P1-7：本地待发队列（deliveryMode=queue 时的端侧排队；当前回合收口后按序自动发送） */
+  const heldSendingRef = useRef(false)
+  const pushHeldQueue = (text: string): void => {
+    const item: LocalQueuedItem = { id: `hq-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, text }
+    setHeldQueue((prev) => {
+      const next = [...prev, item]
+      heldQueueRef.current = next
+      return next
+    })
+  }
+  /** 发送拼装：原子引用胶囊 + Plan 模式前缀（仅用户主动 send 走；重发 / 继续等系统动作不注入） */
+  const composeUserPayload = (text: string): string => {
+    const withRefs = composeSendText(text, composerRefsRef.current)
+    return applyPlanMode(withRefs, planModeRef.current && !text.startsWith('/'))
+  }
+  const clearComposerRefs = (): void => {
+    composerRefsRef.current = []
+    setComposerRefs([])
+  }
+  /** 0.34.0 P1-7：附件登记在途（queued / adding）→ 发送禁用（等登记凭证齐备再发） */
+  const attachPending = attachQueue.some((x) => x.status === 'queued' || x.status === 'adding')
+
   const send = async (opts: { resumeQueue?: boolean } = {}) => {
     if (!selected || !openId || !input.trim()) return
+    if (attachPending) {
+      setStatus('附件登记中——等队列清空后再发送（凭证齐备才落链）')
+      return
+    }
     const text = input.trim()
     // 0.24.0（ZS-1）：队列暂停态——先确认「入队并继续 / 先处置队列」（不静默续跑、不静默清空）
     if (opts.resumeQueue !== true && queueBanner.paused) {
@@ -2211,16 +2533,75 @@ export function App() {
       setInput('')
       return
     }
+    const payload = composeUserPayload(text)
+    // 0.34.0 P1-7：投递模式 = 排队（忙时本地暂存，当前回合收口后自动发；引导模式缺省 = 立即入宿主队列）
+    if (deliveryModeRef.current === 'queue' && busy && opts.resumeQueue !== true) {
+      if (planModeRef.current) {
+        const afterSeq = events.reduce((m, e) => Math.max(m, e.seq), 0)
+        planArmedRef.current = { wsId: selected.id, sid: openId, afterSeq }
+        setPlanMode(false)
+      }
+      setInput('')
+      clearComposerRefs()
+      setQueueConfirm(null)
+      pushHeldQueue(payload)
+      setStatus('已加入本地排队——当前回合收口后自动发送（可在 Queue dock 编辑 / 移除）')
+      return
+    }
     setInput('')
+    clearComposerRefs()
     setQueueConfirm(null)
-    await sendText(text, undefined, opts)
+    if (planModeRef.current && !text.startsWith('/')) {
+      const afterSeq = events.reduce((m, e) => Math.max(m, e.seq), 0)
+      planArmedRef.current = { wsId: selected.id, sid: openId, afterSeq }
+      setPlanMode(false)
+    }
+    await sendText(payload, undefined, opts)
   }
+
+  // 0.34.0 P1-7：本地待发队列自动续发（当前回合收口 → 发队首；在途锁防双发）
+  useEffect(() => {
+    if (heldSendingRef.current || !selected || !openId || busy || queueBanner.paused) return
+    const q = heldQueueRef.current
+    if (q.length === 0) return
+    const [first, ...rest] = q
+    heldQueueRef.current = rest
+    setHeldQueue(rest)
+    heldSendingRef.current = true
+    void sendText(first!.text).finally(() => {
+      heldSendingRef.current = false
+    })
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 队列续发只随忙态 / 队列变化驱动；sendText 取当次闭包
+  }, [busy, heldQueue, openId, selected?.id, queueBanner.paused])
+
+  // 0.34.0 P1-9：Plan 模式——发送后回合收口，取本轮 assistant 正文存为计划文档并开右栏「计划」页签审阅
+  useEffect(() => {
+    const armed = planArmedRef.current
+    if (!armed || !selected || !openId || armed.wsId !== selected.id || armed.sid !== openId || busy) return
+    const agent = [...events].reverse().find((e) => e.kind === 'assistant' && e.seq > armed.afterSeq && e.meta?.['source'] !== 'continuation' && e.meta?.['source'] !== 'wrapup')
+    if (!agent) return
+    const raw = agent.payload
+    const text = typeof raw === 'string' ? raw : raw && typeof raw === 'object' ? String((raw as { text?: unknown }).text ?? '') : ''
+    if (!text.trim()) return
+    planArmedRef.current = null
+    setPlanDoc({ text: text.trim(), status: 'draft', updatedAt: Date.now() })
+    commitDock((prev) => openDockTab(prev, planTab()))
+    setStatus('计划已生成——右栏「计划」页签审阅（批准执行 / 修改意见 / 放弃）')
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- commitDock / setPlanDoc 为端侧动作，随事件/忙态触发
+  }, [busy, events, openId, selected?.id])
 
   /** ZS-1：确认条——「入队并继续」（新消息入队尾 + 解除暂停：先跑完原排队消息，再跑这条） */
   const confirmQueueSend = async (): Promise<void> => {
     const text = queueConfirm
     setQueueConfirm(null)
-    if (text) await sendText(text, undefined, { resumeQueue: true })
+    if (!text) return
+    const payload = composeUserPayload(text)
+    clearComposerRefs()
+    if (planModeRef.current && !text.startsWith('/') && selected && openId) {
+      planArmedRef.current = { wsId: selected.id, sid: openId, afterSeq: events.reduce((m, e) => Math.max(m, e.seq), 0) }
+      setPlanMode(false)
+    }
+    await sendText(payload, undefined, { resumeQueue: true })
   }
 
   /** ZS-1：确认条——「先处置队列」（不发送：文本回填输入框，不丢） */
@@ -2577,6 +2958,15 @@ export function App() {
   const filteredCaps = caps.filter((c) => (capSearch.trim() ? (c.name + c.id + (c.tags ?? []).join(' ')).toLowerCase().includes(capSearch.trim().toLowerCase()) : true))
   // RW-2：wiki 页面段过滤（与能力条目同搜索词——@query 共用）
   const filteredWikiPages = wikiPages.filter((p) => (capSearch.trim() ? (p.title + p.id).toLowerCase().includes(capSearch.trim().toLowerCase()) : true))
+  // 0.34.0 P1-7：Queue dock 宿主队列条目（按 runtime.queue 序；文本取对应 user 事件）
+  const queuedEntries = queuedEntriesOf(events, runtime)
+  // 0.34.0 P1-7：@ 会话引用候选（当前工作区会话，按 capSearch 过滤，最多 8 条）
+  const mentionSessions = selected
+    ? (sessionsByWs[selected.id] ?? [])
+        .filter((s) => !s.parentSessionId && s.sessionId !== openId)
+        .filter((s) => (capSearch.trim() ? (s.title + ' ' + s.sessionId).toLowerCase().includes(capSearch.trim().toLowerCase()) : true))
+        .slice(0, 8)
+    : []
   // T-25：附件态（chips + ctx 行数据源）+ 登记/撤销/选择器
   const attachments = activeAttachments(events)
   const attachFulltextInjected = events
@@ -2728,7 +3118,9 @@ export function App() {
    *  批 D：步进序 = 侧栏可见序（置顶优先 + 排序偏好，不含子链 / 归档区；搜索串是临时过滤，步进不按它收窄） */
   const stepSession = (dir: -1 | 1): void => {
     if (!selected || sessions.length === 0) return
-    const visible = topLevelSessions(sessions, { query: '', sort: sessionSort })
+    const visible = sessionSort === 'manual'
+      ? sortSessionsMode(sessions.filter((s) => !s.parentSessionId && s.archived !== true), 'manual', manualOrders[selected.id] ?? [])
+      : topLevelSessions(sessions, { query: '', sort: sessionSort })
     const i = visible.findIndex((s) => s.sessionId === openId)
     const target = i < 0 ? (dir > 0 ? visible[0] : visible.at(-1)) : visible[i + dir]
     if (!target) return
@@ -2859,10 +3251,8 @@ export function App() {
     try {
       const paths = await window.car.attachmentPick()
       if (!paths?.length) return
-      const rows = await window.car.attachmentAdd(selected.id, openId, paths)
-      setStatus(
-        `附件已登记（file/attach 落链）：全文注入 ${rows.filter((r) => r.mode === 'fulltext').length} 个 · 路径登记 ${rows.filter((r) => r.mode === 'path-ref').length} 个`,
-      )
+      // 0.34.0 P1-7：进附件队列（并发 2 + 进度；发送等 queue 清空）
+      enqueueAttachPaths(paths)
     } catch (e) {
       fail(e)
     }
@@ -2955,6 +3345,205 @@ export function App() {
   }
   const toolCardSelector = (callId: string): string => `[data-testid="tool-card-${CSS.escape(callId)}"]`
   const authzCardSelector = (requestId: string): string => `[data-testid="authz-card"][data-request-id="${CSS.escape(requestId)}"]`
+  // ── 0.34.0 P1-8 / P1-9 动作实现：反馈 / 选区引用 / 计划审阅 / 导出 ──
+  const turnUsageMap = useMemo(() => turnUsageOf(events), [events])
+  const submitMessageFeedback = (seq: number, vote: FeedbackVote | null, note?: string): void => {
+    if (!selected || !openId) return
+    writeFeedback(kvStore(), selected.id, openId, seq, vote, note)
+    setStatus(vote === 'up' ? '已记录赞（端侧，不进模型上下文）' : vote === 'down' ? '已记录踩（端侧，不进模型上下文）' : '已取消消息反馈')
+  }
+  const readMessageFeedback = (seq: number) => (selected && openId ? readFeedback(kvStore(), selected.id, openId, seq) : null)
+  const quoteToComposer = (text: string): void => {
+    const v = text.trim()
+    if (!v) return
+    const ref = makeRef('quote', v)
+    const next = addComposerRef(composerRefsRef.current, ref)
+    composerRefsRef.current = next
+    setComposerRefs(next)
+    setStatus('已加入引用胶囊——发送时随正文带上（原文不改写）')
+    composerRef.current?.focus()
+  }
+  const currentSessionTitle = (): string => {
+    if (!selected || !openId) return '会话'
+    return (sessionsByWs[selected.id] ?? []).find((s) => s.sessionId === openId)?.title ?? '会话'
+  }
+  const copySessionMarkdown = async (): Promise<void> => {
+    if (!selected || !openId) return
+    const md = buildSessionMarkdown(currentSessionTitle(), events)
+    try {
+      await navigator.clipboard.writeText(md)
+      setStatus(`已复制会话 Markdown 正文（${currentSessionTitle()}）`)
+    } catch {
+      setStatus('复制失败——剪贴板不可用（可改用下载 Markdown）')
+    }
+  }
+  const downloadSessionMarkdown = (): void => {
+    if (!selected || !openId) return
+    try {
+      const md = buildSessionMarkdown(currentSessionTitle(), events)
+      const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' })
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = exportFileName(currentSessionTitle())
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+      setStatus(`已下载 Markdown：${exportFileName(currentSessionTitle())}`)
+    } catch (e) {
+      fail(e)
+    }
+  }
+  const downloadSessionZip = (): void => {
+    if (!selected || !openId) return
+    try {
+      const zip = buildSessionZip(currentSessionTitle(), events)
+      const blob = new Blob([zip.buffer as ArrayBuffer], { type: 'application/zip' })
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = exportFileName(currentSessionTitle(), 'zip')
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+      setStatus(`已下载会话 ZIP：${exportFileName(currentSessionTitle(), 'zip')}`)
+    } catch (e) {
+      fail(e)
+    }
+  }
+  const approvePlan = async (): Promise<void> => {
+    if (!planDocRef.current || !selected || !openId || busy) return
+    setPlanDoc({ ...planDocRef.current, status: 'approved', updatedAt: Date.now() })
+    setStatus('计划已批准——发送执行回合')
+    await sendText(PLAN_APPROVE_TEXT)
+  }
+  const revisePlan = async (note: string): Promise<void> => {
+    if (!selected || !openId || busy) return
+    planArmedRef.current = { wsId: selected.id, sid: openId, afterSeq: events.reduce((m, e) => Math.max(m, e.seq), 0) }
+    setStatus('已发送修改意见——等待模型重新出计划')
+    await sendText(`计划修改意见：${note}\n请按修改意见重新输出完整执行计划（仍为计划模式，不要直接执行）。`)
+  }
+  const dismissPlan = (): void => {
+    if (!planDocRef.current) return
+    setPlanDoc({ ...planDocRef.current, status: 'dismissed', updatedAt: Date.now() })
+    setStatus('已放弃当前计划——打开 Plan 开关可重新出计划')
+  }
+  // ── 0.34.0 P2-10：外壳交互（侧栏折叠 / 拖拽调宽 / 抽屉 / 右栏拖拽调宽）──
+  const toggleSidebar = (): void => {
+    const cur = shellRef.current
+    if (cur.mode === 'wide') {
+      const next = !sidebarCollapsed
+      setSidebarCollapsed(next)
+      writeSidebarCollapsed(kvStore(), next)
+      setStatus(next ? '已收起侧栏（56px 图标轨道）' : `已展开侧栏（${sidebarWidthRef.current}px）`)
+      return
+    }
+    if (cur.mode === 'compact' && dockVisible) {
+      setStatus('右栏打开时侧栏自动收起为图标轨道（关闭右栏后可展开）')
+      return
+    }
+    setSidebarOpen((v) => !v)
+  }
+  const startSidebarResize = (e: ReactMouseEvent<HTMLDivElement>): void => {
+    if (e.button !== 0 || shellRef.current.sidebarRail) return
+    e.preventDefault()
+    const startX = e.clientX
+    const startW = sidebarWidthRef.current
+    const onMove = (ev: MouseEvent): void => {
+      const next = clampSidebarWidth(startW + (ev.clientX - startX))
+      sidebarWidthRef.current = next
+      setSidebarWidth(next)
+    }
+    const onUp = (): void => {
+      window.removeEventListener('mousemove', onMove)
+      window.removeEventListener('mouseup', onUp)
+      writeSidebarWidth(kvStore(), sidebarWidthRef.current)
+      setStatus(`侧栏宽度：${sidebarWidthRef.current}px（已保存）`)
+    }
+    window.addEventListener('mousemove', onMove)
+    window.addEventListener('mouseup', onUp)
+  }
+  const resetSidebarWidth = (): void => {
+    sidebarWidthRef.current = SIDEBAR_DEFAULT_WIDTH
+    setSidebarWidth(SIDEBAR_DEFAULT_WIDTH)
+    writeSidebarWidth(kvStore(), SIDEBAR_DEFAULT_WIDTH)
+    setStatus(`侧栏宽度已复位：${SIDEBAR_DEFAULT_WIDTH}px`)
+  }
+  const startDockResize = (e: ReactMouseEvent<HTMLDivElement>): void => {
+    if (e.button !== 0) return
+    const cur = shellRef.current
+    if (cur.dockMode !== 'push' || !dockVisible) return
+    e.preventDefault()
+    const startX = e.clientX
+    const startW = cur.dockWidthPx
+    const viewportWidth = viewportW
+    const sbWidth = sidebarWidthRef.current
+    const collapsed = sidebarCollapsed
+    const open = sidebarOpen
+    const onMove = (ev: MouseEvent): void => {
+      const raw = Math.max(60, startW - (ev.clientX - startX))
+      const next = computeShellLayout({
+        viewportWidth,
+        sidebarWidth: sbWidth,
+        sidebarCollapsed: collapsed,
+        sidebarOpen: open,
+        dockVisible: true,
+        dockPreferredWidth: raw,
+        dockFullscreen: false,
+      })
+      dockPreferredWidthRef.current = next.dockWidthPx
+      setDockPreferredWidth(next.dockWidthPx)
+    }
+    const onUp = (): void => {
+      window.removeEventListener('mousemove', onMove)
+      window.removeEventListener('mouseup', onUp)
+      const w = dockPreferredWidthRef.current
+      if (w !== null) {
+        writeDockWidth(kvStore(), w)
+        setStatus(`右栏宽度：${w}px（已保存，全局一份）`)
+      }
+    }
+    window.addEventListener('mousemove', onMove)
+    window.addEventListener('mouseup', onUp)
+  }
+  // ── 0.34.0 P2-11：会话头扩展 action 分发（注册表自带 onClick 优先；内置 copy-session-id 由宿主兜底）──
+  const runHeaderAction = (id: string): void => {
+    const def = getHeaderAction(id)
+    if (def?.onClick) {
+      try {
+        def.onClick()
+      } catch (e) {
+        fail(e)
+      }
+      return
+    }
+    if (id === 'copy-session-id') {
+      if (!openId) {
+        setStatus('当前没有打开的会话——无可复制 ID')
+        return
+      }
+      const sid = openId
+      const okMsg = `已复制会话 ID：${sid}`
+      const failMsg = `复制失败——剪贴板不可用（会话 ID：${sid}）`
+      try {
+        const clip = typeof navigator !== 'undefined' ? navigator.clipboard : undefined
+        if (clip && typeof clip.writeText === 'function') {
+          void clip.writeText(sid).then(
+            () => setStatus(okMsg),
+            () => setStatus(failMsg),
+          )
+        } else {
+          setStatus(failMsg)
+        }
+      } catch {
+        setStatus(failMsg)
+      }
+      return
+    }
+    setStatus(`扩展 action：${id}`)
+  }
   // 动作面：对象恒定，实现经 ref 取最新闭包——行组件按引用 memo 的前提
   const actionsRef = useRef<ChatStreamActions>(null as unknown as ChatStreamActions)
   actionsRef.current = {
@@ -2982,10 +3571,15 @@ export function App() {
     continueRun: () => void sendText(CONTINUE_RUN_PROMPT, undefined, { resumeQueue: true }),
     // 【调整预算】= 去设置页的连续执行一节
     openContinuationSettings: () => setView('settings'),
+    sessionKey: selected && openId ? `${selected.id}::${openId}` : undefined,
+    feedback: submitMessageFeedback,
+    readFeedback: readMessageFeedback,
+    quote: quoteToComposer,
+    turnUsage: turnUsageMap,
   }
   // eslint-disable-next-line react-hooks/exhaustive-deps -- 转发面：实现恒经 actionsRef 取最新闭包
-  const streamActions = useMemo<ChatStreamActions>(
-    () => ({
+  const streamActions = useMemo<ChatStreamActions>(() => {
+    const a: ChatStreamActions = {
       forkSession: (seq) => actionsRef.current.forkSession(seq),
       rephrase: (seq, text) => actionsRef.current.rephrase(seq, text),
       retractQueued: (turnId) => actionsRef.current.retractQueued(turnId),
@@ -3002,9 +3596,15 @@ export function App() {
       jumpToAuthz: (requestId) => actionsRef.current.jumpToAuthz(requestId),
       continueRun: () => actionsRef.current.continueRun(),
       openContinuationSettings: () => actionsRef.current.openContinuationSettings(),
-    }),
-    [],
-  )
+      feedback: (seq, vote, note) => actionsRef.current.feedback?.(seq, vote, note),
+      readFeedback: (seq) => actionsRef.current.readFeedback?.(seq) ?? null,
+      quote: (text) => actionsRef.current.quote?.(text),
+    }
+    // 数值面（会话键 / 回合用量）走 getter——恒稳对象也能读到最新闭包值
+    Object.defineProperty(a, 'sessionKey', { enumerable: true, get: () => actionsRef.current.sessionKey })
+    Object.defineProperty(a, 'turnUsage', { enumerable: true, get: () => actionsRef.current.turnUsage })
+    return a
+  }, [])
   const toggleRef = async (refId: string): Promise<void> => {
     if (!selected || !openId) return
     try {
@@ -3066,6 +3666,28 @@ export function App() {
     setShowCapMenu(false)
     if (mentionArmed) stripMention()
     else setCapSearch('')
+  }
+
+  // ── 0.34.0 P1-7：@ 文件 / 目录 / 会话 → Composer 原子引用胶囊（端侧元数据；发送时拼进正文引用块） ──
+  const addRefAndCloseMenu = (ref: ComposerRef): void => {
+    const next = addComposerRef(composerRefsRef.current, ref)
+    composerRefsRef.current = next
+    setComposerRefs(next)
+    setShowCapMenu(false)
+    if (mentionArmed) stripMention()
+    else setCapSearch('')
+    setStatus(`已添加引用胶囊：${ref.label}（发送时随正文带上，可点 ✕ 移除）`)
+  }
+  const pickFileRef = (kind: 'file' | 'dir', path: string): void => {
+    addRefAndCloseMenu(makeRef(kind, path, path))
+  }
+  const pickSessionRef = (s: SessionInfo): void => {
+    addRefAndCloseMenu(makeRef('session', s.sessionId, s.title, s.title))
+  }
+  const removeComposerRefById = (id: string): void => {
+    const next = removeComposerRef(composerRefsRef.current, id)
+    composerRefsRef.current = next
+    setComposerRefs(next)
   }
 
   // ── 0.26.0 批 C（ZS-9）：输入区击键 / 拖拽 / 粘贴 ──
@@ -3130,6 +3752,65 @@ export function App() {
   const filesFromList = (list: FileList | null): DropFile[] =>
     Array.from(list ?? []).map((f) => ({ name: f.name, path: window.car.pathForFile(f) }))
 
+  /**
+   * 0.34.0 P1-7：附件队列入口——登记排队项（queued），由队列 worker 并发 2 调用 attachmentAdd；
+   * 队列清空 = 附件登记凭证齐备，发送钮在此之前禁用（禁「消息先落链、附件后到」的时序漂移）。
+   */
+  const enqueueAttachPaths = (paths: string[]): void => {
+    if (paths.length === 0) return
+    const items = paths.map((p) => ({
+      id: `att-${Date.now()}-${++attachSeqRef.current}`,
+      name: p.split(/[\\/]/).pop() || p,
+      path: p,
+      status: 'queued' as const,
+    }))
+    const b = attachBatchRef.current
+    if (b.done >= b.total) {
+      b.total = 0
+      b.done = 0
+      b.fulltext = 0
+      b.pathRef = 0
+    }
+    b.total += items.length
+    setAttachQueue((prev) => [...prev, ...items])
+    setStatus(`附件登记排队：${items.length} 个（并发 2 · 进度见队列；登记完成后才能发送）`)
+  }
+
+  /** 0.34.0 P1-7：附件队列 worker（并发 2；成功项移除——附件芯片由 file/attach 事件派生；失败项留队显式报错可重试/移除） */
+  useEffect(() => {
+    if (!selected || !openId) return
+    const adding = attachQueue.filter((x) => x.status === 'adding').length
+    const slots = Math.max(0, 2 - adding)
+    if (slots <= 0) return
+    const batch = attachQueue.filter((x) => x.status === 'queued').slice(0, slots)
+    if (batch.length === 0) return
+    const target = { wsId: selected.id, sid: openId }
+    for (const item of batch) {
+      setAttachQueue((prev) => prev.map((x) => (x.id === item.id ? { ...x, status: 'adding' } : x)))
+      void window.car
+        .attachmentAdd(target.wsId, target.sid, [item.path])
+        .then((rows) => {
+          setAttachQueue((prev) => prev.filter((x) => x.id !== item.id))
+          const b = attachBatchRef.current
+          if (b.done >= b.total) b.total += 1 // 失败项重试成功后重新计入本批
+          b.done += 1
+          b.fulltext += rows.filter((r) => r.mode === 'fulltext').length
+          b.pathRef += rows.filter((r) => r.mode === 'path-ref').length
+          setStatus(
+            `附件已登记（file/attach 落链）：${b.done}/${b.total} 个 · 全文注入 ${b.fulltext} 个 · 路径登记 ${b.pathRef} 个`,
+          )
+        })
+        .catch((e: unknown) => {
+          const msg = e instanceof Error ? e.message : String(e)
+          const b = attachBatchRef.current
+          if (b.done < b.total) b.done += 1
+          setAttachQueue((prev) => prev.map((x) => (x.id === item.id ? { ...x, status: 'error', error: msg } : x)))
+          fail(e)
+        })
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- worker 只随队列变化调度；selected/openId 取当前渲染闭包
+  }, [attachQueue, openId, selected?.id])
+
   const attachDropped = async (files: DropFile[]): Promise<void> => {
     if (!selected || !openId || files.length === 0) return
     const { paths, skipped } = collectAttachPaths(files)
@@ -3138,14 +3819,8 @@ export function App() {
       setStatus(`未登记任何附件${skippedNote}`)
       return
     }
-    try {
-      const rows = await window.car.attachmentAdd(selected.id, openId, paths)
-      setStatus(
-        `附件已登记（file/attach 落链）：全文注入 ${rows.filter((r) => r.mode === 'fulltext').length} 个 · 路径登记 ${rows.filter((r) => r.mode === 'path-ref').length} 个${skippedNote}`,
-      )
-    } catch (e) {
-      fail(e)
-    }
+    if (skippedNote) setStatus(`部分文件已跳过${skippedNote}`)
+    enqueueAttachPaths(paths)
   }
 
   // 弹层外点关闭（上下文用量/模型/引用/策略/问题地图/会话切换器——触发器与弹层体内标 data-pop-root 不关；
@@ -3167,14 +3842,31 @@ export function App() {
   }, [showCtx, showModelMenu, showCapMenu, showPolicy, showQMap, showSwitcher])
 
   /** 批 D（ZS-13）：归档总数（工作区组头的「归档 N」按钮文案——所有工作区合计） */
-  const archivedTotal = Object.values(sessionsByWs).reduce((n, list) => n + list.filter((s) => !s.parentSessionId && s.archived === true).length, 0)
+  const archivedTotal = Object.values(sessionsByWs).reduce((n, list) => n + archivedSessions(list, { query: '', sort: 'created' }).length, 0)
   /**
    * 批 D（ZS-13 / ZS-14）：会话行（主列表 / 归档区共用）——徽标（状态 + 未读）· 置顶 · 归档 · 删除确认条 ·
    * 子链入口（子链不单独成行；展开后每条可开只读对话视图 / 审计）。
    */
+  const wrapOrder = (w: WorkspaceInfo, list: SessionInfo[]): string[] => {
+    const saved = manualOrders[w.id] ?? []
+    return [...saved, ...list.map((s) => s.sessionId).filter((id) => !saved.includes(id))]
+  }
+  /** 0.34.0 P1-6：手动排序拖拽落点——把正在拖的行插到目标行之前（端侧 localStorage 持久，不落链） */
+  const dropSessionReorder = (w: WorkspaceInfo, targetSid: string, list: SessionInfo[]): void => {
+    const drag = draggingSid
+    setDraggingSid(null)
+    if (!drag || drag.wsId !== w.id || drag.sid === targetSid) return
+    const next = reorderSessionIds(wrapOrder(w, list), drag.sid, targetSid)
+    const map = { ...manualOrdersRef.current, [w.id]: next }
+    manualOrdersRef.current = map
+    setManualOrders(map)
+    writeManualOrders(kvStore(), map)
+    setStatus('已调整手动排序（端侧列表态，不落链）')
+  }
   const renderSessionRow = (w: WorkspaceInfo, s: SessionInfo, archived: boolean, badgeOf: (s: SessionInfo) => SessionBadge[], parentBadgeOf: (s: SessionInfo) => SessionBadge[]): ReactElement => {
     const children = childrenOf(sessionsByWs[w.id] ?? [], s.sessionId)
     const badges = children.length > 0 ? parentBadgeOf(s) : badgeOf(s)
+    const hit = sessionQuery.trim() ? contentHits[w.id]?.find((h) => h.sessionId === s.sessionId) : undefined
     const isCurrent = selected?.id === w.id && openId === s.sessionId
     const childKey = runtimeKeyOf(w.id, s.sessionId)
     const confirming = confirmDelete !== null && confirmDelete.wsId === w.id && confirmDelete.sessionId === s.sessionId
@@ -3190,7 +3882,33 @@ export function App() {
       ) : null
     return (
       <div key={s.sessionId} className={`sess-wrap${archived ? ' archived' : ''}`}>
-        <div className={`item sess${isCurrent ? ' sel' : ''}${s.pinned === true ? ' pinned' : ''}`} data-session-id={s.sessionId} data-testid="sess-row">
+        <div
+          className={`item sess${isCurrent ? ' sel' : ''}${s.pinned === true ? ' pinned' : ''}${sessionSort === 'manual' ? ' draggable' : ''}`}
+          data-session-id={s.sessionId}
+          data-testid="sess-row"
+          draggable={sessionSort === 'manual'}
+          onMouseEnter={(e) => {
+            const r = e.currentTarget.getBoundingClientRect()
+            setHoverSess({ ws: w, s, top: Math.max(8, Math.min(r.top, window.innerHeight - 190)), left: r.right + 8 })
+          }}
+          onMouseLeave={() => setHoverSess((cur) => (cur && cur.s.sessionId === s.sessionId ? null : cur))}
+          onDragStart={(e) => {
+            if (sessionSort !== 'manual') return
+            setDraggingSid({ wsId: w.id, sid: s.sessionId })
+            e.dataTransfer.effectAllowed = 'move'
+            try { e.dataTransfer.setData('text/plain', s.sessionId) } catch { /* 忽略 */ }
+          }}
+          onDragOver={(e) => {
+            if (sessionSort === 'manual' && draggingSid && draggingSid.wsId === w.id) e.preventDefault()
+          }}
+          onDrop={(e) => {
+            if (sessionSort !== 'manual') return
+            e.preventDefault()
+            e.stopPropagation()
+            dropSessionReorder(w, s.sessionId, (sessionsByWs[w.id] ?? []).filter((x) => !x.parentSessionId))
+          }}
+          onDragEnd={() => setDraggingSid(null)}
+        >
           {editingId === s.sessionId ? (
             <input
               className="rename"
@@ -3214,6 +3932,11 @@ export function App() {
                 <small className="sess-sub" title={updHint}>
                   {upd.short ? <span className="sess-time" data-testid="sess-time">更新 {upd.short}</span> : null}{upd.short ? ' · ' : ''}{s.eventCount} 事件
                 </small>
+                {hit && (
+                  <small className="sess-hit" data-testid="sess-content-hit" title={`内容命中（seq ${hit.seq} · ${hit.kind}）：${hit.snippet}`}>
+                    命中：{hit.snippet}
+                  </small>
+                )}
               </span>
             </button>
           )}
@@ -3324,12 +4047,29 @@ export function App() {
   }
 
   return (
-    <div className="app">
+    <div
+      className="app"
+      data-sidebar-mode={shell.mode}
+      data-sidebar-rail={shell.sidebarRail ? 'true' : 'false'}
+      data-sidebar-open={shell.sidebarDrawerOpen ? 'true' : 'false'}
+      data-dock-mode={shell.dockMode}
+      style={{ '--sidebar-w': `${sidebarWidth}px` } as CSSProperties}
+    >
       <aside className="sidebar">
         {/* ── 段一：视图导航 ─────────────────────────────── */}
         <div className="brand">
           <span className="logo">◈</span>
           <b>CAR Desktop</b>
+          <button
+            type="button"
+            className="sb-collapse"
+            data-testid="sidebar-collapse"
+            aria-label={shell.sidebarRail ? '展开侧栏' : shell.mode === 'drawer' ? '关闭侧栏' : '收起侧栏'}
+            title={shell.sidebarRail ? '展开侧栏' : shell.mode === 'drawer' ? '关闭侧栏' : '收起侧栏（56px 图标轨道）'}
+            onClick={toggleSidebar}
+          >
+            {shell.sidebarRail ? '›' : '‹'}
+          </button>
         </div>
         <div className="sec">运行</div>
         {/* 左侧菜单布局优化：导航改为 2 列紧凑网格（标题单行；副标题移入 title——把高度还给工作区/会话列表） */}
@@ -3428,12 +4168,20 @@ export function App() {
               {sessionSort === 'created' ? '按创建' : '按更新'}
             </button>
             <button
-              className={`mini${showArchived ? ' on' : ''}`}
-              data-testid="sess-archived-toggle"
-              title="显示 / 隐藏已归档会话（归档 = 主列表隐藏，端侧列表态不落链）"
-              onClick={() => setShowArchived(!showArchived)}
+              className={`mini${sessionSort === 'manual' ? ' on' : ''}`}
+              data-testid="sess-sort-manual"
+              title="手动排序：拖动会话行调整顺序（端侧 localStorage 持久，不落链）"
+              onClick={() => setSessionSort(sessionSort === 'manual' ? 'updated' : 'manual')}
             >
-              归档 {archivedTotal}
+              手动
+            </button>
+            <button
+              className={`mini${archiveFilter !== 'hide' ? ' on' : ''}`}
+              data-testid="sess-archived-toggle"
+              title={`归档三态：${ARCHIVE_FILTER_LABEL[archiveFilter]}——点击切换（隐藏归档 → 归档全部 → 仅归档）`}
+              onClick={() => setArchiveFilter(nextArchiveFilter(archiveFilter))}
+            >
+              归档 {archivedTotal}{archiveFilter === 'all' ? ' · 全部' : archiveFilter === 'only' ? ' · 仅归档' : ''}
             </button>
           </div>
           {undoDelete && (
@@ -3448,9 +4196,19 @@ export function App() {
           {workspaces.map((w) => {
             const wsSessions = sessionsByWs[w.id] ?? []
             const isOpen = expandedSet.has(w.id)
-            const listOpts = { query: sessionQuery, sort: sessionSort }
-            const topSessions = topLevelSessions(wsSessions, listOpts)
-            const archivedList = archivedSessions(wsSessions, listOpts)
+            const hitSet = contentHitIdSet(contentHits[w.id])
+            const groups = filteredSessionGroups(wsSessions, {
+              query: sessionQuery,
+              sort: sessionSort,
+              archive: archiveFilter,
+              manualOrder: manualOrders[w.id] ?? [],
+              contentHitIds: hitSet,
+            })
+            const topSessions = groups.top
+            const archivedList = groups.archived
+            // 0.34.0 P1-6：水位线（默认 5 条 + 展开其余）；当前打开会话所在组 / 搜索 / 仅归档态自动展开
+            const forceExpand = sessionQuery.trim().length > 0 || archiveFilter === 'only' || (selected?.id === w.id && openId !== null)
+            const water = applyWaterline(topSessions, waterlineExpanded.has(w.id), forceExpand)
             const badgeOf = (s: SessionInfo): SessionBadge[] => {
               const ck = runtimeKeyOf(w.id, s.sessionId)
               const isCurrent = selected?.id === w.id && openId === s.sessionId
@@ -3475,7 +4233,7 @@ export function App() {
                     <span className="ico">◆</span>
                     <span>
                       <b>{w.name}</b>
-                      <small data-testid="ws-head-summary">{w.configPath ? 'config 已装载' : '无 car.config'} · {wsHeadSummary([...topSessions, ...archivedList], parentBadgeOf)}</small>
+                      <small data-testid="ws-head-summary">{w.configPath ? 'config 已装载' : '无 car.config'} · {wsHeadSummary(wsSessions.filter((s) => !s.parentSessionId), parentBadgeOf)}</small>
                     </span>
                   </button>
                   <span className="ws-ops">
@@ -3497,9 +4255,21 @@ export function App() {
                 {isOpen && (
                   <div className="ws-sessions">
                     {wsSessions.length === 0 && <div className="empty">此工作区暂无会话</div>}
-                    {wsSessions.length > 0 && topSessions.length === 0 && <div className="empty">{sessionQuery.trim() ? '没有匹配的会话' : '会话都在归档区'}</div>}
-                    {topSessions.map((s) => renderSessionRow(w, s, false, badgeOf, parentBadgeOf))}
-                    {showArchived && archivedList.length > 0 && (
+                    {wsSessions.length > 0 && topSessions.length === 0 && archiveFilter !== 'only' && (
+                      <div className="empty">{sessionQuery.trim() ? '没有匹配的会话' : archiveFilter === 'hide' ? '会话都在归档区' : '暂无可显示的会话'}</div>
+                    )}
+                    {water.visible.map((s) => renderSessionRow(w, s, false, badgeOf, parentBadgeOf))}
+                    {water.beyond && (
+                      <button
+                        className="sess-waterline"
+                        data-testid="sess-waterline-toggle"
+                        title={`展开其余 ${water.hiddenCount} 条会话（默认水位线 ${5} 条）`}
+                        onClick={() => setWaterlineExpanded((prev) => new Set(prev).add(w.id))}
+                      >
+                        显示其余 {water.hiddenCount} 条 ▾
+                      </button>
+                    )}
+                    {archivedList.length > 0 && (archiveFilter !== 'hide' || archivedList.length > 0) && (
                       <>
                         <div className="sess-archived-head" data-testid="sess-archived-head">已归档 {archivedList.length}</div>
                         {archivedList.map((s) => renderSessionRow(w, s, true, badgeOf, parentBadgeOf))}
@@ -3511,6 +4281,21 @@ export function App() {
             )
           })}
         </div>
+        {hoverSess && (() => {
+          const upd = updatedLabelOf(hoverSess.s)
+          const info = sessionHoverInfo(hoverSess.s, hoverSess.ws, upd)
+          return (
+            <div className="sess-hovercard" data-testid="sess-hovercard" role="tooltip" style={{ top: hoverSess.top, left: hoverSess.left }}>
+              <b className="shc-title">{info.title}</b>
+              <span className="shc-line">工作区：{info.wsName}</span>
+              <span className="shc-line shc-path" title={info.wsPath}>{info.wsPath}</span>
+              <span className="shc-line">会话 id：{info.sessionId}</span>
+              <span className="shc-line">创建：{info.createdFull || '—'}</span>
+              <span className="shc-line">最近更新：{info.updatedFull || '—'}{info.updatedFromCreate ? '（取创建时刻）' : ''}</span>
+              <span className="shc-line">事件数：{info.eventCount}{hoverSess.s.archived === true ? ' · 已归档' : ''}{hoverSess.s.pinned === true ? ' · 已置顶' : ''}</span>
+            </div>
+          )
+        })()}
         <div className="manual">
           <input
             placeholder="按绝对路径注册…"
@@ -3531,7 +4316,31 @@ export function App() {
           )}
           <div className="foot">事件级流式 · 与审计 JSONL 同源同序</div>
         </div>
+        {!shell.sidebarRail && (
+          <div
+            className="sidebar-resizer"
+            data-testid="sidebar-resizer"
+            title="拖拽调整侧栏宽度（264–420px；双击复位 280px）"
+            onMouseDown={startSidebarResize}
+            onDoubleClick={resetSidebarWidth}
+          />
+        )}
       </aside>
+      {shell.mode === 'drawer' && !shell.sidebarDrawerOpen && (
+        <button
+          type="button"
+          className="sidebar-drawer-btn"
+          data-testid="sidebar-drawer-btn"
+          title="打开侧栏（窄屏抽屉）"
+          aria-label="打开侧栏"
+          onClick={() => setSidebarOpen(true)}
+        >
+          ☰
+        </button>
+      )}
+      {shell.showBackdrop && (
+        <div className="sidebar-backdrop" data-testid="sidebar-backdrop" title="点击关闭侧栏" onClick={() => setSidebarOpen(false)} />
+      )}
 
       <main className="main">
         {error && (
@@ -3673,7 +4482,10 @@ export function App() {
               collapseTiming={sessionWindow.collapseTiming}
               onCollapseTimingChange={(t) => updateSessionWindow({ collapseTiming: t })}
               onRename={renameCurrent}
-              onExport={() => void exportAudit()}
+              onExportAudit={() => void exportAudit()}
+              onCopyMarkdown={() => void copySessionMarkdown()}
+              onDownloadMarkdown={downloadSessionMarkdown}
+              onDownloadZip={downloadSessionZip}
               onToggleDock={() => {
                 if (dock.tabs.length === 0) {
                   // 首次打开右栏：优先落「产出」（有产出时）→「变更」→「谱系」
@@ -3686,6 +4498,9 @@ export function App() {
               }}
               dockOpen={dockVisible}
               dockCount={dock.tabs.length}
+              extraViews={extraViews}
+              headerActions={headerActions}
+              onHeaderAction={runHeaderAction}
             />
             {sessionWindow.view === 'trace' && (
               <div className="session-altpane trace-pane" data-testid="session-trace-view">
@@ -3733,6 +4548,19 @@ export function App() {
                 )}
               </div>
             )}
+            {sessionWindow.view !== 'chat' && sessionWindow.view !== 'trace' && sessionWindow.view !== 'files' && sessionWindow.view !== 'subchains' && (() => {
+              const ext = getConversationView(sessionWindow.view)
+              if (!ext) return null
+              return (
+                <div className="session-altpane registry-pane" data-testid={`registry-view-${ext.id}`} data-view-id={ext.id}>
+                  {ext.render ? (
+                    ext.render({ workspaceId: selected.id, sessionId: openId, events })
+                  ) : (
+                    <div className="dim sa-empty">扩展视图「{ext.label}」——由 ui-registry 注册（未提供 render，占位）</div>
+                  )}
+                </div>
+              )
+            })()}
             <div className="chat-toolbar">
               <div style={{ position: 'relative' }} data-pop-root>
                 <button
@@ -4031,6 +4859,8 @@ export function App() {
                   <div className="authz-head">
                     <b>提问窗口</b>
                     <span className="dim">{card.questions.length} 问 · 等待作答（无超时——停止回合可跳过）</span>
+                    {/* 0.34.0 P1-9：可选提问计时（只提示，不自动提交 / 不关闭） */}
+                    <QuestionTimer since={card.ts} now={nowTick} />
                   </div>
                   {card.questions.map((q: AskQuestion, qi: number) => {
                     const sel = draft.selected[qi] ?? []
@@ -4481,6 +5311,32 @@ export function App() {
                 </button>
               </div>
             )}
+            {/* 0.34.0 P1-7：Queue dock——宿主队列 + 本地待发独立停靠（编辑 / 撤回 / 移除 / 继续队列） */}
+            <QueueDock
+              entries={queuedEntries}
+              local={heldQueue}
+              paused={queueBanner.paused}
+              onResume={() => void resumeQueue()}
+              onRetract={(turnId) => void retractQueued(turnId)}
+              onEdit={(turnId, text) => void editQueued(turnId, text)}
+              onLocalRemove={(id) => {
+                setHeldQueue((prev) => {
+                  const next = prev.filter((x) => x.id !== id)
+                  heldQueueRef.current = next
+                  return next
+                })
+                setStatus('已移除本地待发消息（未落链）')
+              }}
+              onLocalEdit={(id, text) => {
+                setHeldQueue((prev) => {
+                  const next = prev.filter((x) => x.id !== id)
+                  heldQueueRef.current = next
+                  return next
+                })
+                setComposerText(text)
+                setStatus('已把本地待发消息带回输入框（改完重新发送）')
+              }}
+            />
             {/* ── S5：输入区右下聚类 [上下文圆环][模型][发送]（原型 v0.5 同构，弹层向上） ── */}
             <div
               className={`chat-input${dragOver ? ' drag-over' : ''}`}
@@ -4521,8 +5377,35 @@ export function App() {
                 </div>
               )}
               {/* T-24/T-25：已引用条 + 已附文件——并入输入卡顶部（与输入框同属一个拖拽面；✕ 撤销 = 补偿事件落链） */}
-              {(activeRefs.length > 0 || attachments.length > 0) && (
+              {(activeRefs.length > 0 || attachments.length > 0 || composerRefs.length > 0 || attachQueue.length > 0) && (
                 <div className="ref-chips">
+                  {/* 0.34.0 P1-7：原子引用胶囊（quote / @文件 / @目录 / @会话）——发送时拼进引用块，点 ✕ 移除 */}
+                  {composerRefs.map((r) => (
+                    <span key={r.id} className={`ref-chip cref-chip cref-${r.kind}`} data-testid={`composer-ref-${r.kind}`} title={`${r.kind === 'quote' ? '引用选区' : r.kind === 'file' ? '@ 文件' : r.kind === 'dir' ? '@ 目录' : '@ 会话'}：${r.value.length > 200 ? r.value.slice(0, 200) + '…' : r.value}`}>
+                      {r.kind === 'quote' ? '❝ ' : r.kind === 'file' ? '📄 ' : r.kind === 'dir' ? '📁 ' : '💬 '}
+                      {r.label}
+                      <button className="ref-x" data-testid={`composer-ref-remove-${r.kind}`} onClick={() => removeComposerRefById(r.id)} title="移除引用胶囊">
+                        ✕
+                      </button>
+                    </span>
+                  ))}
+                  {/* 0.34.0 P1-7：附件登记队列（进度：排队 / 登记中 / 失败原因；发送等待队列清空） */}
+                  {attachQueue.map((q) => (
+                    <span key={q.id} className={`ref-chip attq-chip ${q.status}`} data-testid={`attach-queue-item-${q.status}`} title={q.error ?? `附件登记中：${q.path}`}>
+                      {q.status === 'queued' ? '⏳ ' : q.status === 'adding' ? '⏫ ' : '⚠ '}
+                      {q.name} {q.status === 'queued' ? '排队' : q.status === 'adding' ? '登记中…' : `失败：${q.error ?? ''}`}
+                      {q.status === 'adding' && <span className="attq-bar" aria-hidden />}
+                      <button
+                        className="ref-x"
+                        title={q.status === 'error' ? '重试登记' : '从队列移除'}
+                        onClick={() => {
+                          setAttachQueue((prev) => (q.status === 'error' ? prev.map((x) => (x.id === q.id ? { ...x, status: 'queued', error: undefined } : x)) : prev.filter((x) => x.id !== q.id)))
+                        }}
+                      >
+                        {q.status === 'error' ? '↻' : '✕'}
+                      </button>
+                    </span>
+                  ))}
                   {activeRefs.map((id) => (
                     <span key={id} className="ref-chip" title={capsById.get(id)?.spec.slice(0, 120)}>
                       ◆ {capsById.get(id)?.name ?? id}
@@ -4561,11 +5444,17 @@ export function App() {
                 rows={1}
                 title="Enter 发送 · Shift+Enter 换行 · @ 引用技能 · / 命令 · 可拖入文件"
                 placeholder={
-                  queueBanner.paused
-                    ? '队列已暂停——发送的新消息将排在其后…'
-                    : busy
-                      ? '引导发出：当前 turn 收口后按落链序续跑…'
-                      : '给 Agent 布置任务…'
+                  attachPending
+                    ? '附件登记中——队列清空后才能发送…'
+                    : queueBanner.paused
+                      ? '队列已暂停——发送的新消息将排在其后…'
+                      : busy
+                        ? deliveryMode === 'queue'
+                          ? '本地排队：当前回合收口后自动发送（Queue dock 可编辑 / 移除）…'
+                          : '引导发出：当前 turn 收口后按落链序续跑…'
+                        : planMode
+                          ? 'Plan 模式：描述任务，模型只输出计划供右栏审阅…'
+                          : '给 Agent 布置任务…'
                 }
                 value={input}
                 onChange={(e) => onInputChange(e.target.value)}
@@ -4589,6 +5478,42 @@ export function App() {
                     <div className="cluster-item">
                       <button className="pill" onClick={() => void attachFiles()} title="添加附件（文本类 ≤200KB 全文注入；其余路径登记——fs_read 按需读取走授权门）">
                         📎 附件{attachments.length > 0 ? ` · ${attachments.length}` : ''}
+                      </button>
+                    </div>
+                  )}
+                  {openId && (
+                    <div className="cluster-item">
+                      <button
+                        className={`pill plan-pill${planMode ? ' on' : ''}`}
+                        data-testid="plan-toggle"
+                        aria-pressed={planMode}
+                        onClick={() => {
+                          const next = !planMode
+                          setPlanMode(next)
+                          planArmedRef.current = null
+                          setStatus(next ? 'Plan 模式已开：下一条消息要求只输出执行计划，回合收口后在右栏「计划」审阅（批准 / 修改意见 / 放弃）' : 'Plan 模式已关')
+                        }}
+                        title="Plan 模式（端侧会话级偏好）：开启后下一条消息要求模型先出计划、不直接修改；回复收口后在右栏计划页签审阅"
+                      >
+                        Plan·{planMode ? '开' : '关'}
+                      </button>
+                    </div>
+                  )}
+                  {openId && (
+                    <div className="cluster-item">
+                      <button
+                        className={`pill delivery-pill ${deliveryMode}`}
+                        data-testid="delivery-mode-toggle"
+                        onClick={() => {
+                          const next: DeliveryMode = deliveryMode === 'queue' ? 'steer' : 'queue'
+                          setDeliveryModeState(next)
+                          deliveryModeRef.current = next
+                          writeDeliveryMode(kvStore(), next)
+                          setStatus(`Enter 投递模式：${deliveryModeLabel(next)}——${next === 'queue' ? '忙时本地暂存，当前回合收口后自动发（Queue dock 可编辑/移除）' : '忙时立即入宿主队列（FIFO 续跑）'}`)
+                        }}
+                        title={`Enter 投递模式：${deliveryModeLabel(deliveryMode)}（点击切换 引导 ↔ 排队）——引导 = 忙时立即入宿主队列；排队 = 本地暂存待当前回合收口后自动发`}
+                      >
+                        投递·{deliveryModeLabel(deliveryMode)}
                       </button>
                     </div>
                   )}
@@ -4646,6 +5571,50 @@ export function App() {
                             <small className="dim">wiki</small>
                           </button>
                         ))}
+                        {/* 0.34.0 P1-7：@ 会话引用（端侧胶囊；不落链，发送时随正文带 @会话 行） */}
+                        {mentionArmed && mentionSessions.length > 0 && (
+                          <>
+                            <div className="mm-sec" style={{ borderTop: '1px solid var(--line, #2a2f3a)', marginTop: 6, paddingTop: 8, marginBottom: 4 }}>
+                              <small className="dim">会话（{selected?.name ?? ''} · @ 引用）</small>
+                            </div>
+                            {mentionSessions.map((s, i) => (
+                              <button key={'ms:' + s.sessionId} className="mm-pick" data-testid={`mention-session-${i}`} onClick={() => pickSessionRef(s)}>
+                                <span className="mm-check">💬</span>
+                                <span className="mm-name">{s.title}</span>
+                                <small className="dim">{s.eventCount} 事件</small>
+                              </button>
+                            ))}
+                          </>
+                        )}
+                        {/* 0.34.0 P1-7：@ 文件 / 目录（Host 只读列举工作区；相对路径进胶囊） */}
+                        {mentionArmed && mentionFiles.some((e) => e.kind === 'file') && (
+                          <>
+                            <div className="mm-sec" style={{ borderTop: '1px solid var(--line, #2a2f3a)', marginTop: 6, paddingTop: 8, marginBottom: 4 }}>
+                              <small className="dim">文件（工作区 · @ 引用）</small>
+                            </div>
+                            {mentionFiles.filter((e) => e.kind === 'file').slice(0, 6).map((f, i) => (
+                              <button key={'mf:' + f.path} className="mm-pick" data-testid={`mention-file-${i}`} onClick={() => pickFileRef('file', f.path)}>
+                                <span className="mm-check">📄</span>
+                                <span className="mm-name"><code className="mono">{f.path}</code></span>
+                                <small className="dim">文件</small>
+                              </button>
+                            ))}
+                          </>
+                        )}
+                        {mentionArmed && mentionFiles.some((e) => e.kind === 'dir') && (
+                          <>
+                            <div className="mm-sec" style={{ borderTop: '1px solid var(--line, #2a2f3a)', marginTop: 6, paddingTop: 8, marginBottom: 4 }}>
+                              <small className="dim">目录（工作区 · @ 引用）</small>
+                            </div>
+                            {mentionFiles.filter((e) => e.kind === 'dir').slice(0, 4).map((d, i) => (
+                              <button key={'md:' + d.path} className="mm-pick" data-testid={`mention-dir-${i}`} onClick={() => pickFileRef('dir', d.path)}>
+                                <span className="mm-check">📁</span>
+                                <span className="mm-name"><code className="mono">{d.path}/</code></span>
+                                <small className="dim">目录</small>
+                              </button>
+                            ))}
+                          </>
+                        )}
                         <div className="mm-sec" style={{ borderTop: '1px solid var(--line, #2a2f3a)', marginTop: 6, paddingTop: 8 }}>
                           引用 = prompt 注入（不装载代码）· 撤销 = 补偿事件落链
                         </div>
@@ -4819,12 +5788,12 @@ export function App() {
                     <button className="btn danger" onClick={() => void stop()} title="中断当前 turn 并暂停队列（排队消息留链不丢——可【继续队列】或逐条【撤回】【编辑】；不再自动续跑）">
                       ■ 停止
                     </button>
-                    <button className="btn primary send-steer" disabled={!input.trim()} onClick={() => void send()} title="引导发出（不打断当前 turn——收口后 FIFO 续跑）">
-                      ↣ 引导
+                    <button className="btn primary send-steer" disabled={!input.trim() || attachPending} onClick={() => void send()} title={attachPending ? '附件登记中——队列清空后才能发送' : deliveryMode === 'queue' ? '本地排队（当前回合收口后自动发送）' : '引导发出（不打断当前 turn——收口后 FIFO 续跑）'}>
+                      {deliveryMode === 'queue' ? '排队' : '↣ 引导'}
                     </button>
                   </>
                 ) : (
-                  <button className="btn primary" disabled={!input.trim()} onClick={() => void send()}>
+                  <button className="btn primary" disabled={!input.trim() || attachPending} onClick={() => void send()} title={attachPending ? '附件登记中——队列清空后才能发送（凭证齐备才落链）' : undefined}>
                     发送
                   </button>
                 )}
@@ -4839,6 +5808,10 @@ export function App() {
               onActivate={(id) => commitDock((prev) => activateDockTab(prev, id))}
               onCloseTab={closeDockTabById}
               onToggleFullscreen={() => commitDock((prev) => toggleDockFullscreen(prev))}
+              widthPx={shell.dockMode === 'push' ? shell.dockWidthPx : undefined}
+              forceFullscreen={shell.dockMode === 'fullscreen'}
+              spaceShort={shell.spaceShort}
+              onResizeStart={startDockResize}
             >
               {activeDockTab?.kind === 'produced' && (
                 <ProducedPane
@@ -4887,6 +5860,21 @@ export function App() {
               {activeDockTab?.kind === 'file' && viewer && (
                 <FileViewer target={viewer} onClose={() => setViewer(null)} onRestored={onFileRestored} embedded />
               )}
+              {/* 0.34.0 P1-9：Plan 模式右栏计划审阅（批准并执行 / 修改意见 / 放弃） */}
+              {activeDockTab?.kind === 'plan' && planDoc && (
+                <PlanPane
+                  doc={planDoc}
+                  busy={busy}
+                  onApprove={() => void approvePlan()}
+                  onRevise={(note) => void revisePlan(note)}
+                  onDismiss={dismissPlan}
+                />
+              )}
+              {activeDockTab?.kind === 'plan' && !planDoc && (
+                <div className="rd-loading dim" data-testid="plan-empty">
+                  暂无计划——打开输入区「Plan」开关后发送消息，模型输出计划后会在此右栏审阅
+                </div>
+              )}
               {activeDockTab?.kind === 'subchain' &&
                 (chainView && chainView.childId === activeDockTab.childId ? (
                   <ChainView
@@ -4924,6 +5912,30 @@ export function App() {
           />
         )}
       </main>
+      {/* 0.34.0 P1-9：运行中会话归档 → 「停止并归档」确认对话框 */}
+      {archiveStop && (
+        <div className="archive-stop-mask" data-testid="archive-stop-dialog-mask" onClick={() => setArchiveStop(null)}>
+          <div className="archive-stop" data-testid="archive-stop-dialog" role="dialog" aria-modal="true" aria-label="停止并归档" onClick={(e) => e.stopPropagation()}>
+            <b className="as-title">会话正在运行——停止并归档？</b>
+            <div className="as-line">会话「{archiveStop.s.title}」当前仍在进行：</div>
+            <ul className="as-facts">
+              {archiveStop.activeTurnId && <li>运行中回合：<code className="mono">{archiveStop.activeTurnId}</code></li>}
+              {archiveStop.queueCount > 0 && <li>排队消息：{archiveStop.queueCount} 条（停止后不再续跑，留链可审计）</li>}
+              {archiveStop.authzCount > 0 && <li>待批授权：{archiveStop.authzCount} 项（随回合停止收口）</li>}
+              {archiveStop.askCount > 0 && <li>待答提问：{archiveStop.askCount} 张（按未答收口）</li>}
+            </ul>
+            <div className="as-note dim">归档后主列表隐藏（归档区可见；端侧列表态，不落链）。停止回合可能留下 interrupted 收口记录，原文不丢失。</div>
+            <div className="as-actions">
+              <button className="btn danger" data-testid="archive-stop-confirm" onClick={() => void confirmArchiveStop()}>
+                停止并归档
+              </button>
+              <button className="btn" data-testid="archive-stop-cancel" onClick={() => setArchiveStop(null)}>
+                取消（继续运行）
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

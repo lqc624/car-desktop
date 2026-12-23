@@ -10,17 +10,21 @@
  *  - 纯函数面（node 可测）零 React / 零 window 依赖。
  */
 import type { KV } from './kv.ts'
+import { dockKindLabel } from './ui-registry.ts'
 
 export const DOCK_KEY_PREFIX = 'car-desktop.rightdock.v1'
 
 export const DOCK_PRODUCED_ID = 'produced'
 export const DOCK_CHANGES_ID = 'changes'
 export const DOCK_LINEAGE_ID = 'lineage'
+// 0.34.0 P1-9：Plan 模式计划审阅（右栏 dock tab）
+export const DOCK_PLAN_ID = 'plan'
 
 export type DockTab =
   | { id: typeof DOCK_PRODUCED_ID; kind: 'produced' }
   | { id: typeof DOCK_CHANGES_ID; kind: 'changes' }
   | { id: typeof DOCK_LINEAGE_ID; kind: 'lineage' }
+  | { id: typeof DOCK_PLAN_ID; kind: 'plan' }
   | {
       id: string
       kind: 'file'
@@ -55,6 +59,9 @@ export function changesTab(): DockTab {
 export function lineageTab(): DockTab {
   return { id: DOCK_LINEAGE_ID, kind: 'lineage' }
 }
+export function planTab(): DockTab {
+  return { id: DOCK_PLAN_ID, kind: 'plan' }
+}
 export function fileTab(params: { path: string; source: 'produced' | 'attach'; changeSeq?: number; openDiffTab?: boolean }): DockTab {
   return {
     id: `file:${params.path}`,
@@ -76,11 +83,13 @@ export function dockTabId(tab: DockTab): string {
 export function dockTabTitle(tab: DockTab): string {
   switch (tab.kind) {
     case 'produced':
-      return '产出'
+      return dockKindLabel('produced', '产出')
     case 'changes':
-      return '变更'
+      return dockKindLabel('changes', '变更')
     case 'lineage':
-      return '谱系'
+      return dockKindLabel('lineage', '谱系')
+    case 'plan':
+      return dockKindLabel('plan', '计划')
     case 'file': {
       const name = baseName(tab.path)
       return tab.openDiffTab ? `${name} · 变更` : name
@@ -88,6 +97,11 @@ export function dockTabTitle(tab: DockTab): string {
     case 'subchain':
       return `子链 ${tab.childId}`
   }
+}
+
+/** 0.34.0 P2-11：扩展 dock kind 的标题读取口（注册表缺省回退 kind 本身） */
+export function dockTabKindTitle(kind: string): string {
+  return dockKindLabel(kind)
 }
 
 export function findDockTab(state: DockState, id: string): DockTab | null {
@@ -173,6 +187,8 @@ function normalizeTab(raw: unknown): DockTab | null {
       return { id: DOCK_CHANGES_ID, kind: 'changes' }
     case 'lineage':
       return { id: DOCK_LINEAGE_ID, kind: 'lineage' }
+    case 'plan':
+      return { id: DOCK_PLAN_ID, kind: 'plan' }
     case 'file': {
       const path = r['path']
       if (typeof path !== 'string' || path === '') return null

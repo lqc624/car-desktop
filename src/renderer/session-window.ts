@@ -8,6 +8,7 @@
  */
 import type { KV } from './kv.ts'
 import { DEFAULT_COLLAPSE_TIMING, DEFAULT_FOLD_MODE, normalizeCollapseTiming, normalizeFoldMode, type CollapseTiming, type FoldMode } from './chat-fold.ts'
+import { isRegisteredConversationView } from './ui-registry.ts'
 
 export const SESSION_VIEWS = [
   { id: 'chat', label: '对话', hint: '会话消息流（工具卡 / 思考块 / 变更摘要 / 输入区）' },
@@ -16,7 +17,9 @@ export const SESSION_VIEWS = [
   { id: 'subchains', label: '子链', hint: '本会话派生的子 Agent 子链（点击打开子链对话）' },
 ] as const
 
-export type SessionView = (typeof SESSION_VIEWS)[number]['id']
+export type BuiltinSessionView = (typeof SESSION_VIEWS)[number]['id']
+/** 0.34.0 P2-11：内置 4 视图 + 经 ui-registry 注册的扩展 View id */
+export type SessionView = BuiltinSessionView | (string & {})
 export const SESSION_VIEW_IDS: readonly SessionView[] = SESSION_VIEWS.map((v) => v.id)
 
 export const SESSION_WINDOW_KEY_PREFIX = 'car-desktop.sessionwindow.v1'
@@ -38,7 +41,10 @@ export function sessionWindowKey(wsId: string, sid: string): string {
 }
 
 export function normalizeSessionView(v: unknown): SessionView {
-  return typeof v === 'string' && (SESSION_VIEW_IDS as readonly string[]).includes(v) ? (v as SessionView) : 'chat'
+  if (typeof v !== 'string') return 'chat'
+  if ((SESSION_VIEW_IDS as readonly string[]).includes(v)) return v as SessionView
+  if (isRegisteredConversationView(v)) return v as SessionView
+  return 'chat'
 }
 
 export function normalizeSessionWindowPrefs(raw: unknown): SessionWindowPrefs {

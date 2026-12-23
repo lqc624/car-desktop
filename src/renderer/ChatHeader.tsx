@@ -14,6 +14,7 @@ import {
   type FoldMode,
 } from './chat-fold.ts'
 import { SESSION_VIEWS, type SessionView } from './session-window.ts'
+import type { ConversationViewContribution, HeaderActionContribution } from './ui-registry.ts'
 
 export interface ChatHeaderStatus {
   busy: boolean
@@ -42,10 +43,17 @@ export interface ChatHeaderProps {
   onCollapseTimingChange: (timing: CollapseTiming) => void
   /** 会话重命名（Enter / 失焦提交；Esc 取消） */
   onRename: (title: string) => void | Promise<void>
-  onExport: () => void
+  onExportAudit: () => void
+  onCopyMarkdown: () => void
+  onDownloadMarkdown: () => void
+  onDownloadZip: () => void
   onToggleDock: () => void
   dockOpen: boolean
   dockCount: number
+  /** 0.34.0 P2-11：ui-registry 扩展注册点（内置 4 View 仍走 SESSION_VIEWS.map 原生渲染） */
+  extraViews?: ConversationViewContribution[]
+  headerActions?: HeaderActionContribution[]
+  onHeaderAction?: (id: string) => void
 }
 
 function HeaderTitle({ title, onRename }: { title: string; onRename: (t: string) => void | Promise<void> }): ReactElement {
@@ -122,12 +130,35 @@ export function ChatHeader(props: ChatHeaderProps): ReactElement {
     collapseTiming,
     onCollapseTimingChange,
     onRename,
-    onExport,
+    onExportAudit,
+    onCopyMarkdown,
+    onDownloadMarkdown,
+    onDownloadZip,
     onToggleDock,
     dockOpen,
     dockCount,
+    extraViews,
+    headerActions,
+    onHeaderAction,
   } = props
   const nextTiming: CollapseTiming = collapseTiming === 'onComplete' ? 'onNextSend' : 'onComplete'
+  const [exportOpen, setExportOpen] = useState(false)
+  const exportRef = useRef<HTMLSpanElement | null>(null)
+  useEffect(() => {
+    if (!exportOpen) return
+    const onDown = (e: MouseEvent): void => {
+      if (!exportRef.current?.contains(e.target as Node)) setExportOpen(false)
+    }
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') setExportOpen(false)
+    }
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [exportOpen])
   return (
     <header className="chat-header" data-testid="chat-header">
       <div className="ch-row ch-main">
@@ -178,15 +209,72 @@ export function ChatHeader(props: ChatHeaderProps): ReactElement {
             {status.modelLabel}
           </span>
         </span>
-        <button
-          type="button"
-          className="ch-act"
-          data-testid="chat-header-export"
-          onClick={onExport}
-          title="导出本会话审计取证包（audit:export——断链即锁定）"
-        >
-          ⬇ 导出
-        </button>
+        {headerActions && headerActions.length > 0 && (
+          <span className="ch-actions" data-testid="chat-header-actions">
+            {headerActions.map((a) => (
+              <button
+                key={a.id}
+                type="button"
+                className="ch-act ch-act-ext"
+                data-testid={`ch-action-${a.id}`}
+                title={a.title ?? a.label}
+                aria-label={a.label}
+                onClick={() => onHeaderAction?.(a.id)}
+              >
+                {a.icon ? `${a.icon} ` : ''}{a.label}
+              </button>
+            ))}
+          </span>
+        )}
+        <span className="ch-export-wrap" ref={exportRef}>
+          <button
+            type="button"
+            className={`ch-act${exportOpen ? ' on' : ''}`}
+            data-testid="chat-header-export"
+            aria-haspopup="menu"
+            aria-expanded={exportOpen}
+            onClick={() => setExportOpen((v) => !v)}
+            title="导出本会话（复制 / 下载 Markdown 正文、ZIP 压缩包；或审计取证包）"
+          >
+            ⬇ 导出
+          </button>
+          {exportOpen && (
+            <div className="ch-export-menu" data-testid="chat-export-menu" role="menu">
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="export-md-copy"
+                onClick={() => { setExportOpen(false); onCopyMarkdown() }}
+              >
+                复制 Markdown 正文
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="export-md-download"
+                onClick={() => { setExportOpen(false); onDownloadMarkdown() }}
+              >
+                下载 Markdown（.md）
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="export-zip-download"
+                onClick={() => { setExportOpen(false); onDownloadZip() }}
+              >
+                下载 ZIP 压缩包（.zip）
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="export-audit"
+                onClick={() => { setExportOpen(false); onExportAudit() }}
+              >
+                审计取证包（audit:export）
+              </button>
+            </div>
+          )}
+        </span>
         <button
           type="button"
           className={`ch-act${dockOpen ? ' on' : ''}`}
@@ -210,6 +298,24 @@ export function ChatHeader(props: ChatHeaderProps): ReactElement {
                 className={`chat-view-tab${view === v.id ? ' on' : ''}`}
                 data-testid={`chat-view-tab-${v.id}`}
                 title={v.hint}
+                onClick={() => onViewChange(v.id)}
+              >
+                {v.label}
+                {badge ? <small className="cvt-badge">{badge}</small> : null}
+              </button>
+            )
+          })}
+          {(extraViews ?? []).map((v) => {
+            const badge = viewCounts?.[v.id]
+            return (
+              <button
+                key={v.id}
+                type="button"
+                role="tab"
+                aria-selected={view === v.id}
+                className={`chat-view-tab${view === v.id ? ' on' : ''}`}
+                data-testid={`chat-view-tab-${v.id}`}
+                title={v.hint ?? v.label}
                 onClick={() => onViewChange(v.id)}
               >
                 {v.label}

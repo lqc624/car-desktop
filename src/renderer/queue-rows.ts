@@ -77,3 +77,30 @@ export function queueBannerOf(runtime: QueueRuntimeLite | null): QueueBanner {
   if (count === 0) return { show: false, paused: false, count: 0 }
   return { show: true, paused: runtime?.queuePaused === true, count }
 }
+
+// ──────── 0.34.0 P1-7：Queue dock（排队消息独立停靠的数据源） ────────
+
+export interface QueuedEntry {
+  turnId: string
+  seq: number
+  text: string
+  /** 已撤回（置灰展示——不可再编辑 / 撤回） */
+  retracted: boolean
+}
+
+/**
+ * 宿主队列条目（按 runtime.queue 顺序；文本取该回合首个 user 事件原文，撤回态取 retractedTurnsOf）。
+ * 查不到 user 文本的条目跳过（半截入队 / 损坏数据——不凭空造文本）。
+ */
+export function queuedEntriesOf(events: ReadonlyArray<QueueEventLite>, runtime: QueueRuntimeLite | null): QueuedEntry[] {
+  const queue = runtime?.queue ?? []
+  if (queue.length === 0) return []
+  const retracted = retractedTurnsOf(events)
+  const out: QueuedEntry[] = []
+  for (const q of queue) {
+    const src = events.find((e) => e.kind === 'user' && e.turnId === q.turnId)
+    if (!src || typeof src.payload !== 'string') continue
+    out.push({ turnId: q.turnId, seq: src.seq, text: src.payload, retracted: retracted.has(q.turnId) })
+  }
+  return out
+}

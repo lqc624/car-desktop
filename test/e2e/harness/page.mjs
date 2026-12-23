@@ -34,8 +34,19 @@ export function makePage(api) {
     openId: () => api.eval(`document.querySelector('.item.sess.sel')?.getAttribute('data-session-id') ?? null`),
     sessionsOf: (wsName) =>
       api.eval(`(() => { const g = [...document.querySelectorAll('.ws-group')].find((x) => x.querySelector('.ws-head b')?.textContent === ${JSON.stringify(wsName)}); return g ? [...g.querySelectorAll('[data-testid="sess-row"]')].map((s) => s.getAttribute('data-session-id')) : null })()`),
-    clickSession: (wsName, sid) =>
-      api.eval(`(() => { const g = [...document.querySelectorAll('.ws-group')].find((x) => x.querySelector('.ws-head b')?.textContent === ${JSON.stringify(wsName)}); if (!g) return { ok: false, why: 'no-group' }; const row = [...g.querySelectorAll('.item.sess')].find((s) => s.getAttribute('data-session-id') === ${JSON.stringify(sid)}); if (!row) return { ok: false, why: 'no-row' }; row.querySelector('.item-main').click(); return { ok: true } })()`),
+    clickSession: async (wsName, sid) => {
+      const doClick = () => api.eval(`(() => { const g = [...document.querySelectorAll('.ws-group')].find((x) => x.querySelector('.ws-head b')?.textContent === ${JSON.stringify(wsName)}); if (!g) return { ok: false, why: 'no-group' }; const row = [...g.querySelectorAll('.item.sess')].find((s) => s.getAttribute('data-session-id') === ${JSON.stringify(sid)}); if (!row) return { ok: false, why: 'no-row' }; row.querySelector('.item-main').click(); return { ok: true } })()`)
+      let res = await doClick()
+      // 0.34.0 P1-6 水位线：非当前工作区默认只露 5 条；点会话前若行被水位线隐藏则先展开其余
+      if (!res?.ok && res?.why === 'no-row') {
+        const expanded = await api.eval(`(() => { const g = [...document.querySelectorAll('.ws-group')].find((x) => x.querySelector('.ws-head b')?.textContent === ${JSON.stringify(wsName)}); const b = g?.querySelector('[data-testid="sess-waterline-toggle"]'); if (!b) return false; b.click(); return true })()`)
+        if (expanded) {
+          await waitFor(api, `(() => { const g = [...document.querySelectorAll('.ws-group')].find((x) => x.querySelector('.ws-head b')?.textContent === ${JSON.stringify(wsName)}); return !!g && [...g.querySelectorAll('.item.sess')].some((s) => s.getAttribute('data-session-id') === ${JSON.stringify(sid)}) })()`, 5000).catch(() => {})
+          res = await doClick()
+        }
+      }
+      return res
+    },
     clickWsHead: (wsName) =>
       api.eval(`(() => { const g = [...document.querySelectorAll('.ws-group')].find((x) => x.querySelector('.ws-head b')?.textContent === ${JSON.stringify(wsName)}); if (!g) return { ok: false }; g.querySelector('.ws-head .item-main').click(); return { ok: true, open: !!g.querySelector('.ws-sessions') } })()`),
     has: (sel) => api.eval(`!!document.querySelector(${JSON.stringify(sel)})`),

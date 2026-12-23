@@ -24,6 +24,9 @@ const bridge: CarBridge = {
   listWorkspaces: () => ipcRenderer.invoke(IpcChannel.WorkspaceList),
   createSession: (workspaceId) => ipcRenderer.invoke(IpcChannel.SessionCreate, { workspaceId }),
   listSessions: (workspaceId) => ipcRenderer.invoke(IpcChannel.SessionList, { workspaceId }),
+  searchSessionContent: (workspaceId, query) => ipcRenderer.invoke(IpcChannel.SessionSearch, { workspaceId, query }),
+  listWorkspaceFiles: (workspaceId, query) =>
+    ipcRenderer.invoke(IpcChannel.WorkspaceListFiles, { workspaceId, ...(query !== undefined ? { query } : {}) }),
   // C8（AD-3）：afterSeq 提供时 = 游标增量装载（渲染层投影缓存——首装全量）
   openSession: (workspaceId, sessionId, afterSeq) =>
     ipcRenderer.invoke(IpcChannel.SessionOpen, { workspaceId, sessionId, ...(afterSeq != null ? { afterSeq } : {}) }),

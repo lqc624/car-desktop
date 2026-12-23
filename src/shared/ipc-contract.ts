@@ -26,6 +26,10 @@ export const IpcChannel = {
   WorkspaceList: 'workspace:list',
   SessionCreate: 'session:create',
   SessionList: 'session:list',
+  // 0.34.0 P1-6：会话内容搜索（Host 扫 JSONL user/assistant 正文——按会话返回命中片段）
+  SessionSearch: 'session:search',
+  // 0.34.0 P1-7：工作区文件/目录列举（@ 引用文件/目录候选——只读、相对路径、限深限量）
+  WorkspaceListFiles: 'workspace:list-files',
   /** 打开会话 = 常驻句柄 + 全量回放（R-4：回放一次批量，增量走推送） */
   SessionOpen: 'session:open',
   // —— S2：turn 链路 / 授权门 / 会话管理 ——
@@ -423,6 +427,29 @@ export interface SessionEventDTO {
 /** 授权决策审计事件（内核 AuthzService #commit 形态：kind='turnEnd' + turnId='authz:*'） */
 export function isAuthzAuditEvent(e: SessionEventDTO): boolean {
   return e.kind === 'turnEnd' && typeof e.turnId === 'string' && e.turnId.startsWith('authz:')
+}
+
+export interface SessionSearchHit {
+  sessionId: string
+  seq: number
+  kind: 'user' | 'assistant'
+  /** 命中片段（前后各 ~36 字符，空白折叠） */
+  snippet: string
+}
+
+export interface SessionSearchResult {
+  query: string
+  hits: SessionSearchHit[]
+}
+
+export interface WorkspaceFileEntry {
+  /** 工作区相对路径（POSIX 分隔符） */
+  path: string
+  kind: 'file' | 'dir'
+}
+
+export interface WorkspaceListFilesResult {
+  entries: WorkspaceFileEntry[]
 }
 
 export interface SessionEventPush {
@@ -1438,6 +1465,8 @@ export interface IpcRequestMap {
   [IpcChannel.WorkspaceList]: undefined
   [IpcChannel.SessionCreate]: { workspaceId: string }
   [IpcChannel.SessionList]: { workspaceId: string }
+  [IpcChannel.SessionSearch]: { workspaceId: string; query: string }
+  [IpcChannel.WorkspaceListFiles]: { workspaceId: string; query?: string }
   // C8（AD-3）：afterSeq 提供时 = 仅返回 seq > afterSeq 增量段（游标装载——eventCount 恒 = 链全长）
   [IpcChannel.SessionOpen]: { workspaceId: string; sessionId: string; afterSeq?: number }
   [IpcChannel.TurnSend]: { workspaceId: string; sessionId: string; text: string; memoryInject?: boolean; retryOf?: { turnId: string; seq: number } }
@@ -1559,6 +1588,10 @@ export interface CarBridge {
   listWorkspaces(): Promise<WorkspaceInfo[]>
   createSession(workspaceId: string): Promise<SessionInfo>
   listSessions(workspaceId: string): Promise<SessionInfo[]>
+  /** 0.34.0 P1-6：会话内容搜索（标题/id 之外的内容命中——Host 扫链上 user/assistant 正文） */
+  searchSessionContent(workspaceId: string, query: string): Promise<SessionSearchResult>
+  /** 0.34.0 P1-7：@ 文件/目录引用的工作区候选（只读列举，相对路径，限深限量） */
+  listWorkspaceFiles(workspaceId: string, query?: string): Promise<WorkspaceListFilesResult>
   /** C8（AD-3）：afterSeq 提供时 = 仅装载 seq > afterSeq 增量段（渲染层持投影缓存游标——首装全量） */
   openSession(workspaceId: string, sessionId: string, afterSeq?: number): Promise<SessionOpenResult>
   /**
