@@ -191,6 +191,10 @@ const bridge: CarBridge = {
   repoWikiStop: (workspaceId) => ipcRenderer.invoke(IpcChannel.RepoWikiStop, { workspaceId }),
   // C2（RW-4）：导出（main 侧目录对话框注入 dir——渲染层只传 workspaceId/sessionId）
   repoWikiExport: (workspaceId, sessionId) => ipcRenderer.invoke(IpcChannel.RepoWikiExport, { workspaceId, sessionId }),
+  // LX-3（随批 A）：页版本历史 / 单条修订正文 / 回滚（落链承载 = 活跃会话——版本记录只在当前会话链）
+  repoWikiHistory: (workspaceId, sessionId, pageId) => ipcRenderer.invoke(IpcChannel.RepoWikiHistory, { workspaceId, sessionId, pageId }),
+  repoWikiRevision: (workspaceId, sessionId, pageId, seq) => ipcRenderer.invoke(IpcChannel.RepoWikiRevision, { workspaceId, sessionId, pageId, seq }),
+  repoWikiRollback: (workspaceId, sessionId, pageId, fromSeq) => ipcRenderer.invoke(IpcChannel.RepoWikiRollback, { workspaceId, sessionId, pageId, fromSeq }),
   // —— C7（AD-2）：后台任务完成接回设置（自动唤醒缺省关 deny-by-default） ——
   bashWakeupGet: () => ipcRenderer.invoke(IpcChannel.BashWakeupGet),
   bashWakeupSet: (autoWakeup) => ipcRenderer.invoke(IpcChannel.BashWakeupSet, { autoWakeup }),

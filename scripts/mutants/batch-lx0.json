@@ -1,0 +1,692 @@
+[
+  {
+    "id": "lx0-L01 判活集合退回链历史（不看压缩）",
+    "file": "src/host-core/knowledgeInjectionLiveness.ts",
+    "find": "  for (const m of log.deriveMessages()) {",
+    "replace": "  for (const m of log.events.filter((e) => e.kind === 'system').map((e) => ({ role: 'system', content: e.payload }))) {",
+    "count": 1,
+    "specs": [
+      "zb56-knowledge-compaction-survival.spec.ts"
+    ],
+    "pattern": "zb56-1 |zb56-2 |zb56-3 ",
+    "targets": [
+      "zb56-1 ",
+      "zb56-2 "
+    ],
+    "controls": [
+      "zb56-3 "
+    ],
+    "desc": "liveSystemTextSet：真值 = 内核投影，不是链历史"
+  },
+  {
+    "id": "lx0-L02 判活集合恒空（全判死）",
+    "file": "src/host-core/knowledgeInjectionLiveness.ts",
+    "find": "    if (m.role === 'system' && typeof m.content === 'string') out.add(m.content)",
+    "replace": "    if (m.role === 'system' && typeof m.content === 'string' && m.content.length < 0) out.add(m.content)",
+    "count": 1,
+    "specs": [
+      "zb56-knowledge-compaction-survival.spec.ts"
+    ],
+    "pattern": "zb56-3 |zb56-9 ",
+    "targets": [
+      "zb56-3 "
+    ],
+    "controls": [
+      "zb56-9 "
+    ],
+    "desc": "liveSystemTextSet：存活行须入集（否则每轮重注）"
+  },
+  {
+    "id": "lx0-L03 存活集合不限 system 角色",
+    "file": "src/host-core/knowledgeInjectionLiveness.ts",
+    "find": "    if (m.role === 'system' && typeof m.content === 'string') out.add(m.content)",
+    "replace": "    if (typeof m.content === 'string') out.add(m.content)",
+    "count": 1,
+    "specs": [
+      "zb56-knowledge-compaction-survival.spec.ts"
+    ],
+    "pattern": "zb56-3 |zb56-9 ",
+    "targets": [
+      "zb56-3 "
+    ],
+    "controls": [
+      "zb56-9 "
+    ],
+    "desc": "liveSystemTextSet：只收字符串 system（判活集合 ≡ 出站 system 集合）"
+  },
+  {
+    "id": "lx0-L04 匹配器不看 op",
+    "file": "src/host-core/knowledgeInjectionLiveness.ts",
+    "find": "    return hit && (op === undefined || meta['op'] === op)",
+    "replace": "    return hit",
+    "count": 1,
+    "specs": [
+      "zb56-knowledge-compaction-survival.spec.ts"
+    ],
+    "pattern": "zb56-2 |zb56-9 ",
+    "targets": [
+      "zb56-2 "
+    ],
+    "controls": [
+      "zb56-9 "
+    ],
+    "desc": "injectionMatcher：op 约束（add / remove 补偿事件不算注入行）"
+  },
+  {
+    "id": "lx0-L05 多键匹配只认首键",
+    "file": "src/host-core/knowledgeInjectionLiveness.ts",
+    "find": "    const hit = typeof inj === 'string' && (typeof key === 'string' ? inj === key : key.includes(inj))",
+    "replace": "    const hit = typeof inj === 'string' && (typeof key === 'string' ? inj === key : key[0] === inj)",
+    "count": 1,
+    "specs": [
+      "zb56-knowledge-compaction-survival.spec.ts"
+    ],
+    "pattern": "zb56-2 |zb56-9 ",
+    "targets": [
+      "zb56-2 "
+    ],
+    "controls": [
+      "zb56-9 "
+    ],
+    "desc": "injectionMatcher：多键（legacy memory + memory-index）任一命中"
+  },
+  {
+    "id": "lx0-L06 lastInjectionEvent 取链序首条",
+    "file": "src/host-core/knowledgeInjectionLiveness.ts",
+    "find": "  for (let i = events.length - 1; i >= 0; i--) {",
+    "replace": "  for (let i = 0; i < events.length; i++) {",
+    "count": 1,
+    "specs": [
+      "zb56-knowledge-compaction-survival.spec.ts"
+    ],
+    "pattern": "zb56-3 |zb56-9 ",
+    "targets": [
+      "zb56-3 "
+    ],
+    "controls": [
+      "zb56-9 "
+    ],
+    "desc": "lastInjectionEvent：取最近一条（首条 = 变更后每轮误判有变）"
+  },
+  {
+    "id": "lx0-L07 lastInjectionEvent 不限 kind",
+    "file": "src/host-core/knowledgeInjectionLiveness.ts",
+    "find": "    if (e.kind === 'system' && match(metaOf(e))) return e",
+    "replace": "    if (match(metaOf(e))) return e",
+    "count": 1,
+    "specs": [
+      "zb56-knowledge-compaction-survival.spec.ts"
+    ],
+    "pattern": "zb56-2 |zb56-9 ",
+    "targets": [
+      "zb56-2 "
+    ],
+    "controls": [
+      "zb56-9 "
+    ],
+    "desc": "lastInjectionEvent：注入行 = kind=system + meta.injection"
+  },
+  {
+    "id": "lx0-L08 injectionAlive 不看存活",
+    "file": "src/host-core/knowledgeInjectionLiveness.ts",
+    "find": "  return last !== undefined && live.has(String(last.payload ?? ''))",
+    "replace": "  return last !== undefined",
+    "count": 1,
+    "specs": [
+      "zb56-knowledge-compaction-survival.spec.ts"
+    ],
+    "pattern": "zb56-1 |zb56-2 |zb56-3 ",
+    "targets": [
+      "zb56-2 ",
+      "zb56-1 "
+    ],
+    "controls": [
+      "zb56-3 "
+    ],
+    "desc": "injectionAlive：正文须在存活集合"
+  },
+  {
+    "id": "lx0-L09 injectionAlive 存活判断反转",
+    "file": "src/host-core/knowledgeInjectionLiveness.ts",
+    "find": "  return last !== undefined && live.has(String(last.payload ?? ''))",
+    "replace": "  return last !== undefined && !live.has(String(last.payload ?? ''))",
+    "count": 1,
+    "specs": [
+      "zb56-knowledge-compaction-survival.spec.ts"
+    ],
+    "pattern": "zb56-2 |zb56-9 ",
+    "targets": [
+      "zb56-2 "
+    ],
+    "controls": [
+      "zb56-9 "
+    ],
+    "desc": "injectionAlive：在集合 = 存活"
+  },
+  {
+    "id": "lx0-L10 lastLiveInjection 忽略存活",
+    "file": "src/host-core/knowledgeInjectionLiveness.ts",
+    "find": "  return injectionAlive(live, last) ? last : undefined",
+    "replace": "  return last",
+    "count": 1,
+    "specs": [
+      "zb56-knowledge-compaction-survival.spec.ts"
+    ],
+    "pattern": "zb56-1 |zb56-3 ",
+    "targets": [
+      "zb56-1 "
+    ],
+    "controls": [
+      "zb56-3 "
+    ],
+    "desc": "lastLiveInjection：折叠 → undefined（触发重注）"
+  },
+  {
+    "id": "lx0-L11 lastLiveInjection 存活判断反转",
+    "file": "src/host-core/knowledgeInjectionLiveness.ts",
+    "find": "  return injectionAlive(live, last) ? last : undefined",
+    "replace": "  return injectionAlive(live, last) ? undefined : last",
+    "count": 1,
+    "specs": [
+      "zb56-knowledge-compaction-survival.spec.ts"
+    ],
+    "pattern": "zb56-3 |zb56-9 ",
+    "targets": [
+      "zb56-3 "
+    ],
+    "controls": [
+      "zb56-9 "
+    ],
+    "desc": "lastLiveInjection：存活 → 返回该行走原判据"
+  },
+  {
+    "id": "lx0-L12 liveInjectionKeys 不看存活",
+    "file": "src/host-core/knowledgeInjectionLiveness.ts",
+    "find": "    if (match(meta) && live.has(String(e.payload ?? ''))) out.add(keyOf(meta))",
+    "replace": "    if (match(meta)) out.add(keyOf(meta))",
+    "count": 1,
+    "specs": [
+      "zb56-knowledge-compaction-survival.spec.ts"
+    ],
+    "pattern": "zb56-2 |zb56-9 ",
+    "targets": [
+      "zb56-2 "
+    ],
+    "controls": [
+      "zb56-9 "
+    ],
+    "desc": "liveInjectionKeys：仅存活行入集（附件按 path 判重）"
+  },
+  {
+    "id": "lx0-L13 liveInjectionKeys 存活判断反转",
+    "file": "src/host-core/knowledgeInjectionLiveness.ts",
+    "find": "    if (match(meta) && live.has(String(e.payload ?? ''))) out.add(keyOf(meta))",
+    "replace": "    if (match(meta) && !live.has(String(e.payload ?? ''))) out.add(keyOf(meta))",
+    "count": 1,
+    "specs": [
+      "zb56-knowledge-compaction-survival.spec.ts"
+    ],
+    "pattern": "zb56-2 |zb56-9 ",
+    "targets": [
+      "zb56-2 "
+    ],
+    "controls": [
+      "zb56-9 "
+    ],
+    "desc": "liveInjectionKeys：存活判断方向"
+  },
+  {
+    "id": "lx0-L14 liveInjectionKeys 不限 kind",
+    "file": "src/host-core/knowledgeInjectionLiveness.ts",
+    "find": "    if (e.kind !== 'system') continue",
+    "replace": "    if (e.kind === '__never__') continue",
+    "count": 1,
+    "specs": [
+      "zb56-knowledge-compaction-survival.spec.ts"
+    ],
+    "pattern": "zb56-2 |zb56-9 ",
+    "targets": [
+      "zb56-2 "
+    ],
+    "controls": [
+      "zb56-9 "
+    ],
+    "desc": "liveInjectionKeys：注入行 = kind=system + meta.injection"
+  },
+  {
+    "id": "lx0-S01 入口判活集合恒空",
+    "file": "src/host-core/session-handle.ts",
+    "find": "    let live = liveSystemTextSet(this.log)",
+    "replace": "    let live = new Set<string>()",
+    "count": 1,
+    "specs": [
+      "zb56-knowledge-compaction-survival.spec.ts",
+      "personalization.spec.ts"
+    ],
+    "pattern": "zb56-3 |P-2 ",
+    "targets": [
+      "zb56-3 "
+    ],
+    "controls": [
+      "P-2 "
+    ],
+    "desc": "prepareTurn 入口：live = 内核投影"
+  },
+  {
+    "id": "lx0-S02 入口判活集合 = 链历史",
+    "file": "src/host-core/session-handle.ts",
+    "find": "    let live = liveSystemTextSet(this.log)",
+    "replace": "    let live = new Set(this.log.events.filter((e) => e.kind === 'system' && typeof e.payload === 'string').map((e) => String(e.payload)))",
+    "count": 1,
+    "specs": [
+      "zb56-knowledge-compaction-survival.spec.ts"
+    ],
+    "pattern": "zb56-1 |zb56-3 ",
+    "targets": [
+      "zb56-1 "
+    ],
+    "controls": [
+      "zb56-3 "
+    ],
+    "desc": "prepareTurn 入口：live 不是链历史（修复前语义 = 压缩后静默丢失）"
+  },
+  {
+    "id": "lx0-S03 当轮自动压缩后不重算 live",
+    "file": "src/host-core/session-handle.ts",
+    "find": "      live = liveSystemTextSet(this.log)",
+    "replace": "      live = live",
+    "count": 1,
+    "specs": [
+      "zb56-knowledge-compaction-survival.spec.ts"
+    ],
+    "pattern": "zb56-4 |zb56-1 ",
+    "targets": [
+      "zb56-4 "
+    ],
+    "controls": [
+      "zb56-1 "
+    ],
+    "desc": "compactedHere 分支：压缩后 live 须重算"
+  },
+  {
+    "id": "lx0-S04 当轮自动压缩后不重跑前段",
+    "file": "src/host-core/session-handle.ts",
+    "find": "      this.injectBudgetedFront(live, front, memoryInject)",
+    "replace": "      void front",
+    "count": 1,
+    "specs": [
+      "zb56-knowledge-compaction-survival.spec.ts"
+    ],
+    "pattern": "zb56-4 |zb56-1 ",
+    "targets": [
+      "zb56-4 "
+    ],
+    "controls": [
+      "zb56-1 "
+    ],
+    "desc": "compactedHere 分支：重跑记忆预算面前段（约束 5）"
+  },
+  {
+    "id": "lx0-S05 重跑不带 base",
+    "file": "src/host-core/session-handle.ts",
+    "find": "      this.injectBudgetedFront(live, front, memoryInject)",
+    "replace": "      this.injectBudgetedFront(live, { capability: 0, wiki: 0, attachment: 0 }, memoryInject)",
+    "count": 1,
+    "specs": [
+      "zb56-knowledge-compaction-survival.spec.ts"
+    ],
+    "pattern": "zb56-10 |zb56-4 ",
+    "targets": [
+      "zb56-10 "
+    ],
+    "controls": [
+      "zb56-4 "
+    ],
+    "desc": "compactedHere 分支：第二遍合并预算计入第一遍已落字符"
+  },
+  {
+    "id": "lx0-S06 重跑不重注记忆索引",
+    "file": "src/host-core/session-handle.ts",
+    "find": "      this.injectBudgetedFront(live, front, memoryInject)",
+    "replace": "      this.injectBudgetedFront(live, front, false)",
+    "count": 1,
+    "specs": [
+      "zb56-knowledge-compaction-survival.spec.ts"
+    ],
+    "pattern": "zb56-4 |zb56-1 ",
+    "targets": [
+      "zb56-4 "
+    ],
+    "controls": [
+      "zb56-1 "
+    ],
+    "desc": "compactedHere 分支：memoryInject 门控照传入"
+  },
+  {
+    "id": "lx0-S07 压缩成功不置位",
+    "file": "src/host-core/session-handle.ts",
+    "find": "        compactedHere = true",
+    "replace": "        compactedHere = false",
+    "count": 1,
+    "specs": [
+      "zb56-knowledge-compaction-survival.spec.ts"
+    ],
+    "pattern": "zb56-4 |zb56-1 ",
+    "targets": [
+      "zb56-4 "
+    ],
+    "controls": [
+      "zb56-1 "
+    ],
+    "desc": "applyRegularCompaction 成功返回后置位 compactedHere"
+  },
+  {
+    "id": "lx0-S08 memoryIndexAlive 判断反转",
+    "file": "src/host-core/session-handle.ts",
+    "find": "    return lastLiveInjection(this.log.events, live, injectionMatcher(['memory', 'memory-index'])) !== undefined",
+    "replace": "    return lastLiveInjection(this.log.events, live, injectionMatcher(['memory', 'memory-index'])) === undefined",
+    "count": 1,
+    "specs": [
+      "zb56-knowledge-compaction-survival.spec.ts"
+    ],
+    "pattern": "zb56-3 |zb56-9 ",
+    "targets": [
+      "zb56-3 "
+    ],
+    "controls": [
+      "zb56-9 "
+    ],
+    "desc": "memoryIndexAlive：存活 = 最近一条在投影"
+  },
+  {
+    "id": "lx0-S09 memoryIndexAlive 只认 legacy 键",
+    "file": "src/host-core/session-handle.ts",
+    "find": "    return lastLiveInjection(this.log.events, live, injectionMatcher(['memory', 'memory-index'])) !== undefined",
+    "replace": "    return lastLiveInjection(this.log.events, live, injectionMatcher(['memory'])) !== undefined",
+    "count": 1,
+    "specs": [
+      "zb56-knowledge-compaction-survival.spec.ts"
+    ],
+    "pattern": "zb56-3 |zb56-9 ",
+    "targets": [
+      "zb56-3 "
+    ],
+    "controls": [
+      "zb56-9 "
+    ],
+    "desc": "memoryIndexAlive：双 meta 键（memory-index 行须被认出）"
+  },
+  {
+    "id": "lx0-S10 memoryIndexAlive 不认 legacy 键",
+    "file": "src/host-core/session-handle.ts",
+    "find": "    return lastLiveInjection(this.log.events, live, injectionMatcher(['memory', 'memory-index'])) !== undefined",
+    "replace": "    return lastLiveInjection(this.log.events, live, injectionMatcher(['memory-index'])) !== undefined",
+    "count": 1,
+    "specs": [
+      "z5-memory-recall.spec.ts"
+    ],
+    "pattern": "Z5-2 |Z5-1 ",
+    "targets": [
+      "Z5-2 "
+    ],
+    "controls": [
+      "Z5-1 "
+    ],
+    "desc": "memoryIndexAlive：legacy memory 行须被认出（旧会话升级防双注入）"
+  },
+  {
+    "id": "lx0-S11 常驻面：无存活行也不注入",
+    "file": "src/host-core/session-handle.ts",
+    "find": "    const last = lastLiveInjection(this.log.events, live, injectionMatcher(key))",
+    "replace": "    const last = lastLiveInjection(this.log.events, live, injectionMatcher(key)) ?? { payload: currentText }",
+    "count": 1,
+    "specs": [
+      "personalization.spec.ts",
+      "user-profile.spec.ts"
+    ],
+    "pattern": "P-2 |UP-3 ",
+    "targets": [
+      "P-2 "
+    ],
+    "controls": [
+      "UP-3 "
+    ],
+    "desc": "chainNeedsConstantInjection：live 缺席 → 注入当前最新文本"
+  },
+  {
+    "id": "lx0-S12 常驻面：文本变更不重注",
+    "file": "src/host-core/session-handle.ts",
+    "find": "    return String(last.payload ?? '') !== currentText",
+    "replace": "    return false",
+    "count": 1,
+    "specs": [
+      "zb56-knowledge-compaction-survival.spec.ts"
+    ],
+    "pattern": "zb56-3 |zb56-9 ",
+    "targets": [
+      "zb56-3 "
+    ],
+    "controls": [
+      "zb56-9 "
+    ],
+    "desc": "chainNeedsConstantInjection：当前渲染文本 ≠ 存活行正文 → 追加注入"
+  },
+  {
+    "id": "lx0-S13 常驻面：文本未变也重注",
+    "file": "src/host-core/session-handle.ts",
+    "find": "    return String(last.payload ?? '') !== currentText",
+    "replace": "    return true",
+    "count": 1,
+    "specs": [
+      "zb56-knowledge-compaction-survival.spec.ts"
+    ],
+    "pattern": "zb56-3 |zb56-9 ",
+    "targets": [
+      "zb56-3 "
+    ],
+    "controls": [
+      "zb56-9 "
+    ],
+    "desc": "chainNeedsConstantInjection：文本未变 = 不注入"
+  },
+  {
+    "id": "lx0-S14 常驻面：判重不看存活",
+    "file": "src/host-core/session-handle.ts",
+    "find": "    const last = lastLiveInjection(this.log.events, live, injectionMatcher(key))",
+    "replace": "    const last = lastLiveInjection(this.log.events, new Set(this.log.events.filter((e) => e.kind === 'system').map((e) => String(e.payload ?? ''))), injectionMatcher(key))",
+    "count": 1,
+    "specs": [
+      "personalization.spec.ts",
+      "user-profile.spec.ts"
+    ],
+    "pattern": "P-4 |UP-5 |P-3 ",
+    "targets": [
+      "P-4 ",
+      "UP-5 "
+    ],
+    "controls": [
+      "P-3 "
+    ],
+    "desc": "chainNeedsConstantInjection：压缩折叠后重注（LXD-2）"
+  },
+  {
+    "id": "lx0-S15 能力引用：判重不看存活",
+    "file": "src/host-core/session-handle.ts",
+    "find": "    const last = lastLiveInjection(this.log.events, live, injectionMatcher('capability', 'inject'))",
+    "replace": "    const last = lastLiveInjection(this.log.events, new Set(this.log.events.filter((e) => e.kind === 'system').map((e) => String(e.payload ?? ''))), injectionMatcher('capability', 'inject'))",
+    "count": 1,
+    "specs": [
+      "zb56-knowledge-compaction-survival.spec.ts"
+    ],
+    "pattern": "zb56-1 |zb56-3 ",
+    "targets": [
+      "zb56-1 "
+    ],
+    "controls": [
+      "zb56-3 "
+    ],
+    "desc": "injectCapabilityRefs：压缩折叠后重注"
+  },
+  {
+    "id": "lx0-S16 能力引用：refs 变更不重注",
+    "file": "src/host-core/session-handle.ts",
+    "find": "    if (last && JSON.stringify((last.meta as Record<string, unknown>)['refs']) === JSON.stringify(activeIds)) return 0",
+    "replace": "    if (last) return 0",
+    "count": 1,
+    "specs": [
+      "zb56-knowledge-compaction-survival.spec.ts"
+    ],
+    "pattern": "zb56-10 |zb56-3 ",
+    "targets": [
+      "zb56-10 "
+    ],
+    "controls": [
+      "zb56-3 "
+    ],
+    "desc": "injectCapabilityRefs：存活行 refs ≠ 活跃引用集 → 重注"
+  },
+  {
+    "id": "lx0-S17 页面引用：判重不看存活",
+    "file": "src/host-core/session-handle.ts",
+    "find": "    const last = lastLiveInjection(this.log.events, live, injectionMatcher('wiki-page', 'inject'))",
+    "replace": "    const last = lastLiveInjection(this.log.events, new Set(this.log.events.filter((e) => e.kind === 'system').map((e) => String(e.payload ?? ''))), injectionMatcher('wiki-page', 'inject'))",
+    "count": 1,
+    "specs": [
+      "zb56-knowledge-compaction-survival.spec.ts"
+    ],
+    "pattern": "zb56-1 |zb56-3 ",
+    "targets": [
+      "zb56-1 "
+    ],
+    "controls": [
+      "zb56-3 "
+    ],
+    "desc": "injectWikiPageRefs：压缩折叠后重注"
+  },
+  {
+    "id": "lx0-S18 页面引用：refs / 文本未变也重注",
+    "file": "src/host-core/session-handle.ts",
+    "find": "    const refsChanged = !last || JSON.stringify((last.meta as Record<string, unknown>)['refs']) !== JSON.stringify(activeIds)",
+    "replace": "    const refsChanged = true",
+    "count": 1,
+    "specs": [
+      "zb56-knowledge-compaction-survival.spec.ts"
+    ],
+    "pattern": "zb56-3 |zb56-9 ",
+    "targets": [
+      "zb56-3 "
+    ],
+    "controls": [
+      "zb56-9 "
+    ],
+    "desc": "injectWikiPageRefs：存活行 refs 相同 = 不因 refs 重注"
+  },
+  {
+    "id": "lx0-S19 页面引用：文本变更不重注",
+    "file": "src/host-core/session-handle.ts",
+    "find": "    const textChanged = !last || String(last.payload ?? '') !== rendered",
+    "replace": "    const textChanged = !last",
+    "count": 1,
+    "specs": [
+      "zb56-knowledge-compaction-survival.spec.ts"
+    ],
+    "pattern": "zb56-3 |zb56-9 ",
+    "targets": [
+      "zb56-3 "
+    ],
+    "controls": [
+      "zb56-9 "
+    ],
+    "desc": "injectWikiPageRefs：页文本变更 → 重注"
+  },
+  {
+    "id": "lx0-S20 附件：按路径判重不看存活",
+    "file": "src/host-core/session-handle.ts",
+    "find": "    const injected = liveInjectionKeys(this.log.events, live, injectionMatcher('attachment'), (meta) => String(meta['path']))",
+    "replace": "    const injected = new Set(this.log.events.filter((e) => e.kind === 'system' && (e.meta as Record<string, unknown> | null)?.['injection'] === 'attachment').map((e) => String((e.meta as Record<string, unknown>)['path'])))",
+    "count": 1,
+    "specs": [
+      "zb56-knowledge-compaction-survival.spec.ts"
+    ],
+    "pattern": "zb56-1 |zb56-3 ",
+    "targets": [
+      "zb56-1 "
+    ],
+    "controls": [
+      "zb56-3 "
+    ],
+    "desc": "injectAttachments：只认存活行（折叠 → 重新读盘注入）"
+  },
+  {
+    "id": "lx0-S21 附件：同路径判重失效",
+    "file": "src/host-core/session-handle.ts",
+    "find": "    const injected = liveInjectionKeys(this.log.events, live, injectionMatcher('attachment'), (meta) => String(meta['path']))",
+    "replace": "    const injected = new Set<string>()",
+    "count": 1,
+    "specs": [
+      "zb56-knowledge-compaction-survival.spec.ts"
+    ],
+    "pattern": "zb56-3 |zb56-9 ",
+    "targets": [
+      "zb56-3 "
+    ],
+    "controls": [
+      "zb56-9 "
+    ],
+    "desc": "injectAttachments：存活同路径不重注、不重读盘"
+  },
+  {
+    "id": "lx0-S22 预算前段：capability 的 base 不计入",
+    "file": "src/host-core/session-handle.ts",
+    "find": "    const capabilityChars = base.capability + this.injectCapabilityRefs(live)",
+    "replace": "    const capabilityChars = this.injectCapabilityRefs(live)",
+    "count": 1,
+    "specs": [
+      "zb56-knowledge-compaction-survival.spec.ts"
+    ],
+    "pattern": "zb56-10 |zb56-4 ",
+    "targets": [
+      "zb56-10 "
+    ],
+    "controls": [
+      "zb56-4 "
+    ],
+    "desc": "injectBudgetedFront：第一遍已落能力引用字符计入合并预算"
+  },
+  {
+    "id": "lx0-S23 预算前段：wiki 的 base 不计入",
+    "file": "src/host-core/session-handle.ts",
+    "find": "    const wikiChars = base.wiki + this.injectWikiPageRefs(budget - capabilityChars, live)",
+    "replace": "    const wikiChars = this.injectWikiPageRefs(budget - capabilityChars, live)",
+    "count": 1,
+    "specs": [
+      "zb56-knowledge-compaction-survival.spec.ts"
+    ],
+    "pattern": "zb56-10 |zb56-4 ",
+    "targets": [
+      "zb56-10 "
+    ],
+    "controls": [
+      "zb56-4 "
+    ],
+    "desc": "injectBudgetedFront：第一遍已落页面引用字符计入合并预算"
+  },
+  {
+    "id": "lx0-S24 预算前段：attachment 的 base 不计入",
+    "file": "src/host-core/session-handle.ts",
+    "find": "    const attachmentChars = base.attachment + this.injectAttachments(budget - capabilityChars - wikiChars, live)",
+    "replace": "    const attachmentChars = this.injectAttachments(budget - capabilityChars - wikiChars, live)",
+    "count": 1,
+    "specs": [
+      "zb56-knowledge-compaction-survival.spec.ts"
+    ],
+    "pattern": "zb56-10 |zb56-4 ",
+    "targets": [
+      "zb56-10 "
+    ],
+    "controls": [
+      "zb56-4 "
+    ],
+    "desc": "injectBudgetedFront：第一遍已落附件字符计入合并预算"
+  }
+]

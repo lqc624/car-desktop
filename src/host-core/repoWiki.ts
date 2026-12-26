@@ -8,9 +8,11 @@
  *  - 大纲 ≤6 页；页 id 走 assertSafeId 同规（防 LLM 产出 slug 拼路径穿越）；
  *  - 解析容错三段式照抄 memoryEvolve（原文 → fence → 首 `[` 末 `]` 截取）。
  */
+import { createHash } from 'node:crypto'
 import { readdirSync, statSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
+import type { WikiPageSourceRefDTO } from '../shared/ipc-contract.ts'
 
 export const REPO_WIKI_MAX_FILES = 200
 export const REPO_WIKI_CHAR_BUDGET = 60_000
@@ -18,6 +20,14 @@ export const REPO_WIKI_MAX_PAGES = 6
 
 /** 出厂排除目录（剪枝——.git 占仓库样本大头；.car = 拒绝×3 预设面；构建产物面） */
 const EXCLUDED_DIRS = new Set(['.git', 'node_modules', '.car', 'dist', 'build', 'out', 'coverage'])
+
+/**
+ * LX-2：相对路径是否落在出厂排除目录内（任一路径段命中 EXCLUDED_DIRS 即排除——与 scanWorkspace 剪枝同一规则）。
+ * git 变更候选在进入页级映射前先过此判（dist/、node_modules/ 下的变更不是 wiki 的语料面）。
+ */
+export function isExcludedRelPath(rel: string): boolean {
+  return rel.split('/').some((seg) => EXCLUDED_DIRS.has(seg))
+}
 
 export interface WikiOutlinePage {
   id: string
@@ -134,6 +144,34 @@ export interface WikiCorpusFile {
   content: string
 }
 
+// ── LX-1（随批 A）：页级来源血缘（借 OKF sources 稳定键——键与文件绑定，重排不错位） ──
+
+/** 生成时语料指纹表（路径 → 完整语料〔脱敏后〕sha256；整册算一次，各页复用） */
+export function corpusSha256(corpus: ReadonlyArray<WikiCorpusFile>): ReadonlyMap<string, string> {
+  const out = new Map<string, string>()
+  for (const f of corpus) {
+    if (!out.has(f.path)) out.set(f.path, createHash('sha256').update(f.content, 'utf8').digest('hex'))
+  }
+  return out
+}
+
+/**
+ * 页来源清单：对该页 files 按路径排序赋稳定键 s1, s2, …（宿主程序赋号——非 LLM 产出，无编造/跳号；
+ * 同一组输入连续构建两次结果逐字节相等）。同一文件重复出现只出一条；不在指纹表内的路径（不应发生——
+ * files 已按 knownFiles 过滤）不落来源条目。sha256 口径 = 生成时该文件经 fs_read 同管线返回的完整语料
+ * （脱敏后）——只对脱敏后文本负责：被 redact 掉的片段变化不改变指纹（宁可漏报脱敏内容变化，不报假变更）。
+ */
+export function buildPageSources(files: ReadonlyArray<string>, sha256Of: ReadonlyMap<string, string>): WikiPageSourceRefDTO[] {
+  const unique = [...new Set(files)].sort()
+  const out: WikiPageSourceRefDTO[] = []
+  for (const path of unique) {
+    const sha256 = sha256Of.get(path)
+    if (!sha256) continue
+    out.push({ id: `s${out.length + 1}`, path, sha256 })
+  }
+  return out
+}
+
 // ── C1（RW-5 · Q-R1）：滞后检测基线（生成落盘时随 manifest 记；repoWikiGet 读取时现算对比） ──
 
 /** 生成基线（语料 stats 快照 + gitHead 快捷判锚；非 git = estimated 估算口径） */
@@ -144,10 +182,15 @@ export interface WikiBaseline {
   estimated: boolean
   /** 语料文件 stats 快照（相对路径 → size/mtimeMs） */
   files: Record<string, { size: number; mtimeMs: number }>
+  /**
+   * LX-2（随批 A）：生成时扫描见面但未入语料的文件（预算跳过 / 规则拒绝 / 二进制 / 读失败）——
+   * 滞后对拍的「新增文件」口径视为生成时已存在（否则一生成就满屏假新增）。无此类文件 = 键缺席。
+   */
+  skipped?: string[]
 }
 
 export interface WikiStale {
-  /** 变更文件相对路径清单（size/mtime 不符或盘上缺失；gitHead 前移 = 全语料列变更） */
+  /** 变更文件相对路径清单（本函数口径：size/mtime 不符或盘上缺失；gitHead 前移 = 全语料列变更。repoWikiGet 对外口径见 RepoWikiStaleDTO） */
   files: string[]
   estimated: boolean
 }
@@ -163,8 +206,8 @@ export function readGitHead(root: string): string | null {
   }
 }
 
-/** 语料基线快照（生成落盘时构建——stats 现读；生成瞬间已消失的语料文件不入基线） */
-export function buildBaseline(root: string, corpusPaths: ReadonlyArray<string>): WikiBaseline {
+/** 语料基线快照（生成落盘时构建——stats 现读；生成瞬间已消失的语料文件不入基线；skipped = 扫描见面未入语料清单） */
+export function buildBaseline(root: string, corpusPaths: ReadonlyArray<string>, skipped: ReadonlyArray<string> = []): WikiBaseline {
   const files: WikiBaseline['files'] = {}
   for (const rel of corpusPaths) {
     try {
@@ -175,14 +218,18 @@ export function buildBaseline(root: string, corpusPaths: ReadonlyArray<string>):
     }
   }
   const gitHead = readGitHead(root)
-  return { ...(gitHead ? { gitHead } : {}), estimated: gitHead == null, files }
+  return { ...(gitHead ? { gitHead } : {}), estimated: gitHead == null, files, ...(skipped.length > 0 ? { skipped: [...skipped].sort() } : {}) }
 }
 
 /**
  * 滞后对比（读取时确定性计算——零 LLM 零副作用不落链；RW-5 口径）：
- *  - gitHead 前移 = 仓库状态已变（提交面滞后事实）→ 全语料列变更（页级细化留增量批 RW-1）；
+ *  - gitHead 前移 = 仓库状态已变（提交面滞后事实）→ 全语料列变更；
  *  - HEAD 未变（或非 git）→ 逐文件 size+mtime 对比（抓未提交编辑；删除也是滞后事实）；
- *  - 基线只覆盖生成语料面——生成后新增文件不触发滞后（N-R2 语义：wiki 只对「已入文档的源」负责）。
+ *  - 基线只覆盖生成语料面——生成后新增文件不在本函数视野。
+ *
+ * LX-2（随批 A · Q-LX2「改成真实变更集」）起本函数降为 **stats 回退原语**：repoWikiGet 的 `stale` /
+ * `staleDetail` 改由 repoWikiChangeMap.ts 的 computeWikiStale 产出（git 提交间 diff + 未提交修改 + 新增文件
+ * + sha256 两阶段对拍）；本函数「gitHead 前移 = 全列」的旧口径只在该模块的纯函数单测里保留为对照。
  */
 export function staleBaseline(baseline: WikiBaseline, currentGitHead: string | null, root: string): WikiStale {
   if (baseline.gitHead != null && currentGitHead != null && currentGitHead !== baseline.gitHead) {

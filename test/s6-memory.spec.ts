@@ -149,7 +149,7 @@ test('S6M-3 注入装配（0.12.0 召回形态 D-V12-7）：首轮索引一行�
     assert.equal((inj1[0]!.meta as Record<string, unknown>)['count'], 2, 'count = 记忆条数')
     assert.ok(Number((inj1[0]!.meta as Record<string, unknown>)['chars']) > 0, 'chars = 拼装实长')
     assert.ok(String(inj1[0]!.payload).includes('记忆甲'), '索引行含记忆钩子（一行一记忆——Model-visible means logged）')
-    // turn 2：memoryInject=true 再发——索引不重注（双键判重 chainHasMemoryInjection）
+    // turn 2：memoryInject=true 再发——索引不重注（双键判重；0.34.1 LX-0 起 = memoryIndexAlive 看存活投影）
     const r2 = (await env.svc.dispatch('turn:send', { workspaceId: env.ws.id, sessionId: env.sess.sessionId, text: '问 2', memoryInject: true })) as { turnId: string }
     await waitForTurnEnd(env, r2.turnId)
     assert.equal(eventsOf(env).filter((e) => e.kind === 'system' && (e.meta as Record<string, unknown> | null)?.['injection'] === 'memory-index').length, 1, '第二 turn 不重注（链上索引行恒一）')

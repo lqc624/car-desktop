@@ -4,8 +4,8 @@
  * 判据：
  *  - 首轮索引常驻：turn:send memoryInject → system 行 meta injection='memory-index'（rendered 含
  *    记忆 id）+ 第二 turn 不重注（first-turn-once 判重）；
- *  - 双键判重防旧会话双注入：链上已有 legacy 'memory' 注入行 → 索引不注入（chainHasMemoryInjection
- *    扩展 'memory' | 'memory-index'）；
+ *  - 双键判重防旧会话双注入：链上已有 legacy 'memory' 注入行 → 索引不注入（0.34.1 LX-0 起 =
+ *    memoryIndexAlive：'memory' | 'memory-index' 双键匹配 + 最近一条存活于投影——压缩后回补见 zb56）；
  *  - 每 turn 确定性召回：turn 文本命中 tags ∪ keywords → system 行 meta injection='memory-recall'
  *    + hits（matchedKeys 字面落链——「有据可查」取证形态）；零命中零事件；
  *  - driftRepaired 透传：索引盘面手改漂移 → 注入行 meta 携 driftRepaired='drift'（可见禁静默）；

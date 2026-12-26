@@ -1,0 +1,94 @@
+{
+  "version": 1,
+  "note": "LX-6 记忆召回路由评测基线集（离线 · 确定性子串匹配 · 零 LLM）。标注规则：① 正例只标「query 字面含条目某个 ≥2 字符 tag / keyword」的召回；② 语义相关但字面无键面重合的查询单独成案（预期落 coverable 失分或 uncoverable），用于暴露同义词盲区与无键条目；③ 负例 gtIds=[]：本轮不该带出任何记忆，其中故意含 tag 的负例用于核对误召记账；④ 阈值 = 基线现值——召回行为或键面任何漂移都会让 zb60 spec / CLI 失败。条目 id 受内核记忆 id 正则约束（[A-Za-z0-9._-]，下划线不可用）。",
+  "memories": [
+    {
+      "id": "mem-deploy",
+      "type": "project",
+      "tags": ["部署", "发版"],
+      "keywords": ["release", "上线"],
+      "text": "桌面发版走 scripts/verify.mjs 六步 + electron-builder；发版后核对 latest.yml sha512 与三资产回拍。"
+    },
+    {
+      "id": "mem-gateway",
+      "type": "reference",
+      "tags": ["网关", "LLM"],
+      "keywords": ["gateway", "tokenhub"],
+      "text": "LLM 网关为 Anthropic 兼容端点；key 只进网关进程，401 回退到 tokenhub。"
+    },
+    {
+      "id": "mem-shell",
+      "type": "feedback",
+      "tags": ["终端", "shell"],
+      "keywords": ["cmd", "powershell"],
+      "text": "用户终端 shell 会在 cmd.exe / Git Bash / PowerShell 间切换——给命令前先判 shell。"
+    },
+    {
+      "id": "mem-kernel-seam",
+      "type": "project",
+      "tags": ["内核", "seam"],
+      "keywords": ["car-runtime"],
+      "text": "桌面只经 src/host-core 消费内核 seam；seam 54 符号，桌面禁私补内核。"
+    },
+    {
+      "id": "mem-ci",
+      "type": "project",
+      "tags": ["发版流水线"],
+      "keywords": ["CI"],
+      "text": "内核 CI 跑 GitHub Actions；release-pipeline 首跑瞬时红复跑即过。"
+    },
+    {
+      "id": "mem-desktop",
+      "type": "project",
+      "tags": ["桌面", "electron"],
+      "keywords": ["car-desktop"],
+      "text": "桌面仓 github.com/lqc624/car-desktop；push 被阻断时走 Git Data API 复刻。"
+    },
+    {
+      "id": "mem-naked",
+      "tags": [],
+      "keywords": [],
+      "text": "版本发布之后要先跑冒烟测试再通知用户，发版说明里写清变更点。"
+    },
+    {
+      "id": "mem-shortkey",
+      "tags": ["x"],
+      "keywords": [],
+      "text": "短键条目：只有一个 1 字符 tag，对召回器不可见。"
+    },
+    {
+      "id": "mem-e2e",
+      "type": "project",
+      "tags": ["e2e", "端到端"],
+      "text": "e2e 不自带构建——构建态证据取自带 build 的 npm run verify。"
+    },
+    {
+      "id": "mem-eol",
+      "type": "project",
+      "tags": ["行尾", "CRLF"],
+      "keywords": ["EOL"],
+      "text": "桌面仓行尾逐文件混合：CRLF 与 LF 并存；锚点用错行尾 = SKIP-SETUP。"
+    }
+  ],
+  "cases": [
+    { "id": "c01", "query": "部署流程怎么走", "gtIds": ["mem-deploy"] },
+    { "id": "c02", "query": "网关 401 怎么处理", "gtIds": ["mem-gateway"] },
+    { "id": "c03", "query": "tokenhub 和 gateway 的区别", "gtIds": ["mem-gateway"] },
+    { "id": "c04", "query": "e2e 为什么跑的是旧构建", "gtIds": ["mem-e2e"] },
+    { "id": "c05", "query": "CRLF 文件的锚点怎么写", "gtIds": ["mem-eol"] },
+    { "id": "c06", "query": "CI 红了要不要重跑", "gtIds": ["mem-ci"] },
+    { "id": "c07", "query": "内核 seam 现在多少个符号", "gtIds": ["mem-kernel-seam"] },
+    { "id": "c08", "query": "代码合并进主干之后下一步是什么", "gtIds": ["mem-deploy"] },
+    { "id": "c09", "query": "命令行里该用哪种语法", "gtIds": ["mem-shell"] },
+    { "id": "c10", "query": "版本发布之后要先做什么再通知用户", "gtIds": ["mem-naked"] },
+    { "id": "c11", "query": "短键条目能不能被召回", "gtIds": ["mem-shortkey"] },
+    { "id": "c12", "query": "这条知识库里到底有没有记", "gtIds": ["mem-not-recorded"] },
+    { "id": "c13", "query": "帮我看看这段终端输出为什么乱码", "gtIds": [] },
+    { "id": "c14", "query": "桌面窗口今天有点卡", "gtIds": [] },
+    { "id": "c15", "query": "今天天气怎么样", "gtIds": [] }
+  ],
+  "threshold": {
+    "coverableF1": 0.87,
+    "negativeFpMax": 2
+  }
+}

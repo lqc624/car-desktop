@@ -1442,6 +1442,19 @@ button.sp-reclaim:hover {
 .rw-stale { margin: 4px 0 8px; display: flex; flex-direction: column; gap: 4px; }
 .rw-stale-list { margin: 4px 0 0 18px; padding: 0; font-size: 12px; }
 
+/* LiveX-Wiki 随批 A（LX-2 / LX-3）：滞后报告两组分列（受影响页面 / 未归入任何页的变更）+ 页版本历史面板 */
+.rw-stale-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.rw-stale-group { margin-top: 2px; }
+.rw-stale-title { font-size: 12px; font-weight: 600; }
+.rw-stale-list ul { margin: 2px 0 2px 14px; padding: 0; }
+.rw-stale-note { margin: 2px 0 0 0; }
+.rw-hist { margin-top: 12px; border-top: 1px dashed var(--border, #e4e4ea); padding-top: 8px; }
+.rw-hist-sum { cursor: pointer; font-size: 12.5px; }
+.rw-hist-body { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; }
+.rw-hist-body p { margin: 0; }
+.rw-hist-body .mtable { font-size: 12px; }
+.rw-diff { margin-top: 2px; }
+
 /* ── 0.25.0 批 B（ZS-4 ~ ZS-8 / ZS-17②）：消息流阅读面 ─────────────────────────────── */
 /* ZS-8：滚动容器关掉浏览器 scroll anchoring——「显示更早」的滚动位补偿只由布局副作用做（不叠加） */
 .chat-scroll { overflow-anchor: none; }

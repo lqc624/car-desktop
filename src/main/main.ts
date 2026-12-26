@@ -563,6 +563,10 @@ function registerIpc(): void {
     if (picked.canceled || !picked.filePaths[0]) return { ok: false, cancelled: true as const }
     return callHost(IpcChannel.RepoWikiExport, { workspaceId, sessionId, dir: picked.filePaths[0] })
   })
+  // —— LX-3（随批 A）：页版本历史 / 修订正文 / 回滚（纯透传——落链承载与安全判定在宿主；防回归门 = zb19-gates 配对扫描） ——
+  ipcMain.handle(IpcChannel.RepoWikiHistory, (_event, payload: unknown) => callHost(IpcChannel.RepoWikiHistory, payload))
+  ipcMain.handle(IpcChannel.RepoWikiRevision, (_event, payload: unknown) => callHost(IpcChannel.RepoWikiRevision, payload))
+  ipcMain.handle(IpcChannel.RepoWikiRollback, (_event, payload: unknown) => callHost(IpcChannel.RepoWikiRollback, payload))
   // —— T-DY：部署视图数据（main 侧 https 真拉取——appVersion 真值恒回，releases 失败单显） ——
   ipcMain.handle(IpcChannel.DeployInfo, async () => {
     try {

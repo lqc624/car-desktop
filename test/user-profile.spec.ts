@@ -14,6 +14,10 @@
  *  - UP-4 实时跟随（WB-2P）：会话开启后改画像 → 已开会话下一 turn 追加新注入（旧注入仍在前缀）；新会话仅新条目；
  *  - UP-5 压缩重注：session:compact 后下一 turn 请求体再次含画像（重注一次）；
  *  - UP-6 resume 链恢复：新 userData（出厂 store）open 旧会话 → 画像从链恢复（不读 store）。
+ *
+ * LX-0（0.34.1）oracle 纠正：UP-5 原写法在 turn:send 后不锚定本轮请求就读 gw.lastMessages()——单槽缓冲
+ * 此刻仍是压缩前的旧请求体（本来就含目标文本），0ms 假绿。现改为逐轮等 turnEnd + 按「末条 user 正文」
+ * 取该轮真实请求体再断言。
  */
 import assert from 'node:assert/strict'
 import { createServer, type Server } from 'node:http'
@@ -87,17 +91,24 @@ interface Gateway {
   server: Server
   baseUrl: string
   lastMessages: () => Array<{ role?: string; content?: unknown }> | null
+  /** 严格锚定：按「末条 user 正文」取该轮的真实请求体（压缩重注类用例的判据载体——不吃陈旧缓冲） */
+  bodyForTurn: (userText: string) => Array<{ role?: string; content?: unknown }> | null
 }
 
 async function startGateway(): Promise<Gateway> {
   let messages: Array<{ role?: string; content?: unknown }> | null = null
+  const byTurn = new Map<string, Array<{ role?: string; content?: unknown }>>()
   const server: Server = createServer((req, res) => {
     let body = ''
     req.on('data', (c: Buffer) => (body += c.toString('utf8')))
     req.on('end', () => {
       try {
         const parsed = JSON.parse(body) as { messages?: Array<{ role?: string; content?: unknown }> }
-        if (Array.isArray(parsed.messages)) messages = parsed.messages
+        if (Array.isArray(parsed.messages)) {
+          messages = parsed.messages
+          const lastUser = parsed.messages.filter((m) => m.role === 'user').at(-1)
+          if (lastUser && typeof lastUser.content === 'string') byTurn.set(lastUser.content, parsed.messages)
+        }
       } catch {
         /* 非 JSON 不捕获 */
       }
@@ -111,7 +122,7 @@ async function startGateway(): Promise<Gateway> {
   const baseUrl = await new Promise<string>((r) =>
     server.listen(0, '127.0.0.1', () => r(`http://127.0.0.1:${(server.address() as { port: number }).port}/v1`)),
   )
-  return { server, baseUrl, lastMessages: () => messages }
+  return { server, baseUrl, lastMessages: () => messages, bodyForTurn: (userText) => byTurn.get(userText) ?? null }
 }
 
 interface Env {
@@ -172,6 +183,24 @@ async function waitFor(pred: () => boolean, what: string, timeoutMs = 10_000): P
     if (Date.now() > deadline) throw new Error(`等待超时：${what}`)
     await new Promise((r) => setTimeout(r, 25))
   }
+}
+
+/** 发一轮并严格等它收口（turn:send 在回合完成前即返回——不等收口就会读到上一轮的请求体） */
+async function runTurn(env: Env, text: string, sessionId: string = env.sess.sessionId): Promise<string> {
+  const sent = (await env.svc.dispatch('turn:send', { workspaceId: env.ws.id, sessionId, text })) as { turnId: string }
+  const deadline = Date.now() + 10_000
+  const ended = (): boolean => {
+    const e = env.pushes
+      .filter((m) => m.topic === 'push:session-event')
+      .map((m) => (m.payload as SessionEventPush).event)
+      .find((x) => x.kind === 'turnEnd' && x.turnId === sent.turnId)
+    return e !== undefined
+  }
+  while (!ended()) {
+    if (Date.now() > deadline) throw new Error(`等待超时：${sent.turnId} turnEnd`)
+    await new Promise((r) => setTimeout(r, 25))
+  }
+  return sent.turnId
 }
 
 const UP_ENTRY = { kind: 'convention' as const, text: '回答一律用中文' }
@@ -274,32 +303,32 @@ test('UP-7 关闭后停止新增：同会话下一 turn 零新注入（旧注入
   }
 })
 
-test('UP-5 压缩重注：session:compact 后下一 turn 请求体再次含画像', async () => {
+test('UP-5 压缩重注：session:compact 后下一 turn 请求体再次含画像（重注一次，非每轮）', async () => {
   const gw = await startGateway()
   const env = await makeEnv(gw)
   try {
     await env.svc.dispatch('user-profile:set', { enabled: true, entries: [UP_ENTRY] })
     const sess = (await env.svc.dispatch('session:create', { workspaceId: env.ws.id })) as { sessionId: string }
-    // 先积满可折叠区间（保护段 = 首个 system + 最近 4 turn——5 turn 后 T1 区间可折叠，含画像注入）
-    for (let i = 1; i <= 5; i++) {
-      await env.svc.dispatch('turn:send', { workspaceId: env.ws.id, sessionId: sess.sessionId, text: 'T' + i })
-    }
-    await waitFor(() => gw.lastMessages() !== null, '请求体捕获')
-    // 显式压缩（折叠画像注入——内核下界豁免仅首条 system）
+    // 先积满可折叠区间（保护段 = 最近 4 turn——5 turn 后 T1 区间可折叠）。画像注入是链上第一条字符串
+    // system；它之前的 session-start 是对象叙事不投影，内核「首个 system」豁免轮不到它——照样被折叠。
+    for (let i = 1; i <= 5; i++) await runTurn(env, 'T' + i, sess.sessionId)
+    assert.equal(userProfEventsFor(env.pushes, sess.sessionId).length, 1, '压缩前恰一条画像注入行')
+    // 显式压缩
     await env.svc.dispatch('session:compact', { workspaceId: env.ws.id, sessionId: sess.sessionId })
-    // 压缩后下一 turn：gateway 单槽被 T6 请求体覆盖——轮询 T6 消息里重新出现画像（重注）
-    await env.svc.dispatch('turn:send', { workspaceId: env.ws.id, sessionId: sess.sessionId, text: 'T6' })
-    const deadline = Date.now() + 10_000
-    while (
-      !(gw.lastMessages()?.some((m) => m.role === 'system' && String(m.content).includes('回答一律用中文'))) &&
-      Date.now() < deadline
-    ) {
-      await new Promise((r) => setTimeout(r, 25))
-    }
-    assert.ok(
-      gw.lastMessages()?.some((m) => m.role === 'system' && String(m.content).includes('回答一律用中文')),
-      '压缩后画像重注进请求体',
-    )
+    // 压缩后下一轮：严格锚定 T6 自己的请求体（按末条 user 正文取——不吃单槽里的陈旧缓冲）
+    await runTurn(env, 'T6', sess.sessionId)
+    const profileOf = (msgs: Array<{ role?: string; content?: unknown }>): unknown[] =>
+      msgs.filter((m) => m.role === 'system' && String(m.content).includes('回答一律用中文'))
+    const t6 = gw.bodyForTurn('T6')
+    assert.ok(t6, 'T6 的真实请求体已捕获（严格锚定本轮）')
+    assert.ok(t6.some((m) => m.role === 'user' && m.content === 'T6'), '请求体确属 T6')
+    assert.equal(profileOf(t6).length, 1, '压缩后画像重注进 T6 请求体，且恰一份')
+    // 再来一轮：存活期不重注（请求体仍一份、链上仍两条 = 首轮 + 压缩后重注）
+    await runTurn(env, 'T7', sess.sessionId)
+    const t7 = gw.bodyForTurn('T7')
+    assert.ok(t7, 'T7 的真实请求体已捕获')
+    assert.equal(profileOf(t7).length, 1, '存活期不重复重注')
+    assert.equal(userProfEventsFor(env.pushes, sess.sessionId).length, 2, '链上画像注入行 = 首轮 + 压缩后重注')
   } finally {
     await env.cleanup()
   }

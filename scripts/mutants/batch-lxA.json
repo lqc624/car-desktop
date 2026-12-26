@@ -1,0 +1,1715 @@
+[
+  {
+    "id": "lxA-L01 isExcludedRelPath 从 some 改 every（node_modules 子路径漏排）",
+    "file": "src/host-core/repoWiki.ts",
+    "find": "  return rel.split('/').some((seg) => EXCLUDED_DIRS.has(seg))",
+    "replace": "  return rel.split('/').every((seg) => EXCLUDED_DIRS.has(seg))",
+    "count": 1,
+    "specs": [
+      "zb58-lx2-change-map.spec.ts"
+    ],
+    "pattern": "zb58-1 |zb58-2 ",
+    "targets": [
+      "zb58-1 "
+    ],
+    "controls": [
+      "zb58-2 "
+    ],
+    "desc": "isExcludedRelPath：任一段命中即排除（不是每段都命中才排除）"
+  },
+  {
+    "id": "lxA-L02 buildPageSources 去重后不排序",
+    "file": "src/host-core/repoWiki.ts",
+    "find": "  const unique = [...new Set(files)].sort()",
+    "replace": "  const unique = [...new Set(files)]",
+    "count": 1,
+    "specs": [
+      "zb57-lx1-sources.spec.ts"
+    ],
+    "pattern": "zb57-1 |zb57-2 |zb57-3 ",
+    "targets": [
+      "zb57-1 ",
+      "zb57-2 "
+    ],
+    "controls": [
+      "zb57-3 "
+    ],
+    "desc": "buildPageSources：路径去重排序后才赋 s1..sn"
+  },
+  {
+    "id": "lxA-L03 buildPageSources 编号错位（s0 起）",
+    "file": "src/host-core/repoWiki.ts",
+    "find": "    out.push({ id: `s${out.length + 1}`, path, sha256 })",
+    "replace": "    out.push({ id: `s${out.length}`, path, sha256 })",
+    "count": 1,
+    "specs": [
+      "zb57-lx1-sources.spec.ts"
+    ],
+    "pattern": "zb57-1 |zb57-2 |zb57-3 ",
+    "targets": [
+      "zb57-1 ",
+      "zb57-2 "
+    ],
+    "controls": [
+      "zb57-3 "
+    ],
+    "desc": "buildPageSources：id 连续 s1..sn"
+  },
+  {
+    "id": "lxA-L04 buildPageSources 未知路径不跳过",
+    "file": "src/host-core/repoWiki.ts",
+    "find": "    if (!sha256) continue",
+    "replace": "    if (sha256 === null) continue",
+    "count": 1,
+    "specs": [
+      "zb57-lx1-sources.spec.ts"
+    ],
+    "pattern": "zb57-1 |zb57-2 |zb57-3 ",
+    "targets": [
+      "zb57-2 "
+    ],
+    "controls": [
+      "zb57-3 "
+    ],
+    "desc": "buildPageSources：未知路径（语料里没有指纹）不落条目"
+  },
+  {
+    "id": "lxA-L05 corpusSha256 同名路径后写覆盖先写",
+    "file": "src/host-core/repoWiki.ts",
+    "find": "    if (!out.has(f.path)) out.set(f.path, createHash('sha256').update(f.content, 'utf8').digest('hex'))",
+    "replace": "    out.set(f.path, createHash('sha256').update(f.content, 'utf8').digest('hex'))",
+    "count": 1,
+    "specs": [
+      "zb57-lx1-sources.spec.ts"
+    ],
+    "pattern": "zb57-1 |zb57-2 ",
+    "targets": [
+      "zb57-2 "
+    ],
+    "controls": [
+      "zb57-1 "
+    ],
+    "desc": "corpusSha256：先见为准（同名路径取首次出现的内容指纹）"
+  },
+  {
+    "id": "lxA-L06 buildBaseline 丢掉 skipped",
+    "file": "src/host-core/repoWiki.ts",
+    "find": "  return { ...(gitHead ? { gitHead } : {}), estimated: gitHead == null, files, ...(skipped.length > 0 ? { skipped: [...skipped].sort() } : {}) }",
+    "replace": "  return { ...(gitHead ? { gitHead } : {}), estimated: gitHead == null, files }",
+    "count": 1,
+    "specs": [
+      "zb58-lx2-change-map.spec.ts"
+    ],
+    "pattern": "zb58-12 |zb58-1 ",
+    "targets": [
+      "zb58-12 "
+    ],
+    "controls": [
+      "zb58-1 "
+    ],
+    "desc": "buildBaseline：skipped 排序落基线（无则键缺席）"
+  },
+  {
+    "id": "lxA-C01 gitReadOnlyArgs 去 --no-optional-locks",
+    "file": "src/host-core/repoWikiChangeMap.ts",
+    "find": "  return ['--no-optional-locks', ...args]",
+    "replace": "  return [...args]",
+    "count": 1,
+    "specs": [
+      "zb58-lx2-change-map.spec.ts"
+    ],
+    "pattern": "zb58-3 |zb58-1 ",
+    "targets": [
+      "zb58-3 "
+    ],
+    "controls": [
+      "zb58-1 "
+    ],
+    "desc": "gitReadOnlyArgs：只读 git 调用一律带 --no-optional-locks"
+  },
+  {
+    "id": "lxA-C02 isSafeRelPath 放行 .. 段",
+    "file": "src/host-core/repoWikiChangeMap.ts",
+    "find": "  return rel.split('/').every((seg) => seg !== '' && seg !== '.' && seg !== '..')",
+    "replace": "  return rel.split('/').every((seg) => seg !== '' && seg !== '.')",
+    "count": 1,
+    "specs": [
+      "zb58-lx2-change-map.spec.ts"
+    ],
+    "pattern": "zb58-1 |zb58-2 ",
+    "targets": [
+      "zb58-1 "
+    ],
+    "controls": [
+      "zb58-2 "
+    ],
+    "desc": "isSafeRelPath：空段 / . / .. 一律不安全"
+  },
+  {
+    "id": "lxA-C03 toWorkspaceRel 不剥前缀",
+    "file": "src/host-core/repoWikiChangeMap.ts",
+    "find": "    rel = rel.slice(prefix.length)",
+    "replace": "    rel = rel",
+    "count": 1,
+    "specs": [
+      "zb58-lx2-change-map.spec.ts"
+    ],
+    "pattern": "zb58-1 |zb58-2 ",
+    "targets": [
+      "zb58-1 "
+    ],
+    "controls": [
+      "zb58-2 "
+    ],
+    "desc": "toWorkspaceRel：仓库子目录场景剥掉 prefix 取工作区相对路径"
+  },
+  {
+    "id": "lxA-C04 parseNameStatusZ 步长错位（i += 1）",
+    "file": "src/host-core/repoWikiChangeMap.ts",
+    "find": "  for (let i = 0; i + 1 < tok.length; i += 2) {",
+    "replace": "  for (let i = 0; i + 1 < tok.length; i += 1) {",
+    "count": 1,
+    "specs": [
+      "zb58-lx2-change-map.spec.ts"
+    ],
+    "pattern": "zb58-1 |zb58-2 ",
+    "targets": [
+      "zb58-1 "
+    ],
+    "controls": [
+      "zb58-2 "
+    ],
+    "desc": "parseNameStatusZ：status\\0path\\0 双 token 步长为 2"
+  },
+  {
+    "id": "lxA-C05 parsePorcelainZ 畸形 token 长度阈降至 2",
+    "file": "src/host-core/repoWikiChangeMap.ts",
+    "find": "    if (t.length < 4) continue // 空 token 或畸形（最短 = \"XY p\"）",
+    "replace": "    if (t.length < 2) continue // 空 token 或畸形（最短 = \"XY p\"）",
+    "count": 1,
+    "specs": [
+      "zb58-lx2-change-map.spec.ts"
+    ],
+    "pattern": "zb58-1 |zb58-2 ",
+    "targets": [
+      "zb58-1 "
+    ],
+    "controls": [
+      "zb58-2 "
+    ],
+    "desc": "parsePorcelainZ：长度不足 4 的畸形 token 丢弃"
+  },
+  {
+    "id": "lxA-C06 parsePorcelainZ 改名分支不认 X=R",
+    "file": "src/host-core/repoWikiChangeMap.ts",
+    "find": "    if (xy[0] === 'R' || xy[0] === 'C' || xy[1] === 'R' || xy[1] === 'C') {",
+    "replace": "    if (xy[0] === 'C' || xy[1] === 'R' || xy[1] === 'C') {",
+    "count": 1,
+    "specs": [
+      "zb58-lx2-change-map.spec.ts"
+    ],
+    "pattern": "zb58-1 |zb58-2 ",
+    "targets": [
+      "zb58-1 "
+    ],
+    "controls": [
+      "zb58-2 "
+    ],
+    "desc": "parsePorcelainZ：R/C 在 XY 任一列都要吞掉原名 token"
+  },
+  {
+    "id": "lxA-C07 classifyDiffStatus 把 D 当 changed",
+    "file": "src/host-core/repoWikiChangeMap.ts",
+    "find": "  if (status === 'D') return 'deleted'",
+    "replace": "  if (status === 'D') return 'changed'",
+    "count": 1,
+    "specs": [
+      "zb58-lx2-change-map.spec.ts"
+    ],
+    "pattern": "zb58-3 |zb58-1 ",
+    "targets": [
+      "zb58-3 "
+    ],
+    "controls": [
+      "zb58-1 "
+    ],
+    "desc": "classifyDiffStatus：D → deleted 分列"
+  },
+  {
+    "id": "lxA-C08 classifyPorcelain 把 ?? 当 changed",
+    "file": "src/host-core/repoWikiChangeMap.ts",
+    "find": "  if (xy === '??') return 'added' // 未跟踪",
+    "replace": "  if (xy === '??') return 'changed' // 未跟踪",
+    "count": 1,
+    "specs": [
+      "zb58-lx2-change-map.spec.ts"
+    ],
+    "pattern": "zb58-4 |zb58-2 ",
+    "targets": [
+      "zb58-4 "
+    ],
+    "controls": [
+      "zb58-2 "
+    ],
+    "desc": "classifyPorcelain：未跟踪 = 新增"
+  },
+  {
+    "id": "lxA-C09 classifyPorcelain 只看 X 列不看 Y 列 D",
+    "file": "src/host-core/repoWikiChangeMap.ts",
+    "find": "  if (xy[0] === 'D' || xy[1] === 'D') return 'deleted'",
+    "replace": "  if (xy[0] === 'D') return 'deleted'",
+    "count": 1,
+    "specs": [
+      "zb58-lx2-change-map.spec.ts"
+    ],
+    "pattern": "zb58-3 |zb58-1 ",
+    "targets": [
+      "zb58-3 "
+    ],
+    "controls": [
+      "zb58-1 "
+    ],
+    "desc": "classifyPorcelain：工作区删除（ D）也是删除"
+  },
+  {
+    "id": "lxA-C10 expandUntrackedDir 上限边界从 >= 改 >",
+    "file": "src/host-core/repoWikiChangeMap.ts",
+    "find": "      if (files.length >= UNTRACKED_EXPAND_CAP) {",
+    "replace": "      if (files.length > UNTRACKED_EXPAND_CAP) {",
+    "count": 1,
+    "specs": [
+      "zb58-lx2-change-map.spec.ts"
+    ],
+    "pattern": "zb58-6 |zb58-4 ",
+    "targets": [
+      "zb58-6 "
+    ],
+    "controls": [
+      "zb58-4 "
+    ],
+    "desc": "expandUntrackedDir：到上限即截断（含第 500 条）"
+  },
+  {
+    "id": "lxA-C11 readGitChangeCandidates HEAD 相同也跑 diff",
+    "file": "src/host-core/repoWikiChangeMap.ts",
+    "find": "    if (baseCommit && currentHead && baseCommit !== currentHead) {",
+    "replace": "    if (baseCommit && currentHead) {",
+    "count": 1,
+    "specs": [
+      "zb58-lx2-change-map.spec.ts"
+    ],
+    "pattern": "zb58-3 |zb58-1 ",
+    "targets": [
+      "zb58-3 "
+    ],
+    "controls": [
+      "zb58-1 "
+    ],
+    "desc": "readGitChangeCandidates：HEAD 未动 = 跳过 diff，直接 porcelain"
+  },
+  {
+    "id": "lxA-C12 改名旧路径不记删除",
+    "file": "src/host-core/repoWikiChangeMap.ts",
+    "find": "      if (r.orig != null) put('deleted', r.orig) // 改名：旧路径按删除、新路径按其状态（不在基线 = 新增）",
+    "replace": "      if (r.orig != null) void r.orig // 改名：旧路径按删除、新路径按其状态（不在基线 = 新增）",
+    "count": 1,
+    "specs": [
+      "zb58-lx2-change-map.spec.ts"
+    ],
+    "pattern": "zb58-3 |zb58-1 ",
+    "targets": [
+      "zb58-3 "
+    ],
+    "controls": [
+      "zb58-1 "
+    ],
+    "desc": "读改名记录：旧路径按删除分列"
+  },
+  {
+    "id": "lxA-C13 未跟踪目录不展开",
+    "file": "src/host-core/repoWikiChangeMap.ts",
+    "find": "      if (kind === 'added' && r.xy === '??' && r.path.endsWith('/')) {",
+    "replace": "      if (kind === 'added' && r.xy === '??' && r.path.endsWith('//')) {",
+    "count": 1,
+    "specs": [
+      "zb58-lx2-change-map.spec.ts"
+    ],
+    "pattern": "zb58-6 |zb58-4 ",
+    "targets": [
+      "zb58-6 "
+    ],
+    "controls": [
+      "zb58-4 "
+    ],
+    "desc": "未跟踪目录（?? dir/）须展开为文件清单（展开截断 / scan 面补不齐时仍靠它出全量）"
+  },
+  {
+    "id": "lxA-C14 expandUntrackedDir 不排 node_modules 等目录",
+    "file": "src/host-core/repoWikiChangeMap.ts",
+    "find": "        if (!isExcludedRelPath(childRel)) walk(join(abs, e.name), childRel)",
+    "replace": "        walk(join(abs, e.name), childRel)",
+    "count": 1,
+    "specs": [
+      "zb58-lx2-change-map.spec.ts"
+    ],
+    "pattern": "zb58-4 |zb58-1 ",
+    "targets": [
+      "zb58-4 "
+    ],
+    "controls": [
+      "zb58-1 "
+    ],
+    "desc": "expandUntrackedDir：排除目录剪枝（node_modules / dist / .git 等）"
+  },
+  {
+    "id": "lxA-C15 无来源清单页数不累加",
+    "file": "src/host-core/repoWikiChangeMap.ts",
+    "find": "      missingPageSourceCount++",
+    "replace": "      void 0",
+    "count": 1,
+    "specs": [
+      "zb58-lx2-change-map.spec.ts"
+    ],
+    "pattern": "zb58-2 |zb58-1 ",
+    "targets": [
+      "zb58-2 "
+    ],
+    "controls": [
+      "zb58-1 "
+    ],
+    "desc": "mapChangesToPages：missingPageSourceCount 如实计数"
+  },
+  {
+    "id": "lxA-C16 contentConfirmed 从 every 改 some",
+    "file": "src/host-core/repoWikiChangeMap.ts",
+    "find": "      contentConfirmed: changedSources.length > 0 && changedSources.every((f) => confirmed?.has(f) === true),",
+    "replace": "      contentConfirmed: changedSources.length > 0 && changedSources.some((f) => confirmed?.has(f) === true),",
+    "count": 1,
+    "specs": [
+      "zb58-lx2-change-map.spec.ts"
+    ],
+    "pattern": "zb58-2 |zb58-1 ",
+    "targets": [
+      "zb58-2 "
+    ],
+    "controls": [
+      "zb58-1 "
+    ],
+    "desc": "contentConfirmed：页内全部变化来源经内容确认才算确认"
+  },
+  {
+    "id": "lxA-C17 无来源清单时 unmappedFiles 不再置空",
+    "file": "src/host-core/repoWikiChangeMap.ts",
+    "find": "    unmappedFiles: missingPageSources ? [] : all.filter((f) => !claimed.has(f)),",
+    "replace": "    unmappedFiles: all.filter((f) => !claimed.has(f)),",
+    "count": 1,
+    "specs": [
+      "zb58-lx2-change-map.spec.ts"
+    ],
+    "pattern": "zb58-2 |zb58-1 ",
+    "targets": [
+      "zb58-2 "
+    ],
+    "controls": [
+      "zb58-1 "
+    ],
+    "desc": "mapChangesToPages：存量 manifest 无来源清单时不伪造页级映射 / 缺口清单"
+  },
+  {
+    "id": "lxA-C18 computeWikiStale 忽略 baseline.skipped",
+    "file": "src/host-core/repoWikiChangeMap.ts",
+    "find": "  const skipped = new Set(baseline.skipped ?? [])",
+    "replace": "  const skipped = new Set<string>()",
+    "count": 1,
+    "specs": [
+      "zb58-lx2-change-map.spec.ts"
+    ],
+    "pattern": "zb58-12 |zb58-14 |zb58-1 ",
+    "targets": [
+      "zb58-12 ",
+      "zb58-14 "
+    ],
+    "controls": [
+      "zb58-1 "
+    ],
+    "desc": "computeWikiStale：生成时未入语料的文件（skipped）不算新增"
+  },
+  {
+    "id": "lxA-C19 known 判定不含 skipped",
+    "file": "src/host-core/repoWikiChangeMap.ts",
+    "find": "  const known = (f: string): boolean => baselineFiles.has(f) || skipped.has(f)",
+    "replace": "  const known = (f: string): boolean => baselineFiles.has(f)",
+    "count": 1,
+    "specs": [
+      "zb58-lx2-change-map.spec.ts"
+    ],
+    "pattern": "zb58-12 |zb58-1 ",
+    "targets": [
+      "zb58-12 "
+    ],
+    "controls": [
+      "zb58-1 "
+    ],
+    "desc": "known = 基线键 ∪ skipped（两侧路径同口径）"
+  },
+  {
+    "id": "lxA-C20 git 来源标签写成 stat-fallback",
+    "file": "src/host-core/repoWikiChangeMap.ts",
+    "find": "    source = 'git-diff'",
+    "replace": "    source = 'stat-fallback'",
+    "count": 1,
+    "specs": [
+      "zb58-lx2-change-map.spec.ts"
+    ],
+    "pattern": "zb58-4 |zb58-1 ",
+    "targets": [
+      "zb58-4 "
+    ],
+    "controls": [
+      "zb58-1 "
+    ],
+    "desc": "真实 git 变更集来源标 git-diff"
+  },
+  {
+    "id": "lxA-C21 fallback 标记恒 false",
+    "file": "src/host-core/repoWikiChangeMap.ts",
+    "find": "    fallback = baseline.gitHead != null",
+    "replace": "    fallback = false",
+    "count": 1,
+    "specs": [
+      "zb58-lx2-change-map.spec.ts"
+    ],
+    "pattern": "zb58-7 |zb58-1 ",
+    "targets": [
+      "zb58-7 "
+    ],
+    "controls": [
+      "zb58-1 "
+    ],
+    "desc": "git 不可得但基线有 gitHead → 回退 stats 口径并标 fallback"
+  },
+  {
+    "id": "lxA-C22 detail.fallback 键不下发",
+    "file": "src/host-core/repoWikiChangeMap.ts",
+    "find": "    ...(fallback ? { fallback: true as const } : {}),",
+    "replace": "    ...(false ? { fallback: true as const } : {}),",
+    "count": 1,
+    "specs": [
+      "zb58-lx2-change-map.spec.ts"
+    ],
+    "pattern": "zb58-7 |zb58-1 ",
+    "targets": [
+      "zb58-7 "
+    ],
+    "controls": [
+      "zb58-1 "
+    ],
+    "desc": "detail.fallback 仅在回退时下发"
+  },
+  {
+    "id": "lxA-C23 sha256 确认比较取反",
+    "file": "src/host-core/repoWikiChangeMap.ts",
+    "find": "    if (createHash('sha256').update(content, 'utf8').digest('hex') === gen) {",
+    "replace": "    if (createHash('sha256').update(content, 'utf8').digest('hex') !== gen) {",
+    "count": 1,
+    "specs": [
+      "zb58-lx2-change-map.spec.ts"
+    ],
+    "pattern": "zb58-4 |zb58-1 ",
+    "targets": [
+      "zb58-4 "
+    ],
+    "controls": [
+      "zb58-1 "
+    ],
+    "desc": "内容指纹一致 = touch 澄清（cleared），不一致 = confirmed"
+  },
+  {
+    "id": "lxA-C24 确认字符预算闸门去掉",
+    "file": "src/host-core/repoWikiChangeMap.ts",
+    "find": "    if (size > FS_READ_MAX_BYTES || usedChars + size > CONFIRM_BUDGET_CHARS) continue // 超预算：不做澄清，保留候选判定",
+    "replace": "    if (size > FS_READ_MAX_BYTES) continue // 超预算：不做澄清，保留候选判定",
+    "count": 1,
+    "specs": [
+      "zb58-lx2-change-map.spec.ts"
+    ],
+    "pattern": "zb58-6 |zb58-4 ",
+    "targets": [
+      "zb58-6 "
+    ],
+    "controls": [
+      "zb58-4 "
+    ],
+    "desc": "确认预算（CONFIRM_BUDGET_CHARS）——超预算不做澄清，保留候选判定"
+  },
+  {
+    "id": "lxA-C25 staleFiles 不再限定基线文件",
+    "file": "src/host-core/repoWikiChangeMap.ts",
+    "find": "  const staleFiles = [...new Set([...changed, ...deleted])].filter((f) => baselineFiles.has(f)).sort()",
+    "replace": "  const staleFiles = [...new Set([...changed, ...deleted])].sort()",
+    "count": 1,
+    "specs": [
+      "zb58-lx2-change-map.spec.ts"
+    ],
+    "pattern": "zb58-4 |zb58-5 ",
+    "targets": [
+      "zb58-4 "
+    ],
+    "controls": [
+      "zb58-5 "
+    ],
+    "desc": "stale.files = 基线内变更 ∪ 删除（生成后新增的文件不算滞后）"
+  },
+  {
+    "id": "lxA-C26 stale.estimated 忽略 fallback",
+    "file": "src/host-core/repoWikiChangeMap.ts",
+    "find": "  return { stale: { files: staleFiles, estimated: baseline.estimated || fallback }, detail }",
+    "replace": "  return { stale: { files: staleFiles, estimated: baseline.estimated }, detail }",
+    "count": 1,
+    "specs": [
+      "zb58-lx2-change-map.spec.ts"
+    ],
+    "pattern": "zb58-7 |zb58-5 ",
+    "targets": [
+      "zb58-7 "
+    ],
+    "controls": [
+      "zb58-5 "
+    ],
+    "desc": "回退口径的滞后数 = 估算（estimated 取基线与 fallback 的或）"
+  },
+  {
+    "id": "lxA-C27 scan 面 addedSet 判定不含 skipped",
+    "file": "src/host-core/repoWikiChangeMap.ts",
+    "find": "  const addedSet = new Set(scan.files.filter((f) => !known(f)))",
+    "replace": "  const addedSet = new Set(scan.files.filter((f) => !baselineFiles.has(f)))",
+    "count": 1,
+    "specs": [
+      "zb58-lx2-change-map.spec.ts"
+    ],
+    "pattern": "zb58-12 |zb58-1 ",
+    "targets": [
+      "zb58-12 "
+    ],
+    "controls": [
+      "zb58-1 "
+    ],
+    "desc": "scan 面新增 = 不在 known（基线键 ∪ skipped）"
+  },
+  {
+    "id": "lxA-C28 git 面 added 不过滤 known",
+    "file": "src/host-core/repoWikiChangeMap.ts",
+    "find": "    for (const f of fromGit.added) if (!known(f)) addedSet.add(f)",
+    "replace": "    for (const f of fromGit.added) addedSet.add(f)",
+    "count": 1,
+    "specs": [
+      "zb58-lx2-change-map.spec.ts"
+    ],
+    "pattern": "zb58-12 |zb58-1 ",
+    "targets": [
+      "zb58-12 "
+    ],
+    "controls": [
+      "zb58-1 "
+    ],
+    "desc": "git 报 A/?? 但生成时已在盘（基线键 / skipped）→ 不算新增"
+  },
+  {
+    "id": "lxA-R01 buildReviseEvent 无 before 时 op 写 regenerate",
+    "file": "src/host-core/repoWikiRevise.ts",
+    "find": "  if (input.before == null) return { type: REVISE_TYPE, runId: input.runId, pageId: input.pageId, op: 'initial', after: input.after, afterSha256 }",
+    "replace": "  if (input.before == null) return { type: REVISE_TYPE, runId: input.runId, pageId: input.pageId, op: 'regenerate', after: input.after, afterSha256 }",
+    "count": 1,
+    "specs": [
+      "zb59-lx3-revise-rollback.spec.ts"
+    ],
+    "pattern": "zb59-5 |zb59-6 ",
+    "targets": [
+      "zb59-5 "
+    ],
+    "controls": [
+      "zb59-6 "
+    ],
+    "desc": "buildReviseEvent：首次生成（无 before）= initial"
+  },
+  {
+    "id": "lxA-R02 buildReviseEvent beforeSha256 用 after 原文",
+    "file": "src/host-core/repoWikiRevise.ts",
+    "find": "    beforeSha256: sha256Text(input.before),",
+    "replace": "    beforeSha256: sha256Text(input.after),",
+    "count": 1,
+    "specs": [
+      "zb59-lx3-revise-rollback.spec.ts"
+    ],
+    "pattern": "zb59-5 |zb59-6 ",
+    "targets": [
+      "zb59-5 "
+    ],
+    "controls": [
+      "zb59-6 "
+    ],
+    "desc": "buildReviseEvent：beforeSha256 取 before 原文"
+  },
+  {
+    "id": "lxA-R03 reviseHistoryOf 不筛 kind=system",
+    "file": "src/host-core/repoWikiRevise.ts",
+    "find": "    if (e.kind !== 'system' || e.payload == null || typeof e.payload !== 'object') continue",
+    "replace": "    if (e.payload == null || typeof e.payload !== 'object') continue",
+    "count": 1,
+    "specs": [
+      "zb59-lx3-revise-rollback.spec.ts"
+    ],
+    "pattern": "zb59-5 |zb59-6 ",
+    "targets": [
+      "zb59-5 "
+    ],
+    "controls": [
+      "zb59-6 "
+    ],
+    "desc": "reviseHistoryOf：只认 system 事件"
+  },
+  {
+    "id": "lxA-R04 reviseHistoryOf 不筛 pageId",
+    "file": "src/host-core/repoWikiRevise.ts",
+    "find": "    if (p['type'] !== REVISE_TYPE || p['pageId'] !== pageId) continue",
+    "replace": "    if (p['type'] !== REVISE_TYPE) continue",
+    "count": 1,
+    "specs": [
+      "zb59-lx3-revise-rollback.spec.ts"
+    ],
+    "pattern": "zb59-5 |zb59-6 ",
+    "targets": [
+      "zb59-5 "
+    ],
+    "controls": [
+      "zb59-6 "
+    ],
+    "desc": "reviseHistoryOf：按 pageId 分链"
+  },
+  {
+    "id": "lxA-R05 reviseHistoryOf 不筛 op 白名单（放行未知 op）",
+    "file": "src/host-core/repoWikiRevise.ts",
+    "find": "    if (op !== 'initial' && op !== 'regenerate' && op !== 'rollback') continue",
+    "replace": "    if (op !== 'initial' && op !== 'regenerate') continue",
+    "count": 1,
+    "specs": [
+      "zb59-lx3-revise-rollback.spec.ts"
+    ],
+    "pattern": "zb59-5 |zb59-6 ",
+    "targets": [
+      "zb59-5 "
+    ],
+    "controls": [
+      "zb59-6 "
+    ],
+    "desc": "reviseHistoryOf：未知 op 的畸形记录跳过"
+  },
+  {
+    "id": "lxA-R06 reviseHistoryOf 不按 seq 升序",
+    "file": "src/host-core/repoWikiRevise.ts",
+    "find": "  return out.sort((a, b) => a.seq - b.seq)",
+    "replace": "  return out",
+    "count": 1,
+    "specs": [
+      "zb59-lx3-revise-rollback.spec.ts"
+    ],
+    "pattern": "zb59-5 |zb59-6 ",
+    "targets": [
+      "zb59-5 "
+    ],
+    "controls": [
+      "zb59-6 "
+    ],
+    "desc": "reviseHistoryOf：链上乱序记录按 seq 升序"
+  },
+  {
+    "id": "lxA-R07 reviseHistoryOf 采信链上 beforeSha256",
+    "file": "src/host-core/repoWikiRevise.ts",
+    "find": "      ...(before !== undefined ? { before, beforeSha256: sha256Text(before) } : {}),",
+    "replace": "      ...(before !== undefined ? { before, beforeSha256: typeof p['beforeSha256'] === 'string' ? p['beforeSha256'] : sha256Text(before) } : {}),",
+    "count": 1,
+    "specs": [
+      "zb59-lx3-revise-rollback.spec.ts"
+    ],
+    "pattern": "zb59-5 |zb59-6 ",
+    "targets": [
+      "zb59-5 "
+    ],
+    "controls": [
+      "zb59-6 "
+    ],
+    "desc": "beforeSha256 由 before 原文重算（不信任链上散列字段）"
+  },
+  {
+    "id": "lxA-R08 historyRowsOf 丢 beforeSha256 列",
+    "file": "src/host-core/repoWikiRevise.ts",
+    "find": "    ...(r.before !== undefined ? { beforeChars: r.before.length, beforeSha256: r.beforeSha256 } : {}),",
+    "replace": "    ...(r.before !== undefined ? { beforeChars: r.before.length } : {}),",
+    "count": 1,
+    "specs": [
+      "zb59-lx3-revise-rollback.spec.ts"
+    ],
+    "pattern": "zb59-5 |zb59-6 ",
+    "targets": [
+      "zb59-5 "
+    ],
+    "controls": [
+      "zb59-6 "
+    ],
+    "desc": "historyRowsOf：有 before 的行带 beforeChars + beforeSha256"
+  },
+  {
+    "id": "lxA-R09 pageTitleOf 认 ## 二级标题",
+    "file": "src/host-core/repoWikiRevise.ts",
+    "find": "    if (line.startsWith('# ')) {",
+    "replace": "    if (line.startsWith('#')) {",
+    "count": 1,
+    "specs": [
+      "zb59-lx3-revise-rollback.spec.ts"
+    ],
+    "pattern": "zb59-5 |zb59-6 ",
+    "targets": [
+      "zb59-5 "
+    ],
+    "controls": [
+      "zb59-6 "
+    ],
+    "desc": "pageTitleOf：只认一级标题（'# '）"
+  },
+  {
+    "id": "lxA-R10 pageTitleOf 标题不 trim",
+    "file": "src/host-core/repoWikiRevise.ts",
+    "find": "      const t = line.slice(2).trim()",
+    "replace": "      const t = line.slice(2)",
+    "count": 1,
+    "specs": [
+      "zb59-lx3-revise-rollback.spec.ts"
+    ],
+    "pattern": "zb59-5 |zb59-6 ",
+    "targets": [
+      "zb59-5 "
+    ],
+    "controls": [
+      "zb59-6 "
+    ],
+    "desc": "pageTitleOf：标题去空白后 ≤60 字符"
+  },
+  {
+    "id": "lxA-R11 diskIsRecorded 不认 before 留底态",
+    "file": "src/host-core/repoWikiRevise.ts",
+    "find": "  return currentSha256 === last.afterSha256 || currentSha256 === last.beforeSha256",
+    "replace": "  return currentSha256 === last.afterSha256",
+    "count": 1,
+    "specs": [
+      "zb59-lx3-revise-rollback.spec.ts"
+    ],
+    "pattern": "zb59-5 |zb59-6 ",
+    "targets": [
+      "zb59-5 "
+    ],
+    "controls": [
+      "zb59-6 "
+    ],
+    "desc": "diskIsRecorded：盘页 = 最近修订的 after 或 before 都算留底态"
+  },
+  {
+    "id": "lxA-R12 planRollback 允许回滚初版",
+    "file": "src/host-core/repoWikiRevise.ts",
+    "find": "  if (target.before === undefined) {",
+    "replace": "  if (target.before === null) {",
+    "count": 1,
+    "specs": [
+      "zb59-lx3-revise-rollback.spec.ts"
+    ],
+    "pattern": "zb59-5 |zb59-6 ",
+    "targets": [
+      "zb59-5 "
+    ],
+    "controls": [
+      "zb59-6 "
+    ],
+    "desc": "planRollback：初版（无 before）不可回滚"
+  },
+  {
+    "id": "lxA-R13 planRollback 外部改动闸门取反",
+    "file": "src/host-core/repoWikiRevise.ts",
+    "find": "  if (!diskIsRecorded(revisions, curSha)) {",
+    "replace": "  if (diskIsRecorded(revisions, curSha)) {",
+    "count": 1,
+    "specs": [
+      "zb59-lx3-revise-rollback.spec.ts"
+    ],
+    "pattern": "zb59-5 |zb59-6 ",
+    "targets": [
+      "zb59-5 "
+    ],
+    "controls": [
+      "zb59-6 "
+    ],
+    "desc": "planRollback：盘页不在留底态（外部改过）拒绝回滚"
+  },
+  {
+    "id": "lxA-R14 planRollback noop 恒 false",
+    "file": "src/host-core/repoWikiRevise.ts",
+    "find": "  if (curSha === target.beforeSha256) return { ok: true, target, targetMd: target.before, noop: true }",
+    "replace": "  if (curSha === target.beforeSha256) return { ok: true, target, targetMd: target.before, noop: false }",
+    "count": 1,
+    "specs": [
+      "zb59-lx3-revise-rollback.spec.ts"
+    ],
+    "pattern": "zb59-5 |zb59-6 ",
+    "targets": [
+      "zb59-5 "
+    ],
+    "controls": [
+      "zb59-6 "
+    ],
+    "desc": "planRollback：已是目标版本 = noop"
+  },
+  {
+    "id": "lxA-R15 pageEntryAfterRollback 快照标题不还原",
+    "file": "src/host-core/repoWikiRevise.ts",
+    "find": "      title: snapshot.title,",
+    "replace": "      title: current.title,",
+    "count": 1,
+    "specs": [
+      "zb59-lx3-revise-rollback.spec.ts"
+    ],
+    "pattern": "zb59-5 |zb59-6 ",
+    "targets": [
+      "zb59-5 "
+    ],
+    "controls": [
+      "zb59-6 "
+    ],
+    "desc": "pageEntryAfterRollback：有快照 → 标题 / 字数 / 血缘同版本还原"
+  },
+  {
+    "id": "lxA-R16 pageEntryAfterRollback 快照来源 sha256 清空",
+    "file": "src/host-core/repoWikiRevise.ts",
+    "find": "      ...(snapshot.sources ? { sources: snapshot.sources.map((s) => ({ id: s.id, path: s.path, sha256: s.sha256 })) } : {}),",
+    "replace": "      ...(snapshot.sources ? { sources: snapshot.sources.map((s) => ({ id: s.id, path: s.path, sha256: '' })) } : {}),",
+    "count": 1,
+    "specs": [
+      "zb59-lx3-revise-rollback.spec.ts"
+    ],
+    "pattern": "zb59-5 |zb59-6 ",
+    "targets": [
+      "zb59-5 "
+    ],
+    "controls": [
+      "zb59-6 "
+    ],
+    "desc": "pageEntryAfterRollback：sources 原样还回（含 sha256）"
+  },
+  {
+    "id": "lxA-R17 pageEntryAfterRollback 无快照时沿用现标题",
+    "file": "src/host-core/repoWikiRevise.ts",
+    "find": "  return { id: current.id, title: pageTitleOf(targetMd) ?? current.title, chars: targetMd.length }",
+    "replace": "  return { id: current.id, title: current.title, chars: targetMd.length }",
+    "count": 1,
+    "specs": [
+      "zb59-lx3-revise-rollback.spec.ts"
+    ],
+    "pattern": "zb59-5 |zb59-6 ",
+    "targets": [
+      "zb59-5 "
+    ],
+    "controls": [
+      "zb59-6 "
+    ],
+    "desc": "pageEntryAfterRollback：无快照 → 标题取正文首个一级标题，血缘键缺席"
+  },
+  {
+    "id": "lxA-R18 snapshotOfPage 空 files 数组不落键",
+    "file": "src/host-core/repoWikiRevise.ts",
+    "find": "    ...(page.files ? { files: [...page.files] } : {}),",
+    "replace": "    ...(page.files && page.files.length > 0 ? { files: [...page.files] } : {}),",
+    "count": 1,
+    "specs": [
+      "zb59-lx3-revise-rollback.spec.ts"
+    ],
+    "pattern": "zb59-5 |zb59-6 ",
+    "targets": [
+      "zb59-5 "
+    ],
+    "controls": [
+      "zb59-6 "
+    ],
+    "desc": "snapshotOfPage：键在即保留（files: [] 照落，不带 undefined 键）"
+  },
+  {
+    "id": "lxA-R19 snapshotOfPage 空串 focus 不落键",
+    "file": "src/host-core/repoWikiRevise.ts",
+    "find": "    ...(page.focus !== undefined ? { focus: page.focus } : {}),",
+    "replace": "    ...(page.focus ? { focus: page.focus } : {}),",
+    "count": 1,
+    "specs": [
+      "zb59-lx3-revise-rollback.spec.ts"
+    ],
+    "pattern": "zb59-5 |zb59-6 ",
+    "targets": [
+      "zb59-5 "
+    ],
+    "controls": [
+      "zb59-6 "
+    ],
+    "desc": "snapshotOfPage：focus 空串照落（键在与否有语义）"
+  },
+  {
+    "id": "lxA-E01 validRecallKeysOf 长度阈值 >= 变 >",
+    "file": "src/host-core/memoryRecall\u0045val.ts",
+    "find": "    (k): k is string => typeof k === 'string' && k.length >= MIN_RECALL_KEY_CHARS,",
+    "replace": "    (k): k is string => typeof k === 'string' && k.length > MIN_RECALL_KEY_CHARS,",
+    "count": 1,
+    "specs": [
+      "zb60-lx6-recall-eval.spec.ts"
+    ],
+    "pattern": "zb60-3 |zb60-5 ",
+    "targets": [
+      "zb60-3 "
+    ],
+    "controls": [
+      "zb60-5 "
+    ],
+    "desc": "validRecallKeysOf：键长下限含等号（>= 2，镜像内核）"
+  },
+  {
+    "id": "lxA-E02 validRecallKeysOf 不去重",
+    "file": "src/host-core/memoryRecall\u0045val.ts",
+    "find": "  return [...new Set([...(entry.tags ?? []), ...(entry.keywords ?? [])])].filter(",
+    "replace": "  return [...[...(entry.tags ?? []), ...(entry.keywords ?? [])]].filter(",
+    "count": 1,
+    "specs": [
+      "zb60-lx6-recall-eval.spec.ts"
+    ],
+    "pattern": "zb60-3 |zb60-5 ",
+    "targets": [
+      "zb60-3 "
+    ],
+    "controls": [
+      "zb60-5 "
+    ],
+    "desc": "validRecallKeysOf：tags ∪ keywords 去重"
+  },
+  {
+    "id": "lxA-E03 validRecallKeysOf 只认 tags 丢掉 keywords",
+    "file": "src/host-core/memoryRecall\u0045val.ts",
+    "find": "  return [...new Set([...(entry.tags ?? []), ...(entry.keywords ?? [])])].filter(",
+    "replace": "  return [...new Set([...(entry.tags ?? [])])].filter(",
+    "count": 1,
+    "specs": [
+      "zb60-lx6-recall-eval.spec.ts"
+    ],
+    "pattern": "zb60-3 |zb60-5 ",
+    "targets": [
+      "zb60-3 "
+    ],
+    "controls": [
+      "zb60-5 "
+    ],
+    "desc": "有效键 = tags ∪ keywords（缺一不可）"
+  },
+  {
+    "id": "lxA-E04 gtCoverable 不要求条目有有效键",
+    "file": "src/host-core/memoryRecall\u0045val.ts",
+    "find": "    if (entry === undefined || !entry.text.trim() || validRecallKeysOf(entry).length === 0) return false",
+    "replace": "    if (entry === undefined || !entry.text.trim()) return false",
+    "count": 1,
+    "specs": [
+      "zb60-lx6-recall-eval.spec.ts"
+    ],
+    "pattern": "zb60-1 |zb60-5 ",
+    "targets": [
+      "zb60-1 "
+    ],
+    "controls": [
+      "zb60-5 "
+    ],
+    "desc": "gtCoverable：GT 含缺库 / 无有效键条目 → 整案 uncoverable"
+  },
+  {
+    "id": "lxA-E05 tp 计数错用 gt.size",
+    "file": "src/host-core/memoryRecall\u0045val.ts",
+    "find": "    const tp = [...gt].filter((id) => hitIds.has(id)).length",
+    "replace": "    const tp = [...gt].length",
+    "count": 1,
+    "specs": [
+      "zb60-lx6-recall-eval.spec.ts"
+    ],
+    "pattern": "zb60-1 |zb60-5 ",
+    "targets": [
+      "zb60-1 "
+    ],
+    "controls": [
+      "zb60-5 "
+    ],
+    "desc": "tp = GT 中被召回的条数"
+  },
+  {
+    "id": "lxA-E06 fp 计数取反（只数 GT 内命中）",
+    "file": "src/host-core/memoryRecall\u0045val.ts",
+    "find": "    const fp = [...hitIds].filter((id) => !gt.has(id)).length",
+    "replace": "    const fp = [...hitIds].filter((id) => gt.has(id)).length",
+    "count": 1,
+    "specs": [
+      "zb60-lx6-recall-eval.spec.ts"
+    ],
+    "pattern": "zb60-1 |zb60-5 ",
+    "targets": [
+      "zb60-1 "
+    ],
+    "controls": [
+      "zb60-5 "
+    ],
+    "desc": "fp = 命中中不属于 GT 的条数（负例误召）"
+  },
+  {
+    "id": "lxA-E07 fn 错算成 gt.size",
+    "file": "src/host-core/memoryRecall\u0045val.ts",
+    "find": "    const fn = gt.size - tp",
+    "replace": "    const fn = gt.size",
+    "count": 1,
+    "specs": [
+      "zb60-lx6-recall-eval.spec.ts"
+    ],
+    "pattern": "zb60-1 |zb60-5 ",
+    "targets": [
+      "zb60-1 "
+    ],
+    "controls": [
+      "zb60-5 "
+    ],
+    "desc": "fn = gt.size - tp"
+  },
+  {
+    "id": "lxA-E08 负例分支条件取反",
+    "file": "src/host-core/memoryRecall\u0045val.ts",
+    "find": "    if (gt.size === 0) {",
+    "replace": "    if (gt.size > 0) {",
+    "count": 1,
+    "specs": [
+      "zb60-lx6-recall-eval.spec.ts"
+    ],
+    "pattern": "zb60-1 |zb60-5 ",
+    "targets": [
+      "zb60-1 "
+    ],
+    "controls": [
+      "zb60-5 "
+    ],
+    "desc": "gtIds 为空 = 负例（只记 fp，不进 coverable / uncoverable）"
+  },
+  {
+    "id": "lxA-E09 coverable / uncoverable 分组对调",
+    "file": "src/host-core/memoryRecall\u0045val.ts",
+    "find": "      addInto(gtCoverable(gt, byId) ? coverable : uncoverable, 1, tp, fp, fn)",
+    "replace": "      addInto(gtCoverable(gt, byId) ? uncoverable : coverable, 1, tp, fp, fn)",
+    "count": 1,
+    "specs": [
+      "zb60-lx6-recall-eval.spec.ts"
+    ],
+    "pattern": "zb60-1 |zb60-5 ",
+    "targets": [
+      "zb60-1 "
+    ],
+    "controls": [
+      "zb60-5 "
+    ],
+    "desc": "GT 全部可召 → coverable，否则 uncoverable"
+  },
+  {
+    "id": "lxA-E10 失分原因两分支对调",
+    "file": "src/host-core/memoryRecall\u0045val.ts",
+    "find": "        entry === undefined ? 'not-in-store' : validRecallKeysOf(entry).length === 0 ? 'no-valid-keys' : 'keys-not-substring-of-query'",
+    "replace": "        entry === undefined ? 'not-in-store' : validRecallKeysOf(entry).length === 0 ? 'keys-not-substring-of-query' : 'no-valid-keys'",
+    "count": 1,
+    "specs": [
+      "zb60-lx6-recall-eval.spec.ts"
+    ],
+    "pattern": "zb60-1 |zb60-3 |zb60-5 ",
+    "targets": [
+      "zb60-1 "
+    ],
+    "controls": [
+      "zb60-5 "
+    ],
+    "desc": "失分三分类：无有效键 = no-valid-keys（不是 keys-not-substring-of-query）"
+  },
+  {
+    "id": "lxA-E11 misses.currentKeys 用过滤后的有效键",
+    "file": "src/host-core/memoryRecall\u0045val.ts",
+    "find": "      misses.push({ caseId: c.id, gtId, reason, query: c.query, currentKeys: entry === undefined ? [] : declaredKeysOf(entry) })",
+    "replace": "      misses.push({ caseId: c.id, gtId, reason, query: c.query, currentKeys: entry === undefined ? [] : validRecallKeysOf(entry) })",
+    "count": 1,
+    "specs": [
+      "zb60-lx6-recall-eval.spec.ts"
+    ],
+    "pattern": "zb60-3 |zb60-1 |zb60-5 ",
+    "targets": [
+      "zb60-3 "
+    ],
+    "controls": [
+      "zb60-5 "
+    ],
+    "desc": "misses.currentKeys：声明键原值不过滤（短键也如实列出）"
+  },
+  {
+    "id": "lxA-E12 prfOf 分母 0 时 precision 返回 0 而非 null",
+    "file": "src/host-core/memoryRecall\u0045val.ts",
+    "find": "    precision: c.tp + c.fp > 0 ? c.tp / (c.tp + c.fp) : null,",
+    "replace": "    precision: c.tp + c.fp > 0 ? c.tp / (c.tp + c.fp) : 0,",
+    "count": 1,
+    "specs": [
+      "zb60-lx6-recall-eval.spec.ts"
+    ],
+    "pattern": "zb60-5 |zb60-7 ",
+    "targets": [
+      "zb60-5 "
+    ],
+    "controls": [
+      "zb60-7 "
+    ],
+    "desc": "prfOf：分母为 0 → null（N/A，不假装达标）"
+  },
+  {
+    "id": "lxA-E13 prfOf recall 分母错用 fp",
+    "file": "src/host-core/memoryRecall\u0045val.ts",
+    "find": "    recall: c.tp + c.fn > 0 ? c.tp / (c.tp + c.fn) : null,",
+    "replace": "    recall: c.tp + c.fn > 0 ? c.tp / (c.tp + c.fp) : null,",
+    "count": 1,
+    "specs": [
+      "zb60-lx6-recall-eval.spec.ts"
+    ],
+    "pattern": "zb60-5 |zb60-7 ",
+    "targets": [
+      "zb60-5 "
+    ],
+    "controls": [
+      "zb60-7 "
+    ],
+    "desc": "prfOf：R 分母 = tp + fn"
+  },
+  {
+    "id": "lxA-E14 prfOf f1 分母丢掉 fn",
+    "file": "src/host-core/memoryRecall\u0045val.ts",
+    "find": "    f1: 2 * c.tp + c.fp + c.fn > 0 ? (2 * c.tp) / (2 * c.tp + c.fp + c.fn) : null,",
+    "replace": "    f1: 2 * c.tp + c.fp + c.fn > 0 ? (2 * c.tp) / (2 * c.tp + c.fp) : null,",
+    "count": 1,
+    "specs": [
+      "zb60-lx6-recall-eval.spec.ts"
+    ],
+    "pattern": "zb60-5 |zb60-7 ",
+    "targets": [
+      "zb60-5 "
+    ],
+    "controls": [
+      "zb60-7 "
+    ],
+    "desc": "prfOf：F1 = 2TP / (2TP + FP + FN)"
+  },
+  {
+    "id": "lxA-E15 阈值门 F1 = N/A 不报失败",
+    "file": "src/host-core/memoryRecall\u0045val.ts",
+    "find": "  if (f1 === null) failures.push(`coverable 组无可判定样例（F1 = N/A）——无法对照阈值 ${threshold.coverableF1}`)",
+    "replace": "  if (f1 === null) void 0",
+    "count": 1,
+    "specs": [
+      "zb60-lx6-recall-eval.spec.ts"
+    ],
+    "pattern": "zb60-5 |zb60-7 ",
+    "targets": [
+      "zb60-5 "
+    ],
+    "controls": [
+      "zb60-7 "
+    ],
+    "desc": "checkRecallThreshold：F1 = N/A → 判不达标（不假装达标）"
+  },
+  {
+    "id": "lxA-E16 阈值门 F1 低于阈值不报失败",
+    "file": "src/host-core/memoryRecall\u0045val.ts",
+    "find": "  else if (f1 < threshold.coverableF1) failures.push(`coverable 组 F1 ${f1.toFixed(4)} < 阈值 ${threshold.coverableF1}`)",
+    "replace": "  else if (f1 < threshold.coverableF1 && false) failures.push(`coverable 组 F1 ${f1.toFixed(4)} < 阈值 ${threshold.coverableF1}`)",
+    "count": 1,
+    "specs": [
+      "zb60-lx6-recall-eval.spec.ts"
+    ],
+    "pattern": "zb60-5 |zb60-7 ",
+    "targets": [
+      "zb60-5 "
+    ],
+    "controls": [
+      "zb60-7 "
+    ],
+    "desc": "checkRecallThreshold：coverable F1 < 阈值 → 报失败"
+  },
+  {
+    "id": "lxA-E17 阈值门 negative 误召超限不报失败",
+    "file": "src/host-core/memoryRecall\u0045val.ts",
+    "find": "  if (threshold.negativeFpMax !== undefined && report.groups.negative.fp > threshold.negativeFpMax) {",
+    "replace": "  if (threshold.negativeFpMax !== undefined && report.groups.negative.fp > threshold.negativeFpMax && false) {",
+    "count": 1,
+    "specs": [
+      "zb60-lx6-recall-eval.spec.ts"
+    ],
+    "pattern": "zb60-5 |zb60-7 ",
+    "targets": [
+      "zb60-5 "
+    ],
+    "controls": [
+      "zb60-7 "
+    ],
+    "desc": "checkRecallThreshold：negative fp > negativeFpMax → 报失败"
+  },
+  {
+    "id": "lxA-E18 onlyKeys 未知键不拒",
+    "file": "src/host-core/memoryRecall\u0045val.ts",
+    "find": "    if (!allowed.includes(k)) throw new Error(`${code}: ${where} 含未知键「${k}」（允许：${allowed.join(' / ')}）`)",
+    "replace": "    if (!allowed.includes(k) && false) throw new Error(`${code}: ${where} 含未知键「${k}」（允许：${allowed.join(' / ')}）`)",
+    "count": 1,
+    "specs": [
+      "zb60-lx6-recall-eval.spec.ts"
+    ],
+    "pattern": "zb60-9 |zb60-7 ",
+    "targets": [
+      "zb60-9 "
+    ],
+    "controls": [
+      "zb60-7 "
+    ],
+    "desc": "onlyKeys：夹具含未知键 → 显式拒绝（fail-visible）"
+  },
+  {
+    "id": "lxA-E19 fixture version 非法不拒",
+    "file": "src/host-core/memoryRecall\u0045val.ts",
+    "find": "  if (raw['version'] !== undefined && raw['version'] !== 1) throw new Error('CAR-E-LX6-FIXTURE: version 须为 1')",
+    "replace": "  if (raw['version'] !== undefined && raw['version'] !== 1 && false) throw new Error('CAR-E-LX6-FIXTURE: version 须为 1')",
+    "count": 1,
+    "specs": [
+      "zb60-lx6-recall-eval.spec.ts"
+    ],
+    "pattern": "zb60-9 |zb60-7 ",
+    "targets": [
+      "zb60-9 "
+    ],
+    "controls": [
+      "zb60-7 "
+    ],
+    "desc": "parseRecallEvalFixture：version 须为 1"
+  },
+  {
+    "id": "lxA-E20 记忆 id 重复不拒",
+    "file": "src/host-core/memoryRecall\u0045val.ts",
+    "find": "    if (memoryIds.has(m['id'])) throw new Error(`CAR-E-LX6-FIXTURE: 记忆 id 重复（${m['id']}）`)",
+    "replace": "    if (memoryIds.has(m['id']) && false) throw new Error(`CAR-E-LX6-FIXTURE: 记忆 id 重复（${m['id']}）`)",
+    "count": 1,
+    "specs": [
+      "zb60-lx6-recall-eval.spec.ts"
+    ],
+    "pattern": "zb60-9 |zb60-7 ",
+    "targets": [
+      "zb60-9 "
+    ],
+    "controls": [
+      "zb60-7 "
+    ],
+    "desc": "parseRecallEvalFixture：记忆 id 重复 → 拒绝"
+  },
+  {
+    "id": "lxA-E21 记忆 type 非法不拒",
+    "file": "src/host-core/memoryRecall\u0045val.ts",
+    "find": "    if (m['type'] !== undefined && !['user', 'feedback', 'project', 'reference'].includes(m['type'] as MemoryType)) {",
+    "replace": "    if (m['type'] !== undefined && !['user', 'feedback', 'project', 'reference'].includes(m['type'] as MemoryType) && false) {",
+    "count": 1,
+    "specs": [
+      "zb60-lx6-recall-eval.spec.ts"
+    ],
+    "pattern": "zb60-9 |zb60-7 ",
+    "targets": [
+      "zb60-9 "
+    ],
+    "controls": [
+      "zb60-7 "
+    ],
+    "desc": "parseRecallEvalFixture：type 仅允许四个枚举值"
+  },
+  {
+    "id": "lxA-E22 用例 id 重复不拒",
+    "file": "src/host-core/memoryRecall\u0045val.ts",
+    "find": "    if (seen.has(c.id)) throw new Error(`CAR-E-LX6-CASE: 用例 id 重复（${c.id}）`)",
+    "replace": "    if (seen.has(c.id) && false) throw new Error(`CAR-E-LX6-CASE: 用例 id 重复（${c.id}）`)",
+    "count": 1,
+    "specs": [
+      "zb60-lx6-recall-eval.spec.ts"
+    ],
+    "pattern": "zb60-9 |zb60-7 ",
+    "targets": [
+      "zb60-9 "
+    ],
+    "controls": [
+      "zb60-7 "
+    ],
+    "desc": "用例 id 重复 → 拒绝（含 evalMemoryRecall 直调）"
+  },
+  {
+    "id": "lxA-E23 gtIds 含重复 id 不拒",
+    "file": "src/host-core/memoryRecall\u0045val.ts",
+    "find": "    if (new Set(gtIds).size !== gtIds.length) throw new Error(`CAR-E-LX6-CASE: ${where}（${c.id}）.gtIds 含重复 id`)",
+    "replace": "    if (new Set(gtIds).size !== gtIds.length && false) throw new Error(`CAR-E-LX6-CASE: ${where}（${c.id}）.gtIds 含重复 id`)",
+    "count": 1,
+    "specs": [
+      "zb60-lx6-recall-eval.spec.ts"
+    ],
+    "pattern": "zb60-9 |zb60-7 ",
+    "targets": [
+      "zb60-9 "
+    ],
+    "controls": [
+      "zb60-7 "
+    ],
+    "desc": "gtIds 含重复 id → 拒绝"
+  },
+  {
+    "id": "lxA-E24 阈值 coverableF1 越界不拒",
+    "file": "src/host-core/memoryRecall\u0045val.ts",
+    "find": "  if (typeof coverableF1 !== 'number' || !Number.isFinite(coverableF1) || coverableF1 < 0 || coverableF1 > 1) {",
+    "replace": "  if (typeof coverableF1 !== 'number' || !Number.isFinite(coverableF1)) {",
+    "count": 1,
+    "specs": [
+      "zb60-lx6-recall-eval.spec.ts"
+    ],
+    "pattern": "zb60-9 |zb60-7 ",
+    "targets": [
+      "zb60-9 "
+    ],
+    "controls": [
+      "zb60-7 "
+    ],
+    "desc": "阈值 coverableF1 须在 [0,1]"
+  },
+  {
+    "id": "lxA-E25 阈值 negativeFpMax 非整数不拒",
+    "file": "src/host-core/memoryRecall\u0045val.ts",
+    "find": "  if (negativeFpMax !== undefined && (typeof negativeFpMax !== 'number' || !Number.isInteger(negativeFpMax) || negativeFpMax < 0)) {",
+    "replace": "  if (negativeFpMax !== undefined && (typeof negativeFpMax !== 'number' || negativeFpMax < 0)) {",
+    "count": 1,
+    "specs": [
+      "zb60-lx6-recall-eval.spec.ts"
+    ],
+    "pattern": "zb60-9 |zb60-7 ",
+    "targets": [
+      "zb60-9 "
+    ],
+    "controls": [
+      "zb60-7 "
+    ],
+    "desc": "threshold.negativeFpMax 须为非负整数"
+  },
+  {
+    "id": "lxA-E26 CLI 未达阈值退出码写 0",
+    "file": "scripts/eval-memory-recall.ts",
+    "find": "    return 1",
+    "replace": "    return 0",
+    "count": 1,
+    "specs": [
+      "zb60-lx6-recall-eval.spec.ts"
+    ],
+    "pattern": "zb60-8 |zb60-7 ",
+    "targets": [
+      "zb60-8 "
+    ],
+    "controls": [
+      "zb60-7 "
+    ],
+    "desc": "CLI：低于阈值退出 1（不达标也照常输出报告）"
+  },
+  {
+    "id": "lxA-S01 loadWikiPageOf id 校验退回窄正则 \\d{2}",
+    "file": "src/host-core/service.ts",
+    "find": "      if (!SAFE_ID_RE.test(pageId)) return null",
+    "replace": "      if (!/^\\d{2}$/.test(pageId)) return null",
+    "count": 1,
+    "specs": [
+      "zb57-lx1-sources.spec.ts"
+    ],
+    "pattern": "zb57-1 |zb57-3 ",
+    "targets": [
+      "zb57-1 "
+    ],
+    "controls": [
+      "zb57-3 "
+    ],
+    "desc": "读取面 id 口径与大纲一致（SAFE_ID_RE）——非两位数字的合法 id（api_pay）可读可引用"
+  },
+  {
+    "id": "lxA-S02 repoWikiGet 不计 stale（无 stale / staleDetail）",
+    "file": "src/host-core/service.ts",
+    "find": "    if (m.baseline) {",
+    "replace": "    if (false) {",
+    "count": 1,
+    "specs": [
+      "zb58-lx2-change-map.spec.ts"
+    ],
+    "pattern": "zb58-10 |zb58-2 ",
+    "targets": [
+      "zb58-10 "
+    ],
+    "controls": [
+      "zb58-2 "
+    ],
+    "desc": "repoWikiGet：有 baseline 才现算 stale / staleDetail（零写盘零落链）"
+  },
+  {
+    "id": "lxA-S03 history.pristine 恒 true",
+    "file": "src/host-core/service.ts",
+    "find": "      pristine: diskIsRecorded(revisions, curSha),",
+    "replace": "      pristine: true,",
+    "count": 1,
+    "specs": [
+      "zb59-lx3-revise-rollback.spec.ts"
+    ],
+    "pattern": "zb59-1 |zb59-6 ",
+    "targets": [
+      "zb59-1 "
+    ],
+    "controls": [
+      "zb59-6 "
+    ],
+    "desc": "repoWikiHistory：pristine = 盘页是否处于留底态（外部改动后须 false）"
+  },
+  {
+    "id": "lxA-S04 回滚不检查生成进行中",
+    "file": "src/host-core/service.ts",
+    "find": "    if (repoWikiInFlight.has(workspaceId)) {\r\n      throw new Error('CAR-E-DESKTOP: RepoWiki 生成进行中（该工作区）——等待完成或先停止再回滚')",
+    "replace": "    if (repoWikiInFlight.has(workspaceId) && false) {\r\n      throw new Error('CAR-E-DESKTOP: RepoWiki 生成进行中（该工作区）——等待完成或先停止再回滚')",
+    "count": 1,
+    "specs": [
+      "zb59-lx3-revise-rollback.spec.ts"
+    ],
+    "pattern": "zb59-4 |zb59-6 ",
+    "targets": [
+      "zb59-4 "
+    ],
+    "controls": [
+      "zb59-6 "
+    ],
+    "desc": "repoWikiRollback：生成进行中一律拒绝（fail-visible）"
+  },
+  {
+    "id": "lxA-S05 回滚不检查会话可续写（只读回放可写）",
+    "file": "src/host-core/service.ts",
+    "find": "    if (!handles.has(key(workspaceId, sessionId))) {",
+    "replace": "    if (!handles.has(key(workspaceId, sessionId)) && false) {",
+    "count": 1,
+    "specs": [
+      "zb59-lx3-revise-rollback.spec.ts"
+    ],
+    "pattern": "zb59-1 |zb59-6 ",
+    "targets": [
+      "zb59-1 "
+    ],
+    "controls": [
+      "zb59-6 "
+    ],
+    "desc": "repoWikiRollback：会话不在可续写状态（未打开 / 只读回放 / 已删除）→ 拒绝"
+  },
+  {
+    "id": "lxA-S06 回滚 noop 不拒",
+    "file": "src/host-core/service.ts",
+    "find": "    if (plan.noop) throw new Error('CAR-E-DESKTOP: 页面当前已是该版本——无需回滚')",
+    "replace": "    if (plan.noop && false) throw new Error('CAR-E-DESKTOP: 页面当前已是该版本——无需回滚')",
+    "count": 1,
+    "specs": [
+      "zb59-lx3-revise-rollback.spec.ts"
+    ],
+    "pattern": "zb59-1 |zb59-6 ",
+    "targets": [
+      "zb59-1 "
+    ],
+    "controls": [
+      "zb59-6 "
+    ],
+    "desc": "repoWikiRollback：已是目标版本 = 明示无需回滚（不追加事件）"
+  },
+  {
+    "id": "lxA-S07 回滚叙事 op 写成 regenerate",
+    "file": "src/host-core/service.ts",
+    "find": "      op: 'rollback',",
+    "replace": "      op: 'regenerate',",
+    "count": 1,
+    "specs": [
+      "zb59-lx3-revise-rollback.spec.ts"
+    ],
+    "pattern": "zb59-1 |zb59-6 ",
+    "targets": [
+      "zb59-1 "
+    ],
+    "controls": [
+      "zb59-6 "
+    ],
+    "desc": "repoWikiRollback：追加 op:'rollback' 补偿叙事（append-only）"
+  },
+  {
+    "id": "lxA-S08 回滚后 manifest 页条目不还血缘（快照传 undefined）",
+    "file": "src/host-core/service.ts",
+    "find": "    const entry = pageEntryAfterRollback(current, target, plan.target.beforePage)",
+    "replace": "    const entry = pageEntryAfterRollback(current, target, undefined)",
+    "count": 1,
+    "specs": [
+      "zb59-lx3-revise-rollback.spec.ts"
+    ],
+    "pattern": "zb59-1 |zb59-6 ",
+    "targets": [
+      "zb59-1 "
+    ],
+    "controls": [
+      "zb59-6 "
+    ],
+    "desc": "repoWikiRollback：manifest 页条目按目标修订前的快照同版本还原（标题 / 字数 / 血缘）"
+  },
+  {
+    "id": "lxA-S09 回滚后不写 manifest 页条目",
+    "file": "src/host-core/service.ts",
+    "find": "    writeWikiManifestAtomic(dir, { ...manifest, pages: manifest.pages.map((x) => (x.id === pageId ? entry : x)) })",
+    "replace": "    void entry",
+    "count": 1,
+    "specs": [
+      "zb59-lx3-revise-rollback.spec.ts"
+    ],
+    "pattern": "zb59-1 |zb59-6 ",
+    "targets": [
+      "zb59-1 "
+    ],
+    "controls": [
+      "zb59-6 "
+    ],
+    "desc": "repoWikiRollback：页条目更新走 manifest 原子替换"
+  },
+  {
+    "id": "lxA-S10 已删除会话仍可查修订链",
+    "file": "src/host-core/service.ts",
+    "find": "    if (readSessionIndex(root).sessions[sessionId]?.deleted === true) return { events: [], writable: false }",
+    "replace": "    if (readSessionIndex(root).sessions[sessionId]?.deleted === true && false) return { events: [], writable: false }",
+    "count": 1,
+    "specs": [
+      "zb59-lx3-revise-rollback.spec.ts"
+    ],
+    "pattern": "zb59-8 |zb59-6 ",
+    "targets": [
+      "zb59-8 "
+    ],
+    "controls": [
+      "zb59-6 "
+    ],
+    "desc": "chainEventsOf：已删除会话的修订链一律空 + 不可写"
+  },
+  {
+    "id": "lxA-S11 rename 重试首次失败即抛",
+    "file": "src/host-core/service.ts",
+    "find": "        if (attempt > RENAME_BACKOFF_MS.length) throw err",
+    "replace": "        if (attempt >= 1) throw err",
+    "count": 1,
+    "specs": [
+      "zb59-lx3-revise-rollback.spec.ts"
+    ],
+    "pattern": "zb59-7 |zb59-6 ",
+    "targets": [
+      "zb59-7 "
+    ],
+    "controls": [
+      "zb59-6 "
+    ],
+    "desc": "renameWithRetry：瞬时 EPERM 有界重试后成功"
+  },
+  {
+    "id": "lxA-S12 manifest 原子替换失败不清理 tmp",
+    "file": "src/host-core/service.ts",
+    "find": "        rmSync(tmp, { force: true })",
+    "replace": "        void tmp",
+    "count": 1,
+    "specs": [
+      "zb59-lx3-revise-rollback.spec.ts"
+    ],
+    "pattern": "zb59-7 |zb59-6 ",
+    "targets": [
+      "zb59-7 "
+    ],
+    "controls": [
+      "zb59-6 "
+    ],
+    "desc": "writeWikiManifestAtomic：替换失败 → 清理 tmp（无残留）+ 原 manifest 不动"
+  },
+  {
+    "id": "lxA-S13 生成失败不清理已暂存页 tmp",
+    "file": "src/host-core/service.ts",
+    "find": "        discardWikiPageStages(dir, pages.map((p) => p.id))",
+    "replace": "        void pages",
+    "count": 1,
+    "specs": [
+      "zb59-lx3-revise-rollback.spec.ts"
+    ],
+    "pattern": "zb59-2 |zb59-6 ",
+    "targets": [
+      "zb59-2 "
+    ],
+    "controls": [
+      "zb59-6 "
+    ],
+    "desc": "生成失败（rename 抛错）→ 丢弃已暂存页 tmp（无残留）+ 在册页不变"
+  },
+  {
+    "id": "lxA-S14 生成留底 before 恒 null（无覆盖前原文）",
+    "file": "src/host-core/service.ts",
+    "find": "              before: readWikiPageText(dir, p.id),",
+    "replace": "              before: null,",
+    "count": 1,
+    "specs": [
+      "zb59-lx3-revise-rollback.spec.ts"
+    ],
+    "pattern": "zb59-1 |zb59-6 ",
+    "targets": [
+      "zb59-1 "
+    ],
+    "controls": [
+      "zb59-6 "
+    ],
+    "desc": "生成时覆盖前正文留底（含手工稿）→ 链上 regenerate 的 before"
+  },
+  {
+    "id": "lxA-S15 生成 manifest 页条目不写 sources",
+    "file": "src/host-core/service.ts",
+    "find": "          return { id: p.id, title: p.title, chars: p.chars, files: [...files], focus: outlineOf.get(p.id)?.focus ?? '', sources: buildPageSources(files, sha256Of) }",
+    "replace": "          return { id: p.id, title: p.title, chars: p.chars, files: [...files], focus: outlineOf.get(p.id)?.focus ?? '' }",
+    "count": 1,
+    "specs": [
+      "zb57-lx1-sources.spec.ts"
+    ],
+    "pattern": "zb57-1 |zb57-3 ",
+    "targets": [
+      "zb57-1 "
+    ],
+    "controls": [
+      "zb57-3 "
+    ],
+    "desc": "生成落盘 manifest：每页带 sources（s1..sn + 语料 sha256）"
+  },
+  {
+    "id": "lxA-S16 生成基线不传 skipped（语料外文件）",
+    "file": "src/host-core/service.ts",
+    "find": "          scan.files.filter((f) => !corpus.some((c) => c.path === f)),",
+    "replace": "          [],",
+    "count": 1,
+    "specs": [
+      "zb58-lx2-change-map.spec.ts"
+    ],
+    "pattern": "zb58-14 |zb58-10 ",
+    "targets": [
+      "zb58-14 "
+    ],
+    "controls": [
+      "zb58-10 "
+    ],
+    "desc": "生成时超预算 / 被拒绝未入语料的文件随基线记 skipped（经服务面）"
+  }
+]

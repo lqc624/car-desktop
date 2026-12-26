@@ -191,6 +191,12 @@ export const IpcChannel = {
   RepoWikiStop: 'repoWiki:stop',
   /** C2（RW-4）：导出 RepoWiki（main 侧另存目录对话框 → 宿主白名单写盘 + 落链；dir 由 main 注入，渲染层不可指定） */
   RepoWikiExport: 'repoWiki:export',
+  /** LX-3（随批 A）：页版本历史（当前会话链上 repo-wiki/revise 记录的元数据——不含正文；需活跃会话） */
+  RepoWikiHistory: 'repoWiki:history',
+  /** LX-3：取单条修订的 before/after 正文（版本对比视图数据源——链上 payload） */
+  RepoWikiRevision: 'repoWiki:revision',
+  /** LX-3：页回滚（先上链 rollback 补偿叙事 → 再 tmp+rename 原子写回；记录后被外部改动 = 拒绝覆盖） */
+  RepoWikiRollback: 'repoWiki:rollback',
   // —— T-DY：部署视图数据面（main 侧能力——同 backup:open-dir 先例不入宿主 dispatch） ——
   /** 本机版本 + GitHub Releases 真拉取（拉取失败 releasesError 单显——禁假数据） */
   DeployInfo: 'deploy:info',
@@ -1076,6 +1082,25 @@ export interface RepoWikiPageDTO {
   title: string
   chars: number
   md?: string
+  /** LX-1（随批 A）：本页聚焦的语料相对路径（大纲 knownFiles 过滤后的原数组，≤20；存量 manifest 无此键 = 页级来源缺失） */
+  files?: string[]
+  /** LX-1：本页要点一句话（大纲 focus ≤200 字符） */
+  focus?: string
+  /** LX-1：来源清单（与 files 按 path 一一对应；稳定键 s1..sn 由宿主程序按路径排序赋号——非 LLM 产出） */
+  sources?: WikiPageSourceRefDTO[]
+}
+
+/**
+ * LX-1：页级来源血缘（借 OKF sources 稳定键——键与文件绑定而非数组下标，重排不错位）。
+ * sha256 = 生成时该文件经 fs_read 同管线返回的完整语料（脱敏后）内容指纹，供 LX-2 判断「该源是否发生内容变化」；
+ * 只对脱敏后文本负责：被 redact 掉的片段变化不改变指纹（宁可漏报脱敏内容变化，不报假变更）。
+ */
+export interface WikiPageSourceRefDTO {
+  /** 稳定来源键（页内 s1, s2, …——生成一次落盘不再重排） */
+  id: string
+  /** 工作区相对路径（必为该页 files 之一） */
+  path: string
+  sha256: string
 }
 
 /** RW-2（v0.19 C1）：知识回流开关态（per-workspace；缺省关 = 零注入零落链） */
@@ -1114,6 +1139,8 @@ export interface RepoWikiManifestDTO {
   baseline?: RepoWikiBaselineDTO
   /** C1（RW-5）：滞后对比（repoWikiGet 读取时现算——不持久化不落链；无 baseline = 不带键） */
   stale?: RepoWikiStaleDTO
+  /** LX-2（随批 A）：滞后明细（读取时现算；与 stale 同生同灭——无 baseline 不带键；不持久化） */
+  staleDetail?: RepoWikiStaleDetailDTO
 }
 
 /** C1（RW-5）：生成基线（语料 stats 快照 + gitHead 快捷判锚；非 git = estimated 估算口径） */
@@ -1128,9 +1155,114 @@ export interface RepoWikiBaselineDTO {
 
 /** C1（RW-5）：滞后对比结果（确定性零 LLM 零副作用） */
 export interface RepoWikiStaleDTO {
-  /** 变更文件相对路径清单（size/mtime 不符或盘上缺失；gitHead 前移 = 全语料列变更） */
+  /**
+   * 变更文件相对路径清单。LX-2（Q-LX2 裁决「改成真实变更集」）起 = 生成语料面内**真实发生内容变化或已删除**的文件
+   * （git 提交间 diff + 未提交修改；sha256 对拍剔除仅时间戳变化）；此前口径为「gitHead 前移 = 全语料列变更」（已不保留）。
+   * 生成语料面之外的新增/变更文件不计入本字段——见 staleDetail.unmappedFiles。
+   */
   files: string[]
+  /** true = 估算口径（非 git 工作区，或 git 不可用回退 size+mtime 对比） */
   estimated: boolean
+}
+
+/**
+ * LX-2（随批 A）：变更集取数口径。
+ * git-diff = git 基线在位且取数成功（提交间 diff + 未提交修改；与语料面 stats 对拍取并集——git 对被忽略文件有盲区）；
+ * stat-fallback = 无 git 基线（非 git 工作区，本就是估算口径）或 git 取数失败回退（带 fallback: true）。
+ */
+export type RepoWikiChangeSource = 'git-diff' | 'stat-fallback'
+
+/** LX-2：受影响页面（页级映射——仅列出来源命中的页，按 manifest 页序） */
+export interface RepoWikiPageStaleDTO {
+  id: string
+  title: string
+  /** 内容变更的来源文件（git 坐实，或未被 sha256 对拍澄清的 stat 候选） */
+  changedSources: string[]
+  /** 已删除（盘上缺失）的来源文件 */
+  deletedSources: string[]
+  /** true = changedSources 全部经 sha256 对拍坐实为内容变更（非仅时间戳抖动） */
+  contentConfirmed: boolean
+}
+
+/**
+ * LX-2：滞后明细（repoWikiGet 读取时现算——不持久化、不落链、零 LLM；无 baseline 的 manifest 不带键）。
+ * 三栏正交：affectedPages[].changedSources ⊆ changedTracked；unmappedFiles 与所有 changedSources 无交集。
+ */
+export interface RepoWikiStaleDetailDTO {
+  source: RepoWikiChangeSource
+  /** git 基线在位但 git 不可用 / 超时 / 基线提交不可达 → 回退估算口径（UI 明示「回退口径」） */
+  fallback?: true
+  /** 相对基线发生内容变化的在册文件（工作区相对路径；盘上缺失的归 deletedFiles）——经 sha256 对拍，仅时间戳抖动已剔除 */
+  changedTracked: string[]
+  /** 生成时不在语料面、当前存在的文件（scanWorkspace 剪枝口径——.git/node_modules/.car 等排除；生成时被预算 / 规则跳过的不算新增） */
+  addedFiles: string[]
+  /** 基线语料面中、当前已删除的文件 */
+  deletedFiles: string[]
+  affectedPages: RepoWikiPageStaleDTO[]
+  /**
+   * 未归入任何页来源清单的变更 / 新增 / 删除文件——可能是新模块或未建模依赖；**不代表其无影响**。
+   * missingPageSources = true 时不出（无法断言「不属于某个无来源清单的页」）。
+   */
+  unmappedFiles: string[]
+  /** 有页无来源清单（LX-1 之前生成的 manifest）→ 页级映射不完整：这些页不参与映射，unmappedFiles 不出 */
+  missingPageSources: boolean
+  /** 无来源清单的页数 */
+  missingPageSourceCount: number
+  /** sha256 对拍后剔除的「仅时间戳抖动 / 仅脱敏段变化」来源数 */
+  clearedCount: number
+  /** 清单可能不完整（fail-visible，禁静默截断）：git 未跟踪目录展开触及上限，或目录扫描触及文件数上限 */
+  untrackedTruncated?: true
+}
+
+/** LX-3（随批 A）：修订记录（当前会话链上一条 repo-wiki/revise 叙事的元数据——不含正文） */
+export interface RepoWikiRevisionRowDTO {
+  seq: number
+  /** 落链时间 */
+  ts: number
+  /** initial = 首次写入（盘上无前版）；regenerate = 覆盖已有页（含用户手工改过的盘页）；rollback = 回滚补偿 */
+  op: 'initial' | 'regenerate' | 'rollback'
+  runId: string
+  /** 修订前正文字符数 / sha256（initial 缺席） */
+  beforeChars?: number
+  beforeSha256?: string
+  afterChars: number
+  afterSha256: string
+}
+
+/** LX-3：页版本历史（仅当前会话链——Q-LX3 裁决；不扫其他会话链文件、不建 versions 目录） */
+export interface RepoWikiHistoryDTO {
+  pageId: string
+  /** 当前盘页正文 sha256（页文件缺失 = null） */
+  currentSha256: string | null
+  /** 盘页内容仍全部有链上留底（= 最近一条修订的 after 或其 before）→ 可回滚；false = 记录后被外部/手工改过——回滚默认拒绝 */
+  pristine: boolean
+  /** 会话可续写（本进程内有活句柄）= 可回滚；false = 只读回放（未打开 / 断链）——版本历史可查看、回滚不可用 */
+  writable: boolean
+  rows: RepoWikiRevisionRowDTO[]
+}
+
+/** LX-3：单条修订正文（对比视图数据源；before = 该次修订前的盘页正文 = 「还原到修订前」的目标；initial 的 before = null） */
+export interface RepoWikiRevisionDTO {
+  pageId: string
+  seq: number
+  op: 'initial' | 'regenerate' | 'rollback'
+  before: string | null
+  after: string
+  beforeSha256: string | null
+  afterSha256: string
+}
+
+/** LX-3：回滚结果（append-only——回滚是追加一条 op:'rollback' 叙事，不改写已落链事件） */
+export interface RepoWikiRollbackResultDTO {
+  ok: true
+  pageId: string
+  fromSeq: number
+  /** 本次落链的 rollback 叙事 seq */
+  seq: number
+  /** 回滚后页正文字符数 */
+  chars: number
+  /** 回滚后 manifest 页标题 */
+  title: string
 }
 
 /** C2（RW-4）：导出结果（cancelled = 用户未选目录；失败 fail-visible 走错误通道） */
@@ -1506,6 +1638,10 @@ export interface IpcRequestMap {
   [IpcChannel.RepoWikiStop]: { workspaceId: string }
   // C2（RW-4）：dir 由 main 侧对话框注入（渲染层载荷不含 dir——防任意目录写）
   [IpcChannel.RepoWikiExport]: { workspaceId: string; sessionId: string; dir: string }
+  /** LX-3（随批 A）：页版本历史 / 单条修订正文 / 回滚——落链承载 = 活跃会话（版本记录只在当前会话链） */
+  [IpcChannel.RepoWikiHistory]: { workspaceId: string; sessionId: string; pageId: string }
+  [IpcChannel.RepoWikiRevision]: { workspaceId: string; sessionId: string; pageId: string; seq: number }
+  [IpcChannel.RepoWikiRollback]: { workspaceId: string; sessionId: string; pageId: string; fromSeq: number }
   [IpcChannel.DeployInfo]: undefined
   [IpcChannel.CapabilityList]: { workspaceId: string }
   [IpcChannel.CapabilityWrite]: { workspaceId: string; sessionId: string; entry: CapabilityEntryInput }
@@ -1665,6 +1801,12 @@ export interface CarBridge {
   repoWikiStop(workspaceId: string): Promise<{ ok: true }>
   /** C2（RW-4）：导出（main 侧目录对话框 → 宿主白名单写盘 + repo-wiki/export 落链；需活跃会话承载） */
   repoWikiExport(workspaceId: string, sessionId: string): Promise<RepoWikiExportResultDTO>
+  /** LX-3（随批 A）：页版本历史（当前会话链上的修订记录元数据；pristine=false = 盘页在记录后被外部改过） */
+  repoWikiHistory(workspaceId: string, sessionId: string, pageId: string): Promise<RepoWikiHistoryDTO>
+  /** LX-3：单条修订的 before/after 正文（「还原到此版」= 恢复该条 before） */
+  repoWikiRevision(workspaceId: string, sessionId: string, pageId: string, seq: number): Promise<RepoWikiRevisionDTO>
+  /** LX-3：回滚（先上链 rollback 叙事 → 再原子写回 + manifest 同步；盘页被外部改过 = 拒绝覆盖） */
+  repoWikiRollback(workspaceId: string, sessionId: string, pageId: string, fromSeq: number): Promise<RepoWikiRollbackResultDTO>
   // —— C7（AD-2）：后台任务完成接回设置（自动唤醒缺省关 deny-by-default） ——
   bashWakeupGet(): Promise<BashWakeupSettingsDTO>
   bashWakeupSet(autoWakeup: boolean): Promise<BashWakeupSettingsDTO>

@@ -54,6 +54,7 @@ import { buildUserProfileText, type UserProfileState } from '../shared/userProfi
 import { assembleWikiPageRefText, type RepoWikiBackflowState, type WikiPageContent } from '../shared/repoWikiBackflow.ts'
 import { kernelRetractQueuedTurn, RETRACT_NEEDS_KERNEL } from './turnRetract.ts'
 import { defaultCompactionThreshold } from '../shared/compaction-policy.ts'
+import { injectionMatcher, lastLiveInjection, liveInjectionKeys, liveSystemTextSet } from './knowledgeInjectionLiveness.ts'
 import { closeFactOf, type ContinuationReason, type TurnCloseFact } from './continuation.ts'
 import {
   checkpointDecide,
@@ -853,35 +854,25 @@ export class SessionHandle {
    *  - 排队回合：user 事件已在链上，轮到执行时经内核 runTurn.prepare 钩子调用（首个请求快照
    *    之前）——抛错由内核收口为 turnEnd error + stage:'prepare'，桌面不私补 turnEnd。
    * 纯链扫描 + 同步落链，不读 busy / 当前回合态（两条路径同一函数同一序）。
+   *
+   * LX-0（0.34.1 · LXD-1~LXD-5）：七个注入面的判重统一为「**存活才走原判据**」——判活真值 = 内核投影
+   * （liveSystemTextSet：deriveMessages() 的字符串 system 集合，见 knowledgeInjectionLiveness.ts）。
+   * 「链上注入过」≠「模型此刻看得见」：常规压缩把保护段之前的字符串 system 行全部折叠出视野，内核
+   * 缺省摘要器又不收 system 行（内容不进摘要）——旧判重只问链历史，压缩后七面集体静默消失且永不回补。
+   * 现规则：某面**最近一条**注入行的正文仍在存活集合 → 走该面原判据（一字不改——未压缩链逐字节零
+   * 漂移）；不在（从未注入 / 已被常规或回合内压缩折叠）→ 重注当前最新文本（预算与 fail-visible 照旧）。
+   * 折叠是前缀式的，同面更早的行不可能比最近一条活得更久——只看最近一条即充分。
+   * live 在入口算一次；当轮自动压缩实际发生时重算一次并重跑记忆预算面前段（见 compactedHere）。
    */
   private prepareTurn(text: string, memoryInject: boolean): void {
-    // S6（D-S6-2）→ 0.12.0（D-V12-7，内核 1.25 召回层消费）：记忆面装配 = **首轮索引常驻 +
-    // 每 turn 确定性召回**（buildMemoryIndex/recallMemories——legacy 全量注入退役不再调用）。
-    // 首轮判重 = chainHasMemoryInjection 双 meta 键（'memory' | 'memory-index'——旧会话升级防双注入）；
+    let live = liveSystemTextSet(this.log)
+    // 记忆预算面前段（既有次序与合并预算扣减口径不变）：base = 本回合前一次装配已落的同面字符数——
+    // 那些行在链尾，不会被紧随其后的常规压缩折叠；当轮自动压缩后重跑时可见注入总量 = base + 本次重注。
+    const front = this.injectBudgetedFront(live, { capability: 0, wiki: 0, attachment: 0 }, memoryInject)
+    // 每 turn 召回（D-Z5-3）：tags ∪ keywords ≥2 字符确定性子串匹配（内核 1.25——禁 LLM 禁估算）。
     // 召回零命中 = 零注入零落链（缺席无需取证）；预算 fail-visible 同步抛出（渲染层红条——禁静默截断）。
-    // **置于 busy=true 之前**：throw 时 turn 未开、busy 未置（S6M-4 死锁形态防线不动）。
-    // T-24（C-5）：能力引用注入先行——返回实际字符数，记忆面按合并预算的剩余额度装载。
-    const capabilityChars = this.injectCapabilityRefs()
-    // RW-2（v0.19 C1）：wiki 页面引用注入次之（ref-state 机制 wiki-page 家族——显式引用形态，
-    // 与能力引用共享合并预算 fail-visible；超限禁静默截断）。
-    const wikiChars = this.injectWikiPageRefs((this.deps.memoryBudgetChars ?? 8000) - capabilityChars)
-    // T-25（C-3/C-5）：附件全文注入再次（fulltext 态未注入者）——路径登记形态不注入（fs_read 按需读）。
-    const attachmentChars = this.injectAttachments((this.deps.memoryBudgetChars ?? 8000) - capabilityChars - wikiChars)
     if (memoryInject && this.deps.memoryStore) {
-      const budget = this.deps.memoryBudgetChars ?? 8000
-      const pool = budget - capabilityChars - wikiChars - attachmentChars
-      if (!this.chainHasMemoryInjection()) {
-        const idx = buildMemoryIndex(this.deps.memoryStore, { budgetChars: pool })
-        if (idx.count > 0) {
-          this.log.append('user', 'system', 'system', idx.rendered, {
-            injection: 'memory-index',
-            count: idx.count,
-            chars: idx.totalChars,
-            ...(idx.driftRepaired ? { driftRepaired: idx.driftRepaired } : {}),
-          })
-        }
-      }
-      // 每 turn 召回（D-Z5-3）：tags ∪ keywords ≥2 字符确定性子串匹配（内核 1.25——禁 LLM 禁估算）
+      const pool = (this.deps.memoryBudgetChars ?? 8000) - front.capability - front.wiki - front.attachment
       const rec = recallMemories(this.deps.memoryStore, text, { budgetChars: pool })
       if (rec.count > 0) {
         this.log.append('user', 'system', 'system', rec.rendered, {
@@ -892,27 +883,37 @@ export class SessionHandle {
         })
       }
     }
-    // S5（D-S5-2）：自动压缩挂载点——先压缩后进回合（保护段 = 首个 system + 最近 N turn，
+    // S5（D-S5-2）：自动压缩挂载点：先压缩后进回合（保护段 = 首个 system + 最近 N turn，
     // 内核 planCompaction 语义；N 来自配置；shouldCompact 缺省关 = 1.13 行为零变化）。
     // 批 C：排队回合的 user 事件先于压缩落链——它是最近出现的 turn，落在保护段内不被折叠。
     // 自动触发 = best-effort：shouldCompact 命中但保护段覆盖全部 turn（无可折叠区间）时
     // 跳过本回合压缩——非降级面（用户显式 session:compact 仍 fail-visible 传播 NORANGE）。
     const armed = this.armedCompactionCfg()
+    let compactedHere = false
     if (armed && shouldCompact(this.log, armed)) {
       try {
         applyRegularCompaction(this.log, { turnId: 'compaction', protectLastTurns: armed.protectLastTurns ?? 4 })
+        compactedHere = true
       } catch (err) {
         console.error('[host] 自动压缩跳过（无可折叠区间）：', err instanceof Error ? err.message : err)
       }
     }
+    if (compactedHere) {
+      // LX-0 约束 5：入口判活时仍存活、刚被本次压缩折叠的前段注入面（典型 = 上一轮注入、位于保护段
+      // 之前的记忆索引 / 能力引用 / @页 / 附件）——用重算的存活集合再跑一次同一判据，只补折叠掉的那几项。
+      // 本回合前段刚落的行在链尾（seq >= compactedUpTo）必存活——重跑对其是空操作；召回行不重跑
+      // （每轮确定性推送，重跑 = 重复落链）。compactedHere === false 时本段不执行，事件序列与原码一致。
+      live = liveSystemTextSet(this.log)
+      this.injectBudgetedFront(live, front, memoryInject)
+    }
     // T-MP → WB-2P：个性化注入（**实时跟随**语义，用户裁决 2026-11-22）——每轮对账：当前设置
-    // 渲染文本 ≠ 链上最后注入文本 → 追加新注入（落链）；无注入（首轮）或压缩折叠后亦注入。
+    // 渲染文本 ≠ 链上存活的那份注入文本 → 追加新注入（落链）；无存活注入（首轮 / 压缩折叠后）亦注入。
     // 快照语义退役——改设置后已开会话下一 turn 即生效，resume 同样跟随最新设置。
     // 置于压缩块之后（压缩重注/设置变更注入事件都落在压缩边界之后不被折叠）；不受 memoryInject
     // 门控——persona/长期记忆是常驻指令面不是记忆预算面。
     const ps = this.deps.personalization?.() ?? { toneStyle: 'default', customPrompt: '', addressName: '', personaText: '' }
     const personaText = buildPersonaText(ps)
-    if (personaText && this.chainNeedsConstantInjection('persona', personaText)) {
+    if (personaText && this.chainNeedsConstantInjection('persona', personaText, live)) {
       this.log.append('user', 'system', 'system', personaText, {
         injection: 'persona',
         toneStyle: ps.toneStyle,
@@ -921,7 +922,7 @@ export class SessionHandle {
     }
     const up = this.deps.userProfile?.() ?? { enabled: false, entries: [] }
     const upText = buildUserProfileText(up)
-    if (upText && this.chainNeedsConstantInjection('user-profile', upText)) {
+    if (upText && this.chainNeedsConstantInjection('user-profile', upText, live)) {
       this.log.append('user', 'system', 'system', upText, {
         injection: 'user-profile',
         count: up.entries.length,
@@ -930,10 +931,10 @@ export class SessionHandle {
     }
     // RW-2（v0.19 C1）：RepoWiki 知识回流总览注入（**固定摘要**形态——D-46 修订版红线：显式开关
     // 缺省关 + 固定注入 + 落链，非召回式）。置于 persona 同位（压缩块之后、记忆预算门外——常驻
-    // 面语义）；三判据实时跟随（开关开 = 首轮/压缩后/页文本变 → 注入；关 = 零新增行——旧行
+    // 面语义）；三判据实时跟随（开关开 = 首轮/压缩折叠后/页文本变 → 注入；关 = 零新增行——旧行
     // append-only 留痕，压缩折叠后自然出上下文）；sha256 provenance 落 meta（LF-1 回执自含同族）。
     const rw = this.deps.repoWikiBackflow?.() ?? null
-    if (rw && rw.text && this.chainNeedsConstantInjection('repo-wiki', rw.text)) {
+    if (rw && rw.text && this.chainNeedsConstantInjection('repo-wiki', rw.text, live)) {
       this.log.append('user', 'system', 'system', rw.text, {
         injection: 'repo-wiki',
         wsId: rw.wsId,
@@ -943,6 +944,37 @@ export class SessionHandle {
         truncated: rw.truncated,
       })
     }
+  }
+
+  /**
+   * 记忆预算面前段（prepareTurn 入口一次；当轮自动压缩后带 base 重跑一次）：能力引用 → wiki 页面引用
+   * → 附件全文 → 记忆索引。合并预算口径（C-5）不变：各面按剩余额度装载、超限 fail-visible 禁静默截断。
+   * LX-0：各面判重 = injectCapabilityRefs / injectWikiPageRefs / injectAttachments / memoryIndexAlive——
+   * 统一「最近一条注入行存活才走原判据」。返回本段可见注入字符数（base + 本次落链）。
+   */
+  private injectBudgetedFront(
+    live: ReadonlySet<string>,
+    base: { capability: number; wiki: number; attachment: number },
+    memoryInject: boolean,
+  ): { capability: number; wiki: number; attachment: number } {
+    const budget = this.deps.memoryBudgetChars ?? 8000
+    const capabilityChars = base.capability + this.injectCapabilityRefs(live)
+    const wikiChars = base.wiki + this.injectWikiPageRefs(budget - capabilityChars, live)
+    const attachmentChars = base.attachment + this.injectAttachments(budget - capabilityChars - wikiChars, live)
+    // S6（D-S6-2）→ 0.12.0（D-V12-7，内核 1.25 召回层消费）：首轮索引常驻（Z-5）——从未注入、或最近一条
+    // 已被压缩折叠才注入**当前最新**索引；存活时不重注（非压缩期改记忆条目不触发重注）。
+    if (memoryInject && this.deps.memoryStore && !this.memoryIndexAlive(live)) {
+      const idx = buildMemoryIndex(this.deps.memoryStore, { budgetChars: budget - capabilityChars - wikiChars - attachmentChars })
+      if (idx.count > 0) {
+        this.log.append('user', 'system', 'system', idx.rendered, {
+          injection: 'memory-index',
+          count: idx.count,
+          chars: idx.totalChars,
+          ...(idx.driftRepaired ? { driftRepaired: idx.driftRepaired } : {}),
+        })
+      }
+    }
+    return { capability: capabilityChars, wiki: wikiChars, attachment: attachmentChars }
   }
 
   /** 批 B（S-03）：活动回合起点登记 + 快照推送（普通回合与引导消费共用——禁两处漂移）；上回合故障在此清除 */
@@ -989,38 +1021,28 @@ export class SessionHandle {
     }
   }
 
-  /** 链上是否已有记忆注入行（0.12.0 D-V12-7：双 meta 键判重——legacy 'memory' 与索引 'memory-index' 皆算已注入，旧会话升级防双注入） */
-  chainHasMemoryInjection(): boolean {
-    return this.log.events.some((e) => {
-      if (e.kind !== 'system') return false
-      const inj = (e.meta as Record<string, unknown> | null)?.['injection']
-      return inj === 'memory' || inj === 'memory-index'
-    })
+  /**
+   * LX-0（0.34.1 · LXD-1）：记忆索引是否仍在模型视野里——最近一条 memory / memory-index 注入行的正文
+   * 存活于 live（双 meta 键：legacy 'memory' 与索引 'memory-index' 皆算——旧会话升级防双注入；从未注入 = 否）。
+   * 取代旧判重 chainHasMemoryInjection（只问「链上是否注入过」——压缩折叠后索引永不回补）。
+   */
+  private memoryIndexAlive(live: ReadonlySet<string>): boolean {
+    return lastLiveInjection(this.log.events, live, injectionMatcher(['memory', 'memory-index'])) !== undefined
   }
 
   /**
-   * T-MP → WB-2P：常驻指令面注入需求判定（**实时跟随**语义，用户裁决 2026-11-22）——
-   * ①链上无该注入（首轮）；②最后一条注入早于最后一条 compact 事件（压缩折叠后重注——内核
-   * 折叠下界 = 首个 system.seq+1，非首条 system 会被折叠，重注保持常驻存活）；③**当前渲染
-   * 文本 ≠ 链上最后注入文本**（设置变更 → 追加新注入——append-only 链上旧注入仍在前缀，
-   * 模型以最近一份为准，与压缩重注既有语义同级）。任一命中 = 注入。
+   * T-MP → WB-2P：常驻指令面注入需求判定（**实时跟随**语义，用户裁决 2026-11-22）。
+   * LX-0（0.34.1 · LXD-2）：live = 该面**存活**的最近一条注入行（正文仍在模型可见投影里）。
+   * ①live 缺席（首轮 / 已被常规或回合内压缩折叠）→ 注入当前最新文本；
+   * ②live 在场且**当前渲染文本 ≠ 其正文**（设置变更 → 追加新注入——append-only 链上旧注入仍在前缀，
+   *   模型以最近一份为准）→ 注入。两者皆否 = 不注入。
+   * （旧实现的「②早于最后一条 compact 事件则重注」是死分支：内核 compact 事件是 kind='compact' 且
+   *   payload 无 type 键，扫描时被 kind !== 'system' 提前跳过——压缩重注此前从未生效。）
    */
-  private chainNeedsConstantInjection(key: 'persona' | 'user-profile' | 'repo-wiki', currentText: string): boolean {
-    let lastInjectSeq = -1
-    let lastInjectText: string | null = null
-    let lastCompact = -1
-    for (const e of this.log.events) {
-      if (e.kind !== 'system') continue
-      const inj = (e.meta as Record<string, unknown> | null)?.['injection']
-      if (inj === key) {
-        lastInjectSeq = e.seq
-        lastInjectText = String(e.payload ?? '')
-      }
-      if ((e.payload as Record<string, unknown> | null)?.['type'] === 'compact') lastCompact = e.seq
-    }
-    if (lastInjectSeq < 0) return true
-    if (lastCompact >= 0 && lastInjectSeq < lastCompact) return true
-    return lastInjectText !== currentText
+  private chainNeedsConstantInjection(key: 'persona' | 'user-profile' | 'repo-wiki', currentText: string, live: ReadonlySet<string>): boolean {
+    const last = lastLiveInjection(this.log.events, live, injectionMatcher(key))
+    if (!last) return true
+    return String(last.payload ?? '') !== currentText
   }
 
   // ── T-24（PRD C-2/C-5）：能力引用面（引用=prompt 注入，EventKind 零新增） ──
@@ -1061,14 +1083,14 @@ export class SessionHandle {
    * turn 装配注入（sendTurn 挂载点）：活跃引用集非空且与上一注入集不同 → 渲染 spec 文本
    * append system ctx 行（meta.op='inject'）；维护中/已退役条目 meta.warnings 明示（禁静默注入）。
    * 返回注入字符数（与记忆注入合并预算 C-5——记忆面按剩余预算装载，超限 fail-visible 不静默截断）。
+   * LX-0：last = **存活**的最近一条注入行——其在场且 refs 未变才跳过；已被压缩折叠 → 按当前活跃 refs 重注
+   * （只比 refs 的口径是未压缩期既有行为，本补丁不顺便改）。
    */
-  private injectCapabilityRefs(): number {
+  private injectCapabilityRefs(live: ReadonlySet<string>): number {
     if (!this.deps.loadCapabilities) return 0
     const activeIds = this.activeCapabilityRefs()
     if (!activeIds.length) return 0
-    const last = [...this.log.events]
-      .reverse()
-      .find((e) => e.kind === 'system' && (e.meta as Record<string, unknown> | null)?.['injection'] === 'capability' && (e.meta as Record<string, unknown>)['op'] === 'inject')
+    const last = lastLiveInjection(this.log.events, live, injectionMatcher('capability', 'inject'))
     if (last && JSON.stringify((last.meta as Record<string, unknown>)['refs']) === JSON.stringify(activeIds)) return 0
     const entries = this.deps.loadCapabilities()
     const parts: string[] = []
@@ -1143,13 +1165,12 @@ export class SessionHandle {
    * 文本 append system ctx 行（meta.op='inject'，单页上限头截断 truncated 明示）。
    * 返回注入字符数（与能力引用/附件/记忆合并预算——超限 fail-visible，禁静默截断）。
    */
-  private injectWikiPageRefs(budgetChars: number): number {
+  private injectWikiPageRefs(budgetChars: number, live: ReadonlySet<string>): number {
     if (!this.deps.loadWikiPage) return 0
     const activeIds = this.activeWikiPageRefs()
     if (!activeIds.length) return 0
-    const last = [...this.log.events]
-      .reverse()
-      .find((e) => e.kind === 'system' && (e.meta as Record<string, unknown> | null)?.['injection'] === 'wiki-page' && (e.meta as Record<string, unknown>)['op'] === 'inject')
+    // LX-0：last = 存活的最近一条注入行（缺席 = 已被压缩折叠或从未注入 → refs / 文本均视为有变）
+    const last = lastLiveInjection(this.log.events, live, injectionMatcher('wiki-page', 'inject'))
     const parts: string[] = []
     const warnings: string[] = []
     let anyTruncated = false
@@ -1245,19 +1266,17 @@ export class SessionHandle {
   }
 
   /**
-   * turn 装配注入：fulltext 态且未注入（链上无同路径 injection:'attachment' 行）→ 全文 append
+   * turn 装配注入：fulltext 态且未注入（链上无**存活**的同路径 injection:'attachment' 行——LX-0：
+   * 已被压缩折叠则重新读盘注入）→ 全文 append
    * system ctx 行。返回注入字符数（C-5 合并预算——超剩余额度 fail-visible，禁静默截断）。
    * M-9（安全复核 2026-11-29 P1）：全文先过 redact 再落链（K-FS-4「链上不得进密钥原文」在
    * 附件注入通路兑现——.env 在 TEXT_EXTS，原文直落 = 红线破口）；meta.secretsRedacted 计数。
    */
-  private injectAttachments(budgetChars: number): number {
+  private injectAttachments(budgetChars: number, live: ReadonlySet<string>): number {
     const active = this.activeAttachments()
     if (![...active.values()].some((a) => a.mode === 'fulltext')) return 0
-    const injected = new Set(
-      this.log.events
-        .filter((e) => e.kind === 'system' && (e.meta as Record<string, unknown> | null)?.['injection'] === 'attachment')
-        .map((e) => String((e.meta as Record<string, unknown>)['path'])),
-    )
+    // LX-0：按 path 维度只认**存活**的注入行——未折叠时同路径不重注、不重读盘（先查存活集合后读盘）
+    const injected = liveInjectionKeys(this.log.events, live, injectionMatcher('attachment'), (meta) => String(meta['path']))
     let total = 0
     for (const a of active.values()) {
       if (a.mode !== 'fulltext' || injected.has(a.path)) continue

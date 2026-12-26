@@ -7,7 +7,7 @@
  * dispatch 通道校验 = 契约白名单 + 载荷形状逐通道 fail-visible。
  */
 import { createHash, randomBytes } from 'node:crypto'
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { forkInSession, loadSessionLog, MemoryStore, pendingSteerTurns, redact, SessionLog } from '@lqc123qwe/car-runtime'
 import {
@@ -23,7 +23,10 @@ import {
   type MemoryEvolveResultDTO,
   type QuestionAnswerInput,
   type RepoWikiExportResultDTO,
+  type RepoWikiHistoryDTO,
   type RepoWikiManifestDTO,
+  type RepoWikiRevisionDTO,
+  type RepoWikiRollbackResultDTO,
   type SessionInfo,
   type SessionEventDTO,
   type SessionOpenResult,
@@ -41,10 +44,11 @@ import {
   buildBaseline,
   buildOutlinePrompt,
   buildPagePrompt,
+  buildPageSources,
+  corpusSha256,
   parseOutlineResponse,
   readGitHead,
   scanWorkspace,
-  staleBaseline,
   stripFences,
   REPO_WIKI_CHAR_BUDGET,
   REPO_WIKI_MAX_FILES,
@@ -52,6 +56,18 @@ import {
   type WikiCorpusFile,
   type WikiOutlinePage,
 } from './repoWiki.ts'
+import { computeWikiStale } from './repoWikiChangeMap.ts'
+import {
+  buildReviseEvent,
+  historyRowsOf,
+  pageEntryAfterRollback,
+  diskIsRecorded,
+  planRollback,
+  reviseHistoryOf,
+  sha256Text,
+  snapshotOfPage,
+  type WikiPageSnapshot,
+} from './repoWikiRevise.ts'
 import { probeSeam } from './probe.ts'
 import { WorkspaceRegistry } from './workspaces.ts'
 import { listWorkspaceEntries } from './workspace-files.ts'
@@ -902,7 +918,9 @@ export function createHostService(opts: HostServiceOptions): HostService {
   /** 页面读取面（@页面引用 add 校验 + 每轮 inject 装配数据源）：页缺失/非法 id = null */
   function loadWikiPageOf(workspaceId: string): (pageId: string) => { pageId: string; title: string; md: string } | null {
     return (pageId) => {
-      if (!/^\d{2}$/.test(pageId)) return null
+      // LX-1：页 id 读取面与大纲 SAFE_ID_RE 对齐（原窄正则 /^\d{2}$/ 会把大纲已接受的合法 id 判成「页面不存在」）；
+      // 路径拼接只用通过安全面且在 manifest 在册的 id——「能进 manifest 的页」≡「能被 @引用 / 读取的页」
+      if (!SAFE_ID_RE.test(pageId)) return null
       const manifest = repoWikiGetRaw(workspaceId)
       const meta = manifest?.pages.find((pg) => pg.id === pageId)
       if (!meta) return null
@@ -929,16 +947,38 @@ export function createHostService(opts: HostServiceOptions): HostService {
     }
   }
 
-  function repoWikiGet(workspaceId: string): RepoWikiManifestDTO | null {
+  async function repoWikiGet(workspaceId: string): Promise<RepoWikiManifestDTO | null> {
     const m = repoWikiGetRaw(workspaceId)
     if (!m) return null
     const dir = repoWikiDir(workspaceId)
-    // C1（RW-5）：滞后对比读取时现算（不落盘不落链——确定性零 LLM；旧 manifest 无 baseline = 不带键）
-    const stale = m.baseline ? staleBaseline(m.baseline, readGitHead(registry.pathOf(workspaceId)), registry.pathOf(workspaceId)) : undefined
+    // C1（RW-5）+ LX-2：滞后对比读取时现算（不落盘不落链——确定性零 LLM；旧 manifest 无 baseline = 不带键）。
+    // LX-2 起由真实变更映射产出：git 提交间 diff + 未提交修改 + 新增文件 + sha256 两阶段对拍（内容确认走 fs_read
+    // 同管线——脱敏与生成时取指纹的口径同源）；git 不可用 / 超时 / 基线提交不可达一律回退 stats 估算口径并显式标注。
+    let stale: RepoWikiManifestDTO['stale']
+    let staleDetail: RepoWikiManifestDTO['staleDetail']
+    if (m.baseline) {
+      const root = registry.pathOf(workspaceId)
+      const readTool = fsReadTool(root, fileSecurity)
+      const report = await computeWikiStale({
+        root,
+        manifest: { baseline: m.baseline, pages: m.pages },
+        currentGitHead: readGitHead(root),
+        readContent: async (rel) => {
+          try {
+            return ((await readTool.run({ path: rel })) as { content: string }).content
+          } catch {
+            return null // 二进制 / 被规则拒绝 / 越界 = 读不了——保留候选判定（保守报变）
+          }
+        },
+      })
+      stale = report.stale
+      staleDetail = report.detail
+    }
     // 页面正文随取（≤6 页全量可承受——渲染层双栏直用，免二次 IPC）
     return {
       ...m,
       ...(stale ? { stale } : {}),
+      ...(staleDetail ? { staleDetail } : {}),
       pages: m.pages.map((p) => {
         const pf = join(dir, 'pages', p.id + '.md')
         return { ...p, ...(existsSync(pf) ? { md: readFileSync(pf, 'utf8') } : {}) }
@@ -949,6 +989,169 @@ export function createHostService(opts: HostServiceOptions): HostService {
   function repoWikiStop(workspaceId: string): { ok: true } {
     if (repoWikiInFlight.has(workspaceId)) repoWikiCancel.set(workspaceId, true)
     return { ok: true }
+  }
+
+  // ── LX-3（随批 A · Q-LX3「仅当前会话链」）：页原子修订 + 链上版本栈 + 回滚 ──
+  //    口径见 repoWikiRevise.ts：先上链留底（repo-wiki/revise 对象叙事——模型不可见）→ 再 tmp+rename；
+  //    回滚 = 追加 op:'rollback' 补偿叙事（append-only）+ 原子写回 + manifest 页条目同步（标题 / 字数 / 血缘）。
+
+  /** 读盘页正文（缺失 / 非文件 = null） */
+  function readWikiPageText(dir: string, pageId: string): string | null {
+    const file = join(dir, 'pages', `${pageId}.md`)
+    if (!existsSync(file)) return null
+    try {
+      return readFileSync(file, 'utf8')
+    } catch {
+      return null
+    }
+  }
+
+  /** rename 有界重试：Windows 下目标被杀软 / 编辑器短暂占用会 EPERM / EBUSY——同步退避上限约 80ms，仍失败即抛（fail-visible） */
+  const RENAME_BACKOFF_MS = [20, 60] as const
+  function renameWithRetry(from: string, to: string): void {
+    const sleeper = new Int32Array(new SharedArrayBuffer(4))
+    for (let attempt = 1; ; attempt++) {
+      try {
+        renameSync(from, to)
+        return
+      } catch (err) {
+        if (attempt > RENAME_BACKOFF_MS.length) throw err
+        Atomics.wait(sleeper, 0, 0, RENAME_BACKOFF_MS[attempt - 1]!)
+      }
+    }
+  }
+
+  /** 页原子写 · 暂存：正文完整写成 tmp（未触碰在册页） */
+  function stageWikiPage(dir: string, pageId: string, md: string): void {
+    writeFileSync(join(dir, 'pages', `${pageId}.md.tmp`), md, 'utf8')
+  }
+
+  /** 页原子写 · 替换：tmp → rename（单页原子；失败即抛——旧页保持完整原文，不留半截写） */
+  function commitWikiPage(dir: string, pageId: string): void {
+    renameWithRetry(join(dir, 'pages', `${pageId}.md.tmp`), join(dir, 'pages', `${pageId}.md`))
+  }
+
+  /** 失败路径清理残留 tmp（清理失败不掩盖主错） */
+  function discardWikiPageStages(dir: string, pageIds: ReadonlyArray<string>): void {
+    for (const id of pageIds) {
+      try {
+        rmSync(join(dir, 'pages', `${id}.md.tmp`), { force: true })
+      } catch {
+        /* 清理失败不掩盖主错 */
+      }
+    }
+  }
+
+  /** manifest tmp+rename 原子替换（生成与回滚同一写序；替换失败清理残留 tmp——在册 manifest 保持旧版完整原文） */
+  function writeWikiManifestAtomic(dir: string, manifest: RepoWikiManifestDTO): void {
+    const tmp = join(dir, 'manifest.json.tmp')
+    writeFileSync(tmp, JSON.stringify(manifest, null, 2), 'utf8')
+    try {
+      renameWithRetry(tmp, join(dir, 'manifest.json'))
+    } catch (err) {
+      try {
+        rmSync(tmp, { force: true })
+      } catch {
+        /* 清理失败不掩盖主错 */
+      }
+      throw err
+    }
+  }
+
+  /**
+   * 当前会话链事件（版本历史只读数据源）：活句柄 = 句柄已知事件；只读回放（未打开 / 断链）= 盘上链文件——
+   * 与 fileDiff 同口径（回放可看不可写）。会话文件缺失 / 已删除 = 空链。
+   */
+  function chainEventsOf(workspaceId: string, sessionId: string): { events: readonly SessionEventDTO[]; writable: boolean } {
+    const alive = handles.get(key(workspaceId, sessionId))
+    if (alive) return { events: [...alive.knownEvents()], writable: true }
+    assertSafeId('会话', sessionId)
+    const root = registry.pathOf(workspaceId)
+    if (readSessionIndex(root).sessions[sessionId]?.deleted === true) return { events: [], writable: false }
+    const file = sessionPlanFor(workspaceId, root).fileFor(sessionId)
+    return { events: existsSync(file) ? loadSessionLog(file).log.events : [], writable: false }
+  }
+
+  /** 版本历史（当前会话链上的修订记录元数据；pristine = 盘页内容仍全部有链上留底；writable = 会话可续写） */
+  function repoWikiHistory(workspaceId: string, sessionId: string, pageId: string): RepoWikiHistoryDTO {
+    if (!SAFE_ID_RE.test(pageId)) throw new Error('CAR-E-DESKTOP: RepoWiki 页面 id 非法（仅允许字母数字与 . _ -）')
+    const chain = chainEventsOf(workspaceId, sessionId)
+    const revisions = reviseHistoryOf(chain.events, pageId)
+    const curMd = readWikiPageText(repoWikiDir(workspaceId), pageId)
+    const curSha = curMd == null ? null : sha256Text(curMd)
+    return {
+      pageId,
+      currentSha256: curSha,
+      pristine: diskIsRecorded(revisions, curSha),
+      writable: chain.writable,
+      rows: historyRowsOf(revisions),
+    }
+  }
+
+  /** 单条修订正文（对比视图数据源——链上 payload；只读） */
+  function repoWikiRevision(workspaceId: string, sessionId: string, pageId: string, seq: unknown): RepoWikiRevisionDTO {
+    if (!SAFE_ID_RE.test(pageId)) throw new Error('CAR-E-DESKTOP: RepoWiki 页面 id 非法（仅允许字母数字与 . _ -）')
+    if (typeof seq !== 'number' || !Number.isInteger(seq) || seq < 0) throw new Error('CAR-E-DESKTOP: seq 须为非负整数')
+    const rev = reviseHistoryOf(chainEventsOf(workspaceId, sessionId).events, pageId).find((r) => r.seq === seq)
+    if (!rev) throw new Error(`CAR-E-DESKTOP: 修订记录不存在（页 ${pageId} seq ${seq}）——版本历史只覆盖当前会话链`)
+    return {
+      pageId,
+      seq: rev.seq,
+      op: rev.op,
+      before: rev.before ?? null,
+      after: rev.after,
+      beforeSha256: rev.beforeSha256 ?? null,
+      afterSha256: rev.afterSha256,
+    }
+  }
+
+  /**
+   * 回滚：先上链（op:'rollback' 补偿叙事——before = 当前盘页正文 + 当前页条目快照）→ 再原子写回 →
+   * manifest 页条目同步。盘页在记录后被外部改过 / 目标为初版 / 生成进行中一律拒绝（fail-visible）。
+   */
+  function repoWikiRollback(workspaceId: string, sessionId: string, pageId: string, fromSeq: unknown): RepoWikiRollbackResultDTO {
+    if (repoWikiInFlight.has(workspaceId)) {
+      throw new Error('CAR-E-DESKTOP: RepoWiki 生成进行中（该工作区）——等待完成或先停止再回滚')
+    }
+    if (!handles.has(key(workspaceId, sessionId))) {
+      throw new Error('CAR-E-DESKTOP: 会话不在可续写状态（未打开 / 断链只读回放 / 已删除）——回滚须向该会话链追加记录，请打开该会话后重试')
+    }
+    const handle = requireAliveHandle(workspaceId, sessionId)
+    if (!SAFE_ID_RE.test(pageId)) throw new Error('CAR-E-DESKTOP: RepoWiki 页面 id 非法（仅允许字母数字与 . _ -）')
+    if (typeof fromSeq !== 'number' || !Number.isInteger(fromSeq) || fromSeq < 0) {
+      throw new Error('CAR-E-DESKTOP: fromSeq 须为非负整数')
+    }
+    const dir = repoWikiDir(workspaceId)
+    const manifest = repoWikiGetRaw(workspaceId)
+    const current = manifest?.pages.find((x) => x.id === pageId)
+    if (!manifest || !current) throw new Error('CAR-E-DESKTOP: RepoWiki 未生成或页面不在册（该工作区）——回滚只针对 manifest 在册页')
+    const revisions = reviseHistoryOf(handle.log.events, pageId)
+    const curMd = readWikiPageText(dir, pageId)
+    const plan = planRollback(revisions, fromSeq, curMd)
+    if (!plan.ok || curMd == null) throw new Error(plan.ok ? 'CAR-E-DESKTOP: 页文件缺失——请重新生成 RepoWiki' : plan.error)
+    if (plan.noop) throw new Error('CAR-E-DESKTOP: 页面当前已是该版本——无需回滚')
+    const target = plan.targetMd
+    const ev = handle.log.append('runtime', 'system', 'session', {
+      type: 'repo-wiki/revise',
+      runId: 'RW-' + Date.now().toString(36) + '-' + randomBytes(2).toString('hex'),
+      pageId,
+      op: 'rollback',
+      before: curMd,
+      after: target,
+      beforeSha256: sha256Text(curMd),
+      afterSha256: sha256Text(target),
+      beforePage: snapshotOfPage(current),
+    })
+    stageWikiPage(dir, pageId, target)
+    try {
+      commitWikiPage(dir, pageId)
+    } catch (err) {
+      discardWikiPageStages(dir, [pageId])
+      throw err
+    }
+    const entry = pageEntryAfterRollback(current, target, plan.target.beforePage)
+    writeWikiManifestAtomic(dir, { ...manifest, pages: manifest.pages.map((x) => (x.id === pageId ? entry : x)) })
+    return { ok: true, pageId, fromSeq, seq: ev.seq, chars: target.length, title: entry.title }
   }
 
   // ── C2（RW-4 · Q-R4）：导出（main 侧目录对话框选定 dir 后转发；渲染层载荷不含 dir） ──
@@ -1104,23 +1307,55 @@ export function createHostService(opts: HostServiceOptions): HostService {
         progress('page', 25 + Math.round(((i + 1) / outline.length) * 65), `已生成 ${i + 1}/${outline.length} 页：${p.title}`, { pagesDone: i + 1 })
       }
 
-      // ④ write：userData/repo-wiki/<wsId>/（manifest tmp+rename 原子）
+      // ④ write：userData/repo-wiki/<wsId>/——LX-3 起逐页「先上链留底（repo-wiki/revise 对象叙事）→ 再 tmp+rename
+      //    原子替换」；取消 / 失败发生在 LLM 阶段时根本不动盘（既有 RW-4 stop 语义不变）。
+      //    多页非事务但窗口最小：全部页先暂存 tmp（内容完整成文）→ 再逐页 rename；任一步失败清理残留 tmp 后抛——
+      //    已替换页各自有链上留底可逐页回滚，未替换页保持原文
       const dir = repoWikiDir(workspaceId)
       mkdirSync(join(dir, 'pages'), { recursive: true })
-      for (const p of pages) writeFileSync(join(dir, 'pages', p.id + '.md'), p.md, 'utf8')
+      const writer = alive()
+      if (!writer) throw new Error('会话已关闭（落链承载不可用——写盘中止）')
+      const prevPages = repoWikiGetRaw(workspaceId)?.pages ?? []
+      const sha256Of = corpusSha256(corpus)
+      try {
+        for (const p of pages) {
+          writer.appendNarrative('repo-wiki/revise', {
+            ...buildReviseEvent({
+              runId,
+              pageId: p.id,
+              before: readWikiPageText(dir, p.id),
+              after: p.md,
+              beforePage: snapshotOfPage(prevPages.find((x) => x.id === p.id)),
+            }),
+          })
+          stageWikiPage(dir, p.id, p.md)
+        }
+        for (const p of pages) commitWikiPage(dir, p.id)
+      } catch (err) {
+        discardWikiPageStages(dir, pages.map((p) => p.id))
+        throw err
+      }
+      const outlineOf = new Map(outline.map((o) => [o.id, o] as const))
       const manifest: RepoWikiManifestDTO = {
         workspaceId,
         generatedAt: Date.now(),
         model: alive()?.sessionModel ?? '',
         durationMs: Date.now() - t0,
-        pages: pages.map((p) => ({ id: p.id, title: p.title, chars: p.chars })),
+        // LX-1：页级来源血缘随 manifest 持久化（files / focus = 大纲过滤后原值；sources = 程序赋号 s1..sn + 生成时语料指纹）
+        pages: pages.map((p) => {
+          const files = outlineOf.get(p.id)?.files ?? []
+          return { id: p.id, title: p.title, chars: p.chars, files: [...files], focus: outlineOf.get(p.id)?.focus ?? '', sources: buildPageSources(files, sha256Of) }
+        }),
         ...(usageSeen ? { usage: { ...usageTotal } } : {}),
-        // C1（RW-5）：生成基线随 manifest 记（语料 stats + gitHead——滞后对比源）
-        baseline: buildBaseline(root, corpus.map((c) => c.path)),
+        // C1（RW-5）：生成基线随 manifest 记（语料 stats + gitHead——滞后对比源）。
+        // LX-2：扫描见面但未入语料的文件随基线记录（skipped）——新增对拍口径：预算跳过 / 规则拒绝 / 二进制 / 读失败不算「新增」
+        baseline: buildBaseline(
+          root,
+          corpus.map((c) => c.path),
+          scan.files.filter((f) => !corpus.some((c) => c.path === f)),
+        ),
       }
-      const tmp = join(dir, 'manifest.json.tmp')
-      writeFileSync(tmp, JSON.stringify(manifest, null, 2), 'utf8')
-      renameSync(tmp, join(dir, 'manifest.json'))
+      writeWikiManifestAtomic(dir, manifest)
       const h = alive()
       if (h) {
         h.appendNarrative('repo-wiki/done', {
@@ -2238,6 +2473,27 @@ export function createHostService(opts: HostServiceOptions): HostService {
           requireString(p.workspaceId, 'workspaceId'),
           requireString(p.sessionId, 'sessionId'),
           requireString(p.dir, 'dir'),
+        )
+      // ── LX-3（随批 A）：页版本历史 / 修订正文 / 回滚（落链承载 = 活跃会话——版本记录只在当前会话链） ──
+      case IpcChannel.RepoWikiHistory:
+        return repoWikiHistory(
+          requireString(p.workspaceId, 'workspaceId'),
+          requireString(p.sessionId, 'sessionId'),
+          requireString(p.pageId, 'pageId'),
+        )
+      case IpcChannel.RepoWikiRevision:
+        return repoWikiRevision(
+          requireString(p.workspaceId, 'workspaceId'),
+          requireString(p.sessionId, 'sessionId'),
+          requireString(p.pageId, 'pageId'),
+          p.seq,
+        )
+      case IpcChannel.RepoWikiRollback:
+        return repoWikiRollback(
+          requireString(p.workspaceId, 'workspaceId'),
+          requireString(p.sessionId, 'sessionId'),
+          requireString(p.pageId, 'pageId'),
+          p.fromSeq,
         )
       // ── T-24（D2-S1 / PRD §2）：能力库条目面（CRUD 落链承载 = 活跃会话——memory CRUD 同款链同源） ──
       case IpcChannel.CapabilityList:

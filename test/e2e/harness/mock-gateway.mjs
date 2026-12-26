@@ -43,6 +43,7 @@ const MD = [
  */
 export function startMockGateway({ port = 0, chunkMs = 15, verbose = false } = {}) {
   let calls = 0
+  let wikiGen = 0 // RepoWiki 生成代数（大纲请求计——页正文带代号）
   const server = createServer((req, res) => {
     let raw = ''
     req.on('data', (c) => (raw += c))
@@ -81,6 +82,22 @@ export function startMockGateway({ port = 0, chunkMs = 15, verbose = false } = {
           send({ index: 0, delta: {}, finish_reason: reason })
           res.write('data: [DONE]\n\n')
           res.end()
+        }
+        // LiveX-Wiki 随批 A：RepoWiki 生成台本——大纲提示词回大纲 JSON（每次大纲 = 一代，代数 +1），页面提示词回带代号的
+        // 页正文（repo-wiki-batch-a 场景用：两代正文不同 → 版本历史回滚可观测）。
+        if (lastText.includes('你是仓库文档助手。以下 JSON 是工作区文本文件清单')) {
+          wikiGen++
+          send({ index: 0, delta: { role: 'assistant', content: JSON.stringify([
+            { id: '00', title: '项目总览', files: ['car.config.ts', 'a.txt'], focus: '总览' },
+            { id: '01', title: '文本资料', files: ['b.txt', 'c.txt'], focus: '' },
+          ]) }, finish_reason: null })
+          finish('stop')
+          return
+        }
+        if (lastText.includes('你是仓库文档助手。请为 RepoWiki 写页面「')) {
+          send({ index: 0, delta: { role: 'assistant', content: `# 页面正文\n\n生成代号 RW-GEN-${wikiGen}：本页由假模型网关按台本生成。\n\n- 要点一（第 ${wikiGen} 代）\n- 要点二\n` }, finish_reason: null })
+          finish('stop')
+          return
         }
         // CR-3（收尾轮 / 【继续执行】）：收尾提示词只交代（纯文本收尾 → 收口落 stopped，不再续轮）；
         // 首轮与【继续执行】的消息各回一个 tool call → 步数上限 1 立刻触达 → 轮次预算止损 → 追加收尾轮
