@@ -1,0 +1,1460 @@
+[
+  {
+    "id": "sw0-01 缺省折叠档非完全展开",
+    "file": "src/renderer/chat-fold.ts",
+    "find": "export const DEFAULT_FOLD_MODE: FoldMode = 'expanded'",
+    "replace": "export const DEFAULT_FOLD_MODE: FoldMode = 'standard'",
+    "count": 1,
+    "specs": [
+      "zb53-session-window-p0.spec.ts"
+    ],
+    "pattern": "zb53-1 |zb53-6 ",
+    "targets": [
+      "zb53-1 "
+    ],
+    "controls": [
+      "zb53-6 "
+    ],
+    "desc": "缺省档 = expanded（与逐行渲染一致）"
+  },
+  {
+    "id": "sw0-02 非法档位回退非缺省",
+    "file": "src/renderer/chat-fold.ts",
+    "find": "(FOLD_MODES as readonly string[]).includes(v) ? (v as FoldMode) : DEFAULT_FOLD_MODE",
+    "replace": "(FOLD_MODES as readonly string[]).includes(v) ? (v as FoldMode) : 'concise'",
+    "count": 1,
+    "specs": [
+      "zb53-session-window-p0.spec.ts"
+    ],
+    "pattern": "zb53-1 |zb53-6 ",
+    "targets": [
+      "zb53-1 "
+    ],
+    "controls": [
+      "zb53-6 "
+    ],
+    "desc": "normalizeFoldMode 非法值回退缺省"
+  },
+  {
+    "id": "sw0-03 非法收起时机回退非缺省",
+    "file": "src/renderer/chat-fold.ts",
+    "find": "(COLLAPSE_TIMINGS as readonly string[]).includes(v) ? (v as CollapseTiming) : DEFAULT_COLLAPSE_TIMING",
+    "replace": "(COLLAPSE_TIMINGS as readonly string[]).includes(v) ? (v as CollapseTiming) : 'onNextSend'",
+    "count": 1,
+    "specs": [
+      "zb53-session-window-p0.spec.ts"
+    ],
+    "pattern": "zb53-1 |zb53-6 ",
+    "targets": [
+      "zb53-1 "
+    ],
+    "controls": [
+      "zb53-6 "
+    ],
+    "desc": "normalizeCollapseTiming 非法值回退缺省"
+  },
+  {
+    "id": "sw0-04 思考块不算过程行",
+    "file": "src/renderer/chat-fold.ts",
+    "find": "return row.kind === 'item' && (row.item.kind === 'tool' || row.item.kind === 'think')",
+    "replace": "return row.kind === 'item' && (row.item.kind === 'tool')",
+    "count": 1,
+    "specs": [
+      "zb53-session-window-p0.spec.ts"
+    ],
+    "pattern": "zb53-2 |zb53-6 ",
+    "targets": [
+      "zb53-2 "
+    ],
+    "controls": [
+      "zb53-6 "
+    ],
+    "desc": "isProcessRow：思考块 = 过程行"
+  },
+  {
+    "id": "sw0-05 工具组不算过程行",
+    "file": "src/renderer/chat-fold.ts",
+    "find": "if (row.kind === 'group') return true",
+    "replace": "if (row.kind === 'group') return false",
+    "count": 1,
+    "specs": [
+      "zb53-session-window-p0.spec.ts"
+    ],
+    "pattern": "zb53-3 |zb53-6 ",
+    "targets": [
+      "zb53-3 "
+    ],
+    "controls": [
+      "zb53-6 "
+    ],
+    "desc": "isProcessRow：工具组 = 过程行"
+  },
+  {
+    "id": "sw0-06 详细档阈值 6→5",
+    "file": "src/renderer/chat-fold.ts",
+    "find": "export const DETAILED_FOLD_MIN_ROWS = 6",
+    "replace": "export const DETAILED_FOLD_MIN_ROWS = 5",
+    "count": 1,
+    "specs": [
+      "zb53-session-window-p0.spec.ts"
+    ],
+    "pattern": "zb53-3 |zb53-6 ",
+    "targets": [
+      "zb53-3 "
+    ],
+    "controls": [
+      "zb53-6 "
+    ],
+    "desc": "详细档：≥6 行才折"
+  },
+  {
+    "id": "sw0-07 标准档阈值 2→3",
+    "file": "src/renderer/chat-fold.ts",
+    "find": "export const STANDARD_FOLD_MIN_ROWS = 2",
+    "replace": "export const STANDARD_FOLD_MIN_ROWS = 3",
+    "count": 1,
+    "specs": [
+      "zb53-session-window-p0.spec.ts"
+    ],
+    "pattern": "zb53-3 |zb53-6 ",
+    "targets": [
+      "zb53-3 "
+    ],
+    "controls": [
+      "zb53-6 "
+    ],
+    "desc": "标准档：≥2 行才折"
+  },
+  {
+    "id": "sw0-08 简洁档阈值 1→2",
+    "file": "src/renderer/chat-fold.ts",
+    "find": "const minRows = mode === 'detailed' ? DETAILED_FOLD_MIN_ROWS : mode === 'standard' ? STANDARD_FOLD_MIN_ROWS : 1",
+    "replace": "const minRows = mode === 'detailed' ? DETAILED_FOLD_MIN_ROWS : mode === 'standard' ? STANDARD_FOLD_MIN_ROWS : 2",
+    "count": 1,
+    "specs": [
+      "zb53-session-window-p0.spec.ts"
+    ],
+    "pattern": "zb53-3 |zb53-6 ",
+    "targets": [
+      "zb53-3 "
+    ],
+    "controls": [
+      "zb53-6 "
+    ],
+    "desc": "简洁档：单行也折"
+  },
+  {
+    "id": "sw0-09 完全展开档也折叠",
+    "file": "src/renderer/chat-fold.ts",
+    "find": "if (mode === 'expanded' || run.length < minRows) {",
+    "replace": "if (run.length < minRows) {",
+    "count": 1,
+    "specs": [
+      "zb53-session-window-p0.spec.ts"
+    ],
+    "pattern": "zb53-2 |zb53-6 ",
+    "targets": [
+      "zb53-2 "
+    ],
+    "controls": [
+      "zb53-6 "
+    ],
+    "desc": "expanded 档永不折叠"
+  },
+  {
+    "id": "sw0-10 工具组计数不按 cardCount",
+    "file": "src/renderer/chat-fold.ts",
+    "find": "summary.tools += g.cardCount",
+    "replace": "summary.tools += 1",
+    "count": 1,
+    "specs": [
+      "zb53-session-window-p0.spec.ts"
+    ],
+    "pattern": "zb53-3 |zb53-6 ",
+    "targets": [
+      "zb53-3 "
+    ],
+    "controls": [
+      "zb53-6 "
+    ],
+    "desc": "摘要工具数：组按 cardCount 累计"
+  },
+  {
+    "id": "sw0-11 工具组需关注计数丢失",
+    "file": "src/renderer/chat-fold.ts",
+    "find": "summary.attention += g.attention",
+    "replace": "summary.attention += 0",
+    "count": 1,
+    "specs": [
+      "zb53-session-window-p0.spec.ts"
+    ],
+    "pattern": "zb53-3 |zb53-6 ",
+    "targets": [
+      "zb53-3 "
+    ],
+    "controls": [
+      "zb53-6 "
+    ],
+    "desc": "摘要需关注数：组 attention 累计"
+  },
+  {
+    "id": "sw0-12 工具组运行态丢失",
+    "file": "src/renderer/chat-fold.ts",
+    "find": "if (g.running) summary.running = true",
+    "replace": "if (false && g.running) summary.running = true",
+    "count": 1,
+    "specs": [
+      "zb53-session-window-p0.spec.ts"
+    ],
+    "pattern": "zb53-4 |zb53-6 ",
+    "targets": [
+      "zb53-4 "
+    ],
+    "controls": [
+      "zb53-6 "
+    ],
+    "desc": "摘要运行态：组 running"
+  },
+  {
+    "id": "sw0-13 思考段计数翻倍",
+    "file": "src/renderer/chat-fold.ts",
+    "find": "summary.thinking++",
+    "replace": "summary.thinking += 2",
+    "count": 1,
+    "specs": [
+      "zb53-session-window-p0.spec.ts"
+    ],
+    "pattern": "zb53-3 |zb53-6 ",
+    "targets": [
+      "zb53-3 "
+    ],
+    "controls": [
+      "zb53-6 "
+    ],
+    "desc": "摘要思考段数"
+  },
+  {
+    "id": "sw0-14 工具卡运行态丢失",
+    "file": "src/renderer/chat-fold.ts",
+    "find": "if (row.item.card.running) summary.running = true",
+    "replace": "if (false && row.item.card.running) summary.running = true",
+    "count": 1,
+    "specs": [
+      "zb53-session-window-p0.spec.ts"
+    ],
+    "pattern": "zb53-4 |zb53-6 ",
+    "targets": [
+      "zb53-4 "
+    ],
+    "controls": [
+      "zb53-6 "
+    ],
+    "desc": "摘要运行态：工具卡 running"
+  },
+  {
+    "id": "sw0-15 工具卡需关注计数丢失",
+    "file": "src/renderer/chat-fold.ts",
+    "find": "if (toolNeedsAttention(row.item.card)) summary.attention++",
+    "replace": "if (toolNeedsAttention(row.item.card)) summary.attention += 0",
+    "count": 1,
+    "specs": [
+      "zb53-session-window-p0.spec.ts"
+    ],
+    "pattern": "zb53-4 |zb53-6 ",
+    "targets": [
+      "zb53-4 "
+    ],
+    "controls": [
+      "zb53-6 "
+    ],
+    "desc": "摘要需关注数：toolNeedsAttention"
+  },
+  {
+    "id": "sw0-16 步数不含思考",
+    "file": "src/renderer/chat-fold.ts",
+    "find": "const steps = summary.thinking + summary.tools",
+    "replace": "const steps = summary.tools",
+    "count": 1,
+    "specs": [
+      "zb53-session-window-p0.spec.ts"
+    ],
+    "pattern": "zb53-3 |zb53-6 ",
+    "targets": [
+      "zb53-3 "
+    ],
+    "controls": [
+      "zb53-6 "
+    ],
+    "desc": "摘要文案：步数 = 思考 + 工具"
+  },
+  {
+    "id": "sw0-17 摘要不报思考段",
+    "file": "src/renderer/chat-fold.ts",
+    "find": "if (summary.thinking > 0) parts.push(`思考 ${summary.thinking} 段`)",
+    "replace": "if (false) parts.push(`思考 ${summary.thinking} 段`)",
+    "count": 1,
+    "specs": [
+      "zb53-session-window-p0.spec.ts"
+    ],
+    "pattern": "zb53-3 |zb53-6 ",
+    "targets": [
+      "zb53-3 "
+    ],
+    "controls": [
+      "zb53-6 "
+    ],
+    "desc": "摘要文案：思考段"
+  },
+  {
+    "id": "sw0-18 摘要不报工具次数",
+    "file": "src/renderer/chat-fold.ts",
+    "find": "if (summary.tools > 0) parts.push(`工具 ${summary.tools} 次`)",
+    "replace": "if (false) parts.push(`工具 ${summary.tools} 次`)",
+    "count": 1,
+    "specs": [
+      "zb53-session-window-p0.spec.ts"
+    ],
+    "pattern": "zb53-3 |zb53-6 ",
+    "targets": [
+      "zb53-3 "
+    ],
+    "controls": [
+      "zb53-6 "
+    ],
+    "desc": "摘要文案：工具次数"
+  },
+  {
+    "id": "sw0-19 finalOnly 不加前缀",
+    "file": "src/renderer/chat-fold.ts",
+    "find": "if (mode === 'finalOnly') parts.unshift('仅最终回答')",
+    "replace": "if (false && mode === 'finalOnly') parts.unshift('仅最终回答')",
+    "count": 1,
+    "specs": [
+      "zb53-session-window-p0.spec.ts"
+    ],
+    "pattern": "zb53-4 |zb53-6 ",
+    "targets": [
+      "zb53-4 "
+    ],
+    "controls": [
+      "zb53-6 "
+    ],
+    "desc": "摘要文案：finalOnly 前缀「仅最终回答」"
+  },
+  {
+    "id": "sw0-20 需关注项不恒展开",
+    "file": "src/renderer/chat-fold.ts",
+    "find": "if (summary.attention > 0) return true",
+    "replace": "if (false) return true",
+    "count": 1,
+    "specs": [
+      "zb53-session-window-p0.spec.ts"
+    ],
+    "pattern": "zb53-3 |zb53-6 ",
+    "targets": [
+      "zb53-3 "
+    ],
+    "controls": [
+      "zb53-6 "
+    ],
+    "desc": "默认展开：需关注项恒展开（fail-visible）"
+  },
+  {
+    "id": "sw0-21 finalOnly 运行中也展开",
+    "file": "src/renderer/chat-fold.ts",
+    "find": "if (mode === 'finalOnly') return false",
+    "replace": "if (false && mode === 'finalOnly') return false",
+    "count": 1,
+    "specs": [
+      "zb53-session-window-p0.spec.ts"
+    ],
+    "pattern": "zb53-4 |zb53-6 ",
+    "targets": [
+      "zb53-4 "
+    ],
+    "controls": [
+      "zb53-6 "
+    ],
+    "desc": "默认展开：finalOnly 只因需关注展开"
+  },
+  {
+    "id": "sw0-22 运行中不展开",
+    "file": "src/renderer/chat-fold.ts",
+    "find": "if (summary.running) return true",
+    "replace": "if (false && summary.running) return true",
+    "count": 1,
+    "specs": [
+      "zb53-session-window-p0.spec.ts"
+    ],
+    "pattern": "zb53-4 |zb53-6 ",
+    "targets": [
+      "zb53-4 "
+    ],
+    "controls": [
+      "zb53-6 "
+    ],
+    "desc": "默认展开：运行中展开"
+  },
+  {
+    "id": "sw0-23 onNextSend 不看最新回合",
+    "file": "src/renderer/chat-fold.ts",
+    "find": "if (timing === 'onNextSend' && latestTurn) return true",
+    "replace": "if (timing === 'onNextSend') return true",
+    "count": 1,
+    "specs": [
+      "zb53-session-window-p0.spec.ts"
+    ],
+    "pattern": "zb53-4 |zb53-6 ",
+    "targets": [
+      "zb53-4 "
+    ],
+    "controls": [
+      "zb53-6 "
+    ],
+    "desc": "默认展开：onNextSend 仅最新回合展开"
+  },
+  {
+    "id": "sw0-24 折叠段键不按首行 seq",
+    "file": "src/renderer/chat-fold.ts",
+    "find": "key: `fold-${run[0]!.seq}`,",
+    "replace": "key: `fold-0`,",
+    "count": 1,
+    "specs": [
+      "zb53-session-window-p0.spec.ts"
+    ],
+    "pattern": "zb53-3 |zb53-6 ",
+    "targets": [
+      "zb53-3 "
+    ],
+    "controls": [
+      "zb53-6 "
+    ],
+    "desc": "折叠段键 = fold-<首行 seq>"
+  },
+  {
+    "id": "sw0-25 工具组行键不带 seq",
+    "file": "src/renderer/chat-fold.ts",
+    "find": "row.kind === 'group' ? `g-${row.seq}`",
+    "replace": "row.kind === 'group' ? `g-x`",
+    "count": 1,
+    "specs": [
+      "zb53-session-window-p0.spec.ts"
+    ],
+    "pattern": "zb53-2 |zb53-6 ",
+    "targets": [
+      "zb53-2 "
+    ],
+    "controls": [
+      "zb53-6 "
+    ],
+    "desc": "行键：工具组 g-<seq>"
+  },
+  {
+    "id": "sw0-26 工具卡行键不带 seq",
+    "file": "src/renderer/chat-fold.ts",
+    "find": "row.item.kind === 'tool' ? `t-${row.seq}`",
+    "replace": "row.item.kind === 'tool' ? `t-x`",
+    "count": 1,
+    "specs": [
+      "zb53-session-window-p0.spec.ts"
+    ],
+    "pattern": "zb53-2 |zb53-6 ",
+    "targets": [
+      "zb53-2 "
+    ],
+    "controls": [
+      "zb53-6 "
+    ],
+    "desc": "行键：工具卡 t-<seq>"
+  },
+  {
+    "id": "sw0-27 非过程行前不冲刷过程段",
+    "file": "src/renderer/chat-fold.ts",
+    "find": "    } else {\n      flush()\n      segments.push({ kind: 'row', key: rowKeyOf(row), row })",
+    "replace": "    } else {\n      segments.push({ kind: 'row', key: rowKeyOf(row), row })",
+    "count": 1,
+    "specs": [
+      "zb53-session-window-p0.spec.ts"
+    ],
+    "pattern": "zb53-3 |zb53-6 ",
+    "targets": [
+      "zb53-3 "
+    ],
+    "controls": [
+      "zb53-6 "
+    ],
+    "desc": "回合边界切段：非过程行前 flush（不跨段合并）"
+  },
+  {
+    "id": "sw0-28 需关注徽标判定恒假",
+    "file": "src/renderer/chat-fold.ts",
+    "find": "return seg.summary.attention > 0",
+    "replace": "return false",
+    "count": 1,
+    "specs": [
+      "zb53-session-window-p0.spec.ts"
+    ],
+    "pattern": "zb53-3 |zb53-6 ",
+    "targets": [
+      "zb53-3 "
+    ],
+    "controls": [
+      "zb53-6 "
+    ],
+    "desc": "foldHasAttention"
+  },
+  {
+    "id": "sw0-29 latestTurn 不看入参",
+    "file": "src/renderer/chat-fold.ts",
+    "find": "const latestTurn = opts.latestTurn === true",
+    "replace": "const latestTurn = true",
+    "count": 1,
+    "specs": [
+      "zb53-session-window-p0.spec.ts"
+    ],
+    "pattern": "zb53-4 |zb53-6 ",
+    "targets": [
+      "zb53-4 "
+    ],
+    "controls": [
+      "zb53-6 "
+    ],
+    "desc": "latestTurn 严格布尔"
+  },
+  {
+    "id": "sw0-30 会话窗口键不带会话 id",
+    "file": "src/renderer/session-window.ts",
+    "find": "return `${SESSION_WINDOW_KEY_PREFIX}::${wsId}::${sid}`",
+    "replace": "return `${SESSION_WINDOW_KEY_PREFIX}::${wsId}`",
+    "count": 1,
+    "specs": [
+      "zb53-session-window-p0.spec.ts"
+    ],
+    "pattern": "zb53-5 |zb53-6 ",
+    "targets": [
+      "zb53-5 "
+    ],
+    "controls": [
+      "zb53-6 "
+    ],
+    "desc": "端侧偏好按 ws::sid 隔离"
+  },
+  {
+    "id": "sw0-32 未注册 View 不回 chat",
+    "file": "src/renderer/session-window.ts",
+    "find": "  if (isRegisteredConversationView(v)) return v as SessionView\n  return 'chat'",
+    "replace": "  if (isRegisteredConversationView(v)) return v as SessionView\n  return 'trace'",
+    "count": 1,
+    "specs": [
+      "zb53-session-window-p0.spec.ts"
+    ],
+    "pattern": "zb53-5 |zb53-6 ",
+    "targets": [
+      "zb53-5 "
+    ],
+    "controls": [
+      "zb53-6 "
+    ],
+    "desc": "normalizeSessionView：未知 id 回 chat"
+  },
+  {
+    "id": "sw0-33 非字符串 View 回退非 chat",
+    "file": "src/renderer/session-window.ts",
+    "find": "  if (typeof v !== 'string') return 'chat'",
+    "replace": "  if (typeof v !== 'string') return 'trace'",
+    "count": 1,
+    "specs": [
+      "zb53-session-window-p0.spec.ts"
+    ],
+    "pattern": "zb53-5 |zb53-6 ",
+    "targets": [
+      "zb53-5 "
+    ],
+    "controls": [
+      "zb53-6 "
+    ],
+    "desc": "normalizeSessionView：非字符串回 chat"
+  },
+  {
+    "id": "sw0-34 缺省 View 非 chat",
+    "file": "src/renderer/session-window.ts",
+    "find": "  view: 'chat',\n  foldMode: DEFAULT_FOLD_MODE,",
+    "replace": "  view: 'trace',\n  foldMode: DEFAULT_FOLD_MODE,",
+    "count": 1,
+    "specs": [
+      "zb53-session-window-p0.spec.ts"
+    ],
+    "pattern": "zb53-5 |zb53-6 ",
+    "targets": [
+      "zb53-5 "
+    ],
+    "controls": [
+      "zb53-6 "
+    ],
+    "desc": "缺省偏好 view = chat"
+  },
+  {
+    "id": "sw0-35 坏 JSON 不降级",
+    "file": "src/renderer/session-window.ts",
+    "find": "  } catch {\n    return { ...DEFAULT_SESSION_WINDOW_PREFS }\n  }\n}\n\nexport function writeSessionWindowPrefs",
+    "replace": "  } catch {\n    throw new Error('bad prefs')\n  }\n}\n\nexport function writeSessionWindowPrefs",
+    "count": 1,
+    "specs": [
+      "zb53-session-window-p0.spec.ts"
+    ],
+    "pattern": "zb53-5 |zb53-6 ",
+    "targets": [
+      "zb53-5 "
+    ],
+    "controls": [
+      "zb53-6 "
+    ],
+    "desc": "读偏好：坏 JSON / 读抛错降级缺省"
+  },
+  {
+    "id": "sw0-36 写偏好失败报成功",
+    "file": "src/renderer/session-window.ts",
+    "find": "  } catch {\n    return false\n  }\n}\n\n/** 仅改 view",
+    "replace": "  } catch {\n    return true\n  }\n}\n\n/** 仅改 view",
+    "count": 1,
+    "specs": [
+      "zb53-session-window-p0.spec.ts"
+    ],
+    "pattern": "zb53-5 |zb53-6 ",
+    "targets": [
+      "zb53-5 "
+    ],
+    "controls": [
+      "zb53-6 "
+    ],
+    "desc": "写偏好失败返回 false"
+  },
+  {
+    "id": "sw0-37 写偏好不落传入值",
+    "file": "src/renderer/session-window.ts",
+    "find": "store.setItem(sessionWindowKey(wsId, sid), JSON.stringify(prefs))",
+    "replace": "store.setItem(sessionWindowKey(wsId, sid), JSON.stringify(DEFAULT_SESSION_WINDOW_PREFS))",
+    "count": 1,
+    "specs": [
+      "zb53-session-window-p0.spec.ts"
+    ],
+    "pattern": "zb53-5 |zb53-6 ",
+    "targets": [
+      "zb53-5 "
+    ],
+    "controls": [
+      "zb53-6 "
+    ],
+    "desc": "写偏好落盘"
+  },
+  {
+    "id": "sw0-38 切 View 重置折叠偏好",
+    "file": "src/renderer/session-window.ts",
+    "find": "return { ...prefs, view: normalizeSessionView(view) }",
+    "replace": "return { ...DEFAULT_SESSION_WINDOW_PREFS, view: normalizeSessionView(view) }",
+    "count": 1,
+    "specs": [
+      "zb53-session-window-p0.spec.ts"
+    ],
+    "pattern": "zb53-5 |zb53-6 ",
+    "targets": [
+      "zb53-5 "
+    ],
+    "controls": [
+      "zb53-6 "
+    ],
+    "desc": "withSessionView 仅改 view"
+  },
+  {
+    "id": "sw0-39 同 id 重开不去重",
+    "file": "src/renderer/right-dock.ts",
+    "find": "const tabs = idx >= 0 ? base.map((t, i) => (i === idx ? tab : t)) : [...base, tab]",
+    "replace": "const tabs = [...base, tab]",
+    "count": 1,
+    "specs": [
+      "zb53-session-window-p0.spec.ts"
+    ],
+    "pattern": "zb53-6 |zb53-1 ",
+    "targets": [
+      "zb53-6 "
+    ],
+    "controls": [
+      "zb53-1 "
+    ],
+    "desc": "openDockTab：同 id 去重"
+  },
+  {
+    "id": "sw0-40 同 id 重开不覆盖参数",
+    "file": "src/renderer/right-dock.ts",
+    "find": "const tabs = idx >= 0 ? base.map((t, i) => (i === idx ? tab : t)) : [...base, tab]",
+    "replace": "const tabs = idx >= 0 ? base.map((t, i) => (i === idx ? t : t)) : [...base, tab]",
+    "count": 1,
+    "specs": [
+      "zb53-session-window-p0.spec.ts"
+    ],
+    "pattern": "zb53-6 |zb53-1 ",
+    "targets": [
+      "zb53-6 "
+    ],
+    "controls": [
+      "zb53-1 "
+    ],
+    "desc": "openDockTab：file tab 以新参数覆盖"
+  },
+  {
+    "id": "sw0-41 新子链不替换旧子链",
+    "file": "src/renderer/right-dock.ts",
+    "find": "? state.tabs.filter((t) => t.kind !== 'subchain' || t.id === tab.id)",
+    "replace": "? state.tabs",
+    "count": 1,
+    "specs": [
+      "zb53-session-window-p0.spec.ts"
+    ],
+    "pattern": "zb53-6 |zb53-1 ",
+    "targets": [
+      "zb53-6 "
+    ],
+    "controls": [
+      "zb53-1 "
+    ],
+    "desc": "子链 tab 单活动：新子链替换旧 subchain"
+  },
+  {
+    "id": "sw0-42 打开 tab 不激活",
+    "file": "src/renderer/right-dock.ts",
+    "find": "return { ...state, tabs, activeId: tab.id, collapsed: false }",
+    "replace": "return { ...state, tabs, activeId: state.activeId, collapsed: false }",
+    "count": 1,
+    "specs": [
+      "zb53-session-window-p0.spec.ts"
+    ],
+    "pattern": "zb53-6 |zb53-1 ",
+    "targets": [
+      "zb53-6 "
+    ],
+    "controls": [
+      "zb53-1 "
+    ],
+    "desc": "openDockTab 聚焦到新 tab"
+  },
+  {
+    "id": "sw0-43 打开 tab 不清收起",
+    "file": "src/renderer/right-dock.ts",
+    "find": "return { ...state, tabs, activeId: tab.id, collapsed: false }",
+    "replace": "return { ...state, tabs, activeId: tab.id, collapsed: state.collapsed }",
+    "count": 1,
+    "specs": [
+      "zb53-session-window-p0.spec.ts"
+    ],
+    "pattern": "zb53-6 |zb53-1 ",
+    "targets": [
+      "zb53-6 "
+    ],
+    "controls": [
+      "zb53-1 "
+    ],
+    "desc": "openDockTab 自动展开右栏"
+  },
+  {
+    "id": "sw0-44 关活动 tab 回退左侧邻位",
+    "file": "src/renderer/right-dock.ts",
+    "find": "? (tabs[Math.min(idx, tabs.length - 1)]?.id ?? null)",
+    "replace": "? (tabs[Math.max(idx - 1, 0)]?.id ?? null)",
+    "count": 1,
+    "specs": [
+      "zb53-session-window-p0.spec.ts"
+    ],
+    "pattern": "zb53-6 |zb53-1 ",
+    "targets": [
+      "zb53-6 "
+    ],
+    "controls": [
+      "zb53-1 "
+    ],
+    "desc": "closeDockTab：回退同 index（右侧邻位）"
+  },
+  {
+    "id": "sw0-45 关到空不回落 null",
+    "file": "src/renderer/right-dock.ts",
+    "find": "? (tabs[Math.min(idx, tabs.length - 1)]?.id ?? null)",
+    "replace": "? (tabs[Math.min(idx, tabs.length - 1)]?.id ?? 'produced')",
+    "count": 1,
+    "specs": [
+      "zb53-session-window-p0.spec.ts"
+    ],
+    "pattern": "zb53-6 |zb53-1 ",
+    "targets": [
+      "zb53-6 "
+    ],
+    "controls": [
+      "zb53-1 "
+    ],
+    "desc": "closeDockTab：关到空 activeId = null"
+  },
+  {
+    "id": "sw0-46 关非活动 tab 也改活动项",
+    "file": "src/renderer/right-dock.ts",
+    "find": "const activeId = state.activeId === id || state.activeId === null",
+    "replace": "const activeId = true",
+    "count": 1,
+    "specs": [
+      "zb53-session-window-p0.spec.ts"
+    ],
+    "pattern": "zb53-6 |zb53-1 ",
+    "targets": [
+      "zb53-6 "
+    ],
+    "controls": [
+      "zb53-1 "
+    ],
+    "desc": "closeDockTab：关非活动 tab 活动项不变"
+  },
+  {
+    "id": "sw0-47 关到空不清全屏",
+    "file": "src/renderer/right-dock.ts",
+    "find": "fullscreen: tabs.length > 0 ? state.fullscreen : false",
+    "replace": "fullscreen: state.fullscreen",
+    "count": 1,
+    "specs": [
+      "zb53-session-window-p0.spec.ts"
+    ],
+    "pattern": "zb53-6 |zb53-1 ",
+    "targets": [
+      "zb53-6 "
+    ],
+    "controls": [
+      "zb53-1 "
+    ],
+    "desc": "closeDockTab：关到空清 fullscreen"
+  },
+  {
+    "id": "sw0-48 关到空不清收起",
+    "file": "src/renderer/right-dock.ts",
+    "find": "collapsed: tabs.length > 0 ? state.collapsed : false }",
+    "replace": "collapsed: state.collapsed }",
+    "count": 1,
+    "specs": [
+      "zb53-session-window-p0.spec.ts"
+    ],
+    "pattern": "zb53-6 |zb53-1 ",
+    "targets": [
+      "zb53-6 "
+    ],
+    "controls": [
+      "zb53-1 "
+    ],
+    "desc": "closeDockTab：关到空清 collapsed"
+  },
+  {
+    "id": "sw0-49 激活不存在 id 也改状态",
+    "file": "src/renderer/right-dock.ts",
+    "find": "if (!state.tabs.some((t) => t.id === id)) return state",
+    "replace": "if (false) return state",
+    "count": 1,
+    "specs": [
+      "zb53-session-window-p0.spec.ts"
+    ],
+    "pattern": "zb53-6 |zb53-1 ",
+    "targets": [
+      "zb53-6 "
+    ],
+    "controls": [
+      "zb53-1 "
+    ],
+    "desc": "activateDockTab：未知 id no-op"
+  },
+  {
+    "id": "sw0-50 重复激活活动 tab 不清收起",
+    "file": "src/renderer/right-dock.ts",
+    "find": "if (state.activeId === id && !state.collapsed) return state",
+    "replace": "if (state.activeId === id) return state",
+    "count": 1,
+    "specs": [
+      "zb53-session-window-p0.spec.ts"
+    ],
+    "pattern": "zb53-6 |zb53-1 ",
+    "targets": [
+      "zb53-6 "
+    ],
+    "controls": [
+      "zb53-1 "
+    ],
+    "desc": "activateDockTab：已活动但收起 → 仍展开"
+  },
+  {
+    "id": "sw0-51 激活 tab 不清收起",
+    "file": "src/renderer/right-dock.ts",
+    "find": "return { ...state, activeId: id, collapsed: false }",
+    "replace": "return { ...state, activeId: id, collapsed: state.collapsed }",
+    "count": 1,
+    "specs": [
+      "zb53-session-window-p0.spec.ts"
+    ],
+    "pattern": "zb53-6 |zb53-1 ",
+    "targets": [
+      "zb53-6 "
+    ],
+    "controls": [
+      "zb53-1 "
+    ],
+    "desc": "activateDockTab 清收起"
+  },
+  {
+    "id": "sw0-52 收起不退全屏",
+    "file": "src/renderer/right-dock.ts",
+    "find": "return { ...state, collapsed, fullscreen: collapsed ? false : state.fullscreen }",
+    "replace": "return { ...state, collapsed, fullscreen: state.fullscreen }",
+    "count": 1,
+    "specs": [
+      "zb53-session-window-p0.spec.ts"
+    ],
+    "pattern": "zb53-6 |zb53-1 ",
+    "targets": [
+      "zb53-6 "
+    ],
+    "controls": [
+      "zb53-1 "
+    ],
+    "desc": "toggleDockCollapsed：收起即退全屏"
+  },
+  {
+    "id": "sw0-53 全屏只进不出",
+    "file": "src/renderer/right-dock.ts",
+    "find": "return { ...state, fullscreen: !state.fullscreen, collapsed: false }",
+    "replace": "return { ...state, fullscreen: true, collapsed: false }",
+    "count": 1,
+    "specs": [
+      "zb53-session-window-p0.spec.ts"
+    ],
+    "pattern": "zb53-6 |zb53-1 ",
+    "targets": [
+      "zb53-6 "
+    ],
+    "controls": [
+      "zb53-1 "
+    ],
+    "desc": "toggleDockFullscreen：可切回"
+  },
+  {
+    "id": "sw0-54 进全屏不清收起",
+    "file": "src/renderer/right-dock.ts",
+    "find": "return { ...state, fullscreen: !state.fullscreen, collapsed: false }",
+    "replace": "return { ...state, fullscreen: !state.fullscreen, collapsed: state.collapsed }",
+    "count": 1,
+    "specs": [
+      "zb53-session-window-p0.spec.ts"
+    ],
+    "pattern": "zb53-6 |zb53-1 ",
+    "targets": [
+      "zb53-6 "
+    ],
+    "controls": [
+      "zb53-1 "
+    ],
+    "desc": "toggleDockFullscreen：进全屏清收起"
+  },
+  {
+    "id": "sw0-55 空 dock 切换非 no-op",
+    "file": "src/renderer/right-dock.ts",
+    "find": "if (state.tabs.length === 0) return state",
+    "replace": "if (false) return state",
+    "count": 2,
+    "specs": [
+      "zb53-session-window-p0.spec.ts"
+    ],
+    "pattern": "zb53-6 |zb53-1 ",
+    "targets": [
+      "zb53-6 "
+    ],
+    "controls": [
+      "zb53-1 "
+    ],
+    "desc": "空 dock：全屏 / 收起切换 no-op"
+  },
+  {
+    "id": "sw0-56 空 dock 右栏开关非 no-op",
+    "file": "src/renderer/right-dock.ts",
+    "find": "if (state.tabs.length === 0 || state.collapsed) return state",
+    "replace": "if (state.collapsed) return state",
+    "count": 1,
+    "specs": [
+      "zb53-session-window-p0.spec.ts"
+    ],
+    "pattern": "zb53-6 |zb53-1 ",
+    "targets": [
+      "zb53-6 "
+    ],
+    "controls": [
+      "zb53-1 "
+    ],
+    "desc": "collapseDock：空 dock no-op"
+  },
+  {
+    "id": "sw0-57 右栏开关收起不退全屏",
+    "file": "src/renderer/right-dock.ts",
+    "find": "return { ...state, collapsed: true, fullscreen: false }",
+    "replace": "return { ...state, collapsed: true, fullscreen: state.fullscreen }",
+    "count": 1,
+    "specs": [
+      "zb53-session-window-p0.spec.ts"
+    ],
+    "pattern": "zb53-6 |zb53-1 ",
+    "targets": [
+      "zb53-6 "
+    ],
+    "controls": [
+      "zb53-1 "
+    ],
+    "desc": "collapseDock：收起同时退全屏"
+  },
+  {
+    "id": "sw0-58 收起态仍可见",
+    "file": "src/renderer/right-dock.ts",
+    "find": "return state.tabs.length > 0 && !state.collapsed",
+    "replace": "return state.tabs.length > 0",
+    "count": 1,
+    "specs": [
+      "zb53-session-window-p0.spec.ts"
+    ],
+    "pattern": "zb53-6 |zb53-1 ",
+    "targets": [
+      "zb53-6 "
+    ],
+    "controls": [
+      "zb53-1 "
+    ],
+    "desc": "isDockVisible"
+  },
+  {
+    "id": "sw0-59 收起态 tab 仍显示",
+    "file": "src/renderer/right-dock.ts",
+    "find": "return !state.collapsed && state.tabs.some((t) => t.id === id)",
+    "replace": "return state.tabs.some((t) => t.id === id)",
+    "count": 1,
+    "specs": [
+      "zb53-session-window-p0.spec.ts"
+    ],
+    "pattern": "zb53-6 |zb53-1 ",
+    "targets": [
+      "zb53-6 "
+    ],
+    "controls": [
+      "zb53-1 "
+    ],
+    "desc": "isDockTabShown"
+  },
+  {
+    "id": "sw0-60 活动 id 失效不回退首枚",
+    "file": "src/renderer/right-dock.ts",
+    "find": "return state.tabs.find((t) => t.id === state.activeId) ?? state.tabs[0] ?? null",
+    "replace": "return state.tabs.find((t) => t.id === state.activeId) ?? null",
+    "count": 1,
+    "specs": [
+      "zb53-session-window-p0.spec.ts"
+    ],
+    "pattern": "zb53-6 |zb53-1 ",
+    "targets": [
+      "zb53-6 "
+    ],
+    "controls": [
+      "zb53-1 "
+    ],
+    "desc": "activeDockTabOf：失效回退首枚"
+  },
+  {
+    "id": "sw0-61 文件 tab 标题恒带变更后缀",
+    "file": "src/renderer/right-dock.ts",
+    "find": "return tab.openDiffTab ? `${name} · 变更` : name",
+    "replace": "return tab.openDiffTab ? `${name} · 变更` : `${name} · 变更`",
+    "count": 1,
+    "specs": [
+      "zb53-session-window-p0.spec.ts"
+    ],
+    "pattern": "zb53-6 |zb53-1 ",
+    "targets": [
+      "zb53-6 "
+    ],
+    "controls": [
+      "zb53-1 "
+    ],
+    "desc": "dockTabTitle：仅 diff 态带「· 变更」"
+  },
+  {
+    "id": "sw0-62 子链标题不带 id",
+    "file": "src/renderer/right-dock.ts",
+    "find": "return `子链 ${tab.childId}`",
+    "replace": "return `子链`",
+    "count": 1,
+    "specs": [
+      "zb53-session-window-p0.spec.ts"
+    ],
+    "pattern": "zb53-6 |zb53-1 ",
+    "targets": [
+      "zb53-6 "
+    ],
+    "controls": [
+      "zb53-1 "
+    ],
+    "desc": "dockTabTitle：子链 <childId>"
+  },
+  {
+    "id": "sw0-63 文件 tab 标题用全路径",
+    "file": "src/renderer/right-dock.ts",
+    "find": "const name = baseName(tab.path)",
+    "replace": "const name = tab.path",
+    "count": 1,
+    "specs": [
+      "zb53-session-window-p0.spec.ts"
+    ],
+    "pattern": "zb53-6 |zb53-1 ",
+    "targets": [
+      "zb53-6 "
+    ],
+    "controls": [
+      "zb53-1 "
+    ],
+    "desc": "dockTabTitle：文件取 basename"
+  },
+  {
+    "id": "sw0-64 空 path 文件 tab 不丢弃",
+    "file": "src/renderer/right-dock.ts",
+    "find": "if (typeof path !== 'string' || path === '') return null",
+    "replace": "if (typeof path !== 'string') return null",
+    "count": 1,
+    "specs": [
+      "zb53-session-window-p0.spec.ts"
+    ],
+    "pattern": "zb53-7 |zb53-1 ",
+    "targets": [
+      "zb53-7 "
+    ],
+    "controls": [
+      "zb53-1 "
+    ],
+    "desc": "normalizeTab：file 须有非空 path"
+  },
+  {
+    "id": "sw0-65 文件来源恒 attach",
+    "file": "src/renderer/right-dock.ts",
+    "find": "const source = r['source'] === 'attach' ? 'attach' : 'produced'",
+    "replace": "const source = r['source'] === 'attach' ? 'attach' : 'attach'",
+    "count": 1,
+    "specs": [
+      "zb53-session-window-p0.spec.ts"
+    ],
+    "pattern": "zb53-7 |zb53-1 ",
+    "targets": [
+      "zb53-7 "
+    ],
+    "controls": [
+      "zb53-1 "
+    ],
+    "desc": "normalizeTab：source 归一（非 attach = produced）"
+  },
+  {
+    "id": "sw0-66 openDiffTab 认真值",
+    "file": "src/renderer/right-dock.ts",
+    "find": "...(r['openDiffTab'] === true ? { openDiffTab: true } : {}),",
+    "replace": "...(r['openDiffTab'] ? { openDiffTab: true } : {}),",
+    "count": 1,
+    "specs": [
+      "zb53-session-window-p0.spec.ts"
+    ],
+    "pattern": "zb53-7 |zb53-1 ",
+    "targets": [
+      "zb53-7 "
+    ],
+    "controls": [
+      "zb53-1 "
+    ],
+    "desc": "normalizeTab：openDiffTab 只认 === true"
+  },
+  {
+    "id": "sw0-67 子链缺 parent 不丢弃",
+    "file": "src/renderer/right-dock.ts",
+    "find": "if (typeof childId !== 'string' || childId === '' || typeof parentSessionId !== 'string') return null",
+    "replace": "if (typeof childId !== 'string' || childId === '') return null",
+    "count": 1,
+    "specs": [
+      "zb53-session-window-p0.spec.ts"
+    ],
+    "pattern": "zb53-7 |zb53-1 ",
+    "targets": [
+      "zb53-7 "
+    ],
+    "controls": [
+      "zb53-1 "
+    ],
+    "desc": "normalizeTab：子链须有 parentSessionId"
+  },
+  {
+    "id": "sw0-68 重复 id 不去重",
+    "file": "src/renderer/right-dock.ts",
+    "find": "if (!tab || seen.has(tab.id)) continue",
+    "replace": "if (!tab) continue",
+    "count": 1,
+    "specs": [
+      "zb53-session-window-p0.spec.ts"
+    ],
+    "pattern": "zb53-7 |zb53-1 ",
+    "targets": [
+      "zb53-7 "
+    ],
+    "controls": [
+      "zb53-1 "
+    ],
+    "desc": "normalizeDock：重复 id 丢弃"
+  },
+  {
+    "id": "sw0-69 活动 id 失效不回退",
+    "file": "src/renderer/right-dock.ts",
+    "find": "const activeId = rawActive !== null && tabs.some((t) => t.id === rawActive) ? rawActive : (tabs[0]?.id ?? null)",
+    "replace": "const activeId = rawActive !== null && tabs.some((t) => t.id === rawActive) ? rawActive : rawActive",
+    "count": 1,
+    "specs": [
+      "zb53-session-window-p0.spec.ts"
+    ],
+    "pattern": "zb53-7 |zb53-1 ",
+    "targets": [
+      "zb53-7 "
+    ],
+    "controls": [
+      "zb53-1 "
+    ],
+    "desc": "normalizeDock：活动 id 失效回退首枚 / 空 = null"
+  },
+  {
+    "id": "sw0-70 空 tabs 保留全屏",
+    "file": "src/renderer/right-dock.ts",
+    "find": "const fullscreen = tabs.length > 0 && r['fullscreen'] === true",
+    "replace": "const fullscreen = r['fullscreen'] === true",
+    "count": 1,
+    "specs": [
+      "zb53-session-window-p0.spec.ts"
+    ],
+    "pattern": "zb53-7 |zb53-1 ",
+    "targets": [
+      "zb53-7 "
+    ],
+    "controls": [
+      "zb53-1 "
+    ],
+    "desc": "normalizeDock：无 tab 不可能全屏"
+  },
+  {
+    "id": "sw0-71 全屏与收起并存",
+    "file": "src/renderer/right-dock.ts",
+    "find": "collapsed: tabs.length > 0 && !fullscreen && r['collapsed'] === true }",
+    "replace": "collapsed: tabs.length > 0 && r['collapsed'] === true }",
+    "count": 1,
+    "specs": [
+      "zb53-session-window-p0.spec.ts"
+    ],
+    "pattern": "zb53-7 |zb53-1 ",
+    "targets": [
+      "zb53-7 "
+    ],
+    "controls": [
+      "zb53-1 "
+    ],
+    "desc": "normalizeDock：全屏优先于收起"
+  },
+  {
+    "id": "sw0-72 tabs 非数组不降级",
+    "file": "src/renderer/right-dock.ts",
+    "find": "const rawTabs = Array.isArray(r['tabs']) ? r['tabs'] : []",
+    "replace": "const rawTabs = Array.isArray(r['tabs']) ? r['tabs'] : ({} as unknown[])",
+    "count": 1,
+    "specs": [
+      "zb53-session-window-p0.spec.ts"
+    ],
+    "pattern": "zb53-7 |zb53-1 ",
+    "targets": [
+      "zb53-7 "
+    ],
+    "controls": [
+      "zb53-1 "
+    ],
+    "desc": "normalizeDock：tabs 非数组 = 空"
+  },
+  {
+    "id": "sw0-73 dock 键不带会话 id",
+    "file": "src/renderer/right-dock.ts",
+    "find": "return `${DOCK_KEY_PREFIX}::${wsId}::${sid}`",
+    "replace": "return `${DOCK_KEY_PREFIX}::${wsId}`",
+    "count": 1,
+    "specs": [
+      "zb53-session-window-p0.spec.ts"
+    ],
+    "pattern": "zb53-7 |zb53-1 ",
+    "targets": [
+      "zb53-7 "
+    ],
+    "controls": [
+      "zb53-1 "
+    ],
+    "desc": "dock 持久化按 ws::sid 隔离"
+  },
+  {
+    "id": "sw0-74 写盘丢收起位",
+    "file": "src/renderer/right-dock.ts",
+    "find": "JSON.stringify({ tabs: state.tabs, activeId: state.activeId, fullscreen: state.fullscreen, collapsed: state.collapsed })",
+    "replace": "JSON.stringify({ tabs: state.tabs, activeId: state.activeId, fullscreen: state.fullscreen })",
+    "count": 1,
+    "specs": [
+      "zb53-session-window-p0.spec.ts"
+    ],
+    "pattern": "zb53-7 |zb53-1 ",
+    "targets": [
+      "zb53-7 "
+    ],
+    "controls": [
+      "zb53-1 "
+    ],
+    "desc": "writeDock：collapsed 落盘"
+  },
+  {
+    "id": "sw0-75 写盘丢全屏位",
+    "file": "src/renderer/right-dock.ts",
+    "find": "JSON.stringify({ tabs: state.tabs, activeId: state.activeId, fullscreen: state.fullscreen, collapsed: state.collapsed })",
+    "replace": "JSON.stringify({ tabs: state.tabs, activeId: state.activeId, collapsed: state.collapsed })",
+    "count": 1,
+    "specs": [
+      "zb53-session-window-p0.spec.ts"
+    ],
+    "pattern": "zb53-7 |zb53-1 ",
+    "targets": [
+      "zb53-7 "
+    ],
+    "controls": [
+      "zb53-1 "
+    ],
+    "desc": "writeDock：fullscreen 落盘"
+  },
+  {
+    "id": "sw0-76 坏 JSON 不降级空 dock",
+    "file": "src/renderer/right-dock.ts",
+    "find": "    return normalizeDock(JSON.parse(raw))\n  } catch {\n    return { ...EMPTY_DOCK, tabs: [] }",
+    "replace": "    return normalizeDock(JSON.parse(raw))\n  } catch {\n    throw new Error('bad dock')",
+    "count": 1,
+    "specs": [
+      "zb53-session-window-p0.spec.ts"
+    ],
+    "pattern": "zb53-7 |zb53-1 ",
+    "targets": [
+      "zb53-7 "
+    ],
+    "controls": [
+      "zb53-1 "
+    ],
+    "desc": "readDock：坏 JSON 降级空 dock"
+  },
+  {
+    "id": "sw0-77 写 dock 失败报成功",
+    "file": "src/renderer/right-dock.ts",
+    "find": "collapsed: state.collapsed }))\n    return true\n  } catch {\n    return false",
+    "replace": "collapsed: state.collapsed }))\n    return true\n  } catch {\n    return true",
+    "count": 1,
+    "specs": [
+      "zb53-session-window-p0.spec.ts"
+    ],
+    "pattern": "zb53-7 |zb53-1 ",
+    "targets": [
+      "zb53-7 "
+    ],
+    "controls": [
+      "zb53-1 "
+    ],
+    "desc": "writeDock 失败返回 false"
+  },
+  {
+    "id": "sw0-78 文件 tab id 不含路径",
+    "file": "src/renderer/right-dock.ts",
+    "find": "id: `file:${params.path}`,",
+    "replace": "id: `file`,",
+    "count": 1,
+    "specs": [
+      "zb53-session-window-p0.spec.ts"
+    ],
+    "pattern": "zb53-6 |zb53-1 ",
+    "targets": [
+      "zb53-6 "
+    ],
+    "controls": [
+      "zb53-1 "
+    ],
+    "desc": "fileTab id = file:<abs>"
+  },
+  {
+    "id": "sw0-79 文件 tab 丢 changeSeq",
+    "file": "src/renderer/right-dock.ts",
+    "find": "...(params.changeSeq !== undefined ? { changeSeq: params.changeSeq } : {}),",
+    "replace": "...(params.changeSeq !== undefined ? {} : {}),",
+    "count": 1,
+    "specs": [
+      "zb53-session-window-p0.spec.ts"
+    ],
+    "pattern": "zb53-6 |zb53-1 ",
+    "targets": [
+      "zb53-6 "
+    ],
+    "controls": [
+      "zb53-1 "
+    ],
+    "desc": "fileTab 保留 changeSeq"
+  },
+  {
+    "id": "sw0-80 文件 tab 丢 openDiffTab",
+    "file": "src/renderer/right-dock.ts",
+    "find": "...(params.openDiffTab ? { openDiffTab: true } : {}),",
+    "replace": "...(false ? { openDiffTab: true } : {}),",
+    "count": 1,
+    "specs": [
+      "zb53-session-window-p0.spec.ts"
+    ],
+    "pattern": "zb53-6 |zb53-1 ",
+    "targets": [
+      "zb53-6 "
+    ],
+    "controls": [
+      "zb53-1 "
+    ],
+    "desc": "fileTab 保留 openDiffTab"
+  },
+  {
+    "id": "sw0-81 子链 tab id 不含 childId",
+    "file": "src/renderer/right-dock.ts",
+    "find": "return { id: `subchain:${childId}`, kind: 'subchain', childId, parentSessionId }",
+    "replace": "return { id: `subchain`, kind: 'subchain', childId, parentSessionId }",
+    "count": 2,
+    "specs": [
+      "zb53-session-window-p0.spec.ts"
+    ],
+    "pattern": "zb53-6 |zb53-1 ",
+    "targets": [
+      "zb53-6 "
+    ],
+    "controls": [
+      "zb53-1 "
+    ],
+    "desc": "subchainTab / normalizeTab 的子链 tab id = subchain:<childId>"
+  },
+  {
+    "id": "sw0-82 产出 tab id 改名",
+    "file": "src/renderer/right-dock.ts",
+    "find": "export const DOCK_PRODUCED_ID = 'produced'",
+    "replace": "export const DOCK_PRODUCED_ID = 'output'",
+    "count": 1,
+    "specs": [
+      "zb53-session-window-p0.spec.ts"
+    ],
+    "pattern": "zb53-6 |zb53-1 ",
+    "targets": [
+      "zb53-6 "
+    ],
+    "controls": [
+      "zb53-1 "
+    ],
+    "desc": "产出 tab id = produced"
+  }
+]

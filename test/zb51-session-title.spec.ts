@@ -145,12 +145,16 @@ test('zb51-4 旧占位读时自愈: 「未命名会话 ⎇ ⎇」→ 自动标�
   writeFileSync(join(dir, 'S-legacy-empty.jsonl'), [start, line(1, 'user', '[自动续跑] 只有续轮', { source: 'continuation' })].join('\n') + '\n', 'utf8')
   writeFileSync(join(dir, 'S-manual.jsonl'), [start, line(1, 'user', '手工会话的首条消息')].join('\n') + '\n', 'utf8')
   writeFileSync(join(dir, 'S-lookalike.jsonl'), [start, line(1, 'user', '长得像占位但不是')].join('\n') + '\n', 'utf8')
+  writeFileSync(join(dir, 'S-legacy-bare.jsonl'), [start, line(1, 'user', '旧版无后缀占位')].join('\n') + '\n', 'utf8')
+  writeFileSync(join(dir, 'S-legacy-junk.jsonl'), [start, line(1, 'user', '后缀夹带杂字的占位')].join('\n') + '\n', 'utf8')
   writeSessionIndex(root, {
     sessions: {
       'S-legacy': { title: '未命名会话 ⎇ ⎇', forkedFrom: 'S-parent' },
       'S-legacy-empty': { title: '未命名会话 ⎇' },
       'S-manual': { title: '我起的手工名' },
       'S-lookalike': { title: '未命名会话笔记' },
+      'S-legacy-bare': { title: '未命名会话' },
+      'S-legacy-junk': { title: '未命名会话 ⎇笔记' },
     },
   })
   const indexPath = join(root, '.car', 'session-index.json')
@@ -163,6 +167,9 @@ test('zb51-4 旧占位读时自愈: 「未命名会话 ⎇ ⎇」→ 自动标�
   assert.equal(by('S-manual').title, '我起的手工名', '显式索引标题原样用')
   assert.equal(by('S-manual').titleAuto, undefined)
   assert.equal(by('S-lookalike').title, '未命名会话笔记', '长得像占位但不是占位形态——不误伤')
+  assert.equal(by('S-legacy-bare').title, '旧版无后缀占位', '「未命名会话」（0 个后缀）= 旧占位 → 自动标题接管')
+  assert.equal(by('S-legacy-bare').titleAuto, true, '无后缀占位自愈后按自动标题口径标「自动」')
+  assert.equal(by('S-legacy-junk').title, '未命名会话 ⎇笔记', '后缀夹带杂字 = 不是占位形态——原样用')
   assert.equal(readFileSync(indexPath, 'utf8'), rawBefore, '读时自愈只派生不写回索引')
 })
 
@@ -197,6 +204,39 @@ test('zb51-5 单一派生点: session:open（活句柄 / 重启恢复）title �
   assert.equal(opLoadedRenamed.title, '手工改名', '恢复路径取有效标题（索引标题）')
   const opLoadedAuto = (await svc2.dispatch('session:open', { workspaceId: ws2.id, sessionId: auto.sessionId })) as { title: string }
   assert.equal(opLoadedAuto.title, '重启后的自动标题', '恢复路径取有效标题（自动标题——不再「未命名会话」）')
+})
+
+test('zb51-7 只读回放同源: 断链会话 session:open 的 title 仍取有效标题（自动标题），不落回索引占位', async () => {
+  const userData = tmpDir('ud-ro')
+  const root = tmpDir('ws-ro')
+  writeFileSync(join(root, 'car.config.ts'), "export default { llm: { baseUrl: 'http://127.0.0.1:9', model: 'test-model' } }\n", 'utf8')
+  const pushes: PushMessage[] = []
+  const svc = createHostService({ userDataDir: userData, authzTimeoutMs: 120_000, modelFnOverride: stopWith('好的') })
+  svc.onPush((m) => pushes.push(m))
+  const ws = (await svc.dispatch('workspace:register', { path: root })) as WorkspaceInfo
+  const s = (await svc.dispatch('session:create', { workspaceId: ws.id })) as SessionInfo
+  const sent = (await svc.dispatch('turn:send', { workspaceId: ws.id, sessionId: s.sessionId, text: '断链前的问题' })) as { turnId: string }
+  const deadline = Date.now() + 5000
+  while (!pushes.some((m) => m.topic === IpcPushTopic.SessionEvent && (m.payload as SessionEventPush).event.kind === 'turnEnd' && (m.payload as SessionEventPush).event.turnId === sent.turnId)) {
+    if (Date.now() > deadline) throw new Error('等待 turnEnd 超时')
+    await new Promise((r) => setTimeout(r, 10))
+  }
+  svc.dispose() // 关闭首个服务（句柄收口）——断链文件坐实只读回放路径
+  // 手改链上最后一条事件的 payload（哈希失配）→ 断链 → 只读回放
+  const file = join(root, '.car', 'sessions', `${s.sessionId}.jsonl`)
+  const lines = readFileSync(file, 'utf8').split('\n').filter((l) => l.trim())
+  const last = JSON.parse(lines.at(-1)!) as { payload: unknown }
+  last.payload = { tampered: true }
+  lines[lines.length - 1] = JSON.stringify(last)
+  writeFileSync(file, lines.join('\n') + '\n', 'utf8')
+  const svc2 = createHostService({ userDataDir: userData })
+  try {
+    const ro = (await svc2.dispatch('session:open', { workspaceId: ws.id, sessionId: s.sessionId })) as { title: string; runtime?: unknown }
+    assert.equal(ro.runtime, undefined, '坐实只读回放路径（无运行时面）')
+    assert.equal(ro.title, '断链前的问题', '只读回放 title = 有效标题（自动标题）')
+  } finally {
+    svc2.dispose()
+  }
 })
 
 const srcText = (rel: string): string => readFileSync(new URL(rel, import.meta.url), 'utf8').replace(/\r\n/g, '\n')

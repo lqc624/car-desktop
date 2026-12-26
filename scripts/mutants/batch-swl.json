@@ -1,0 +1,200 @@
+[
+  {
+    "id": "swl-01 更新时刻不取链尾",
+    "file": "src/renderer/session-list.ts",
+    "find": "const t = typeof ev === 'number' && Number.isFinite(ev) && ev > 0 ? ev : s.createdAt",
+    "replace": "const t = s.createdAt",
+    "count": 1,
+    "specs": [
+      "zb52-session-layout.spec.ts"
+    ],
+    "pattern": "zb52-1 |zb52-3 ",
+    "targets": [
+      "zb52-1 "
+    ],
+    "controls": [
+      "zb52-3 "
+    ],
+    "desc": "sessionUpdatedAt：链尾事件 ts 优先"
+  },
+  {
+    "id": "swl-02 非正值不当非法",
+    "file": "src/renderer/session-list.ts",
+    "find": "return typeof t === 'number' && Number.isFinite(t) && t > 0 ? t : null",
+    "replace": "return typeof t === 'number' && Number.isFinite(t) ? t : null",
+    "count": 1,
+    "specs": [
+      "zb52-session-layout.spec.ts"
+    ],
+    "pattern": "zb52-1 |zb52-3 ",
+    "targets": [
+      "zb52-1 "
+    ],
+    "controls": [
+      "zb52-3 "
+    ],
+    "desc": "sessionUpdatedAt：≤0 → null（不渲染假日期）"
+  },
+  {
+    "id": "swl-03 时间格式化不挡 ≤0",
+    "file": "src/renderer/session-list.ts",
+    "find": "if (typeof ts !== 'number' || !Number.isFinite(ts) || ts <= 0) return ''",
+    "replace": "if (typeof ts !== 'number' || !Number.isFinite(ts)) return ''",
+    "count": 2,
+    "specs": [
+      "zb52-session-layout.spec.ts"
+    ],
+    "pattern": "zb52-1 |zb52-3 ",
+    "targets": [
+      "zb52-1 "
+    ],
+    "controls": [
+      "zb52-3 "
+    ],
+    "desc": "formatSessionTime / formatFullTime：≤0 → ''"
+  },
+  {
+    "id": "swl-04 今天档误判",
+    "file": "src/renderer/session-list.ts",
+    "find": "if (dayDiff === 0) return `今天 ${hm}`",
+    "replace": "if (dayDiff === 1) return `今天 ${hm}`",
+    "count": 1,
+    "specs": [
+      "zb52-session-layout.spec.ts"
+    ],
+    "pattern": "zb52-1 |zb52-3 ",
+    "targets": [
+      "zb52-1 "
+    ],
+    "controls": [
+      "zb52-3 "
+    ],
+    "desc": "日历日差 0 = 今天"
+  },
+  {
+    "id": "swl-05 昨天档误判",
+    "file": "src/renderer/session-list.ts",
+    "find": "if (dayDiff === 1) return `昨天 ${hm}`",
+    "replace": "if (dayDiff === 2) return `昨天 ${hm}`",
+    "count": 1,
+    "specs": [
+      "zb52-session-layout.spec.ts"
+    ],
+    "pattern": "zb52-1 |zb52-3 ",
+    "targets": [
+      "zb52-1 "
+    ],
+    "controls": [
+      "zb52-3 "
+    ],
+    "desc": "日历日差 1 = 昨天"
+  },
+  {
+    "id": "swl-06 日历日差改 24h 差",
+    "file": "src/renderer/session-list.ts",
+    "find": "const dayDiff = Math.round((dayStart(n) - dayStart(d)) / 86_400_000)",
+    "replace": "const dayDiff = Math.floor((n - d) / 86_400_000)",
+    "count": 1,
+    "specs": [
+      "zb52-session-layout.spec.ts"
+    ],
+    "pattern": "zb52-1 |zb52-3 ",
+    "targets": [
+      "zb52-1 "
+    ],
+    "controls": [
+      "zb52-3 "
+    ],
+    "desc": "按本地日历日分档（不是 24h 差）"
+  },
+  {
+    "id": "swl-07 跨年不带年份",
+    "file": "src/renderer/session-list.ts",
+    "find": "return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`",
+    "replace": "return `${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${hm}`",
+    "count": 1,
+    "specs": [
+      "zb52-session-layout.spec.ts"
+    ],
+    "pattern": "zb52-1 |zb52-3 ",
+    "targets": [
+      "zb52-1 "
+    ],
+    "controls": [
+      "zb52-3 "
+    ],
+    "desc": "跨年 → YYYY-MM-DD"
+  },
+  {
+    "id": "swl-08 同年判断恒真",
+    "file": "src/renderer/session-list.ts",
+    "find": "if (d.getFullYear() === n.getFullYear()) return `${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${hm}`",
+    "replace": "if (true) return `${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${hm}`",
+    "count": 1,
+    "specs": [
+      "zb52-session-layout.spec.ts"
+    ],
+    "pattern": "zb52-1 |zb52-3 ",
+    "targets": [
+      "zb52-1 "
+    ],
+    "controls": [
+      "zb52-3 "
+    ],
+    "desc": "同年更早才省略年份"
+  },
+  {
+    "id": "swl-09 完整时刻秒归零",
+    "file": "src/renderer/session-list.ts",
+    "find": "return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`",
+    "replace": "return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}:00`",
+    "count": 1,
+    "specs": [
+      "zb52-session-layout.spec.ts"
+    ],
+    "pattern": "zb52-1 |zb52-3 ",
+    "targets": [
+      "zb52-1 "
+    ],
+    "controls": [
+      "zb52-3 "
+    ],
+    "desc": "formatFullTime：秒补零"
+  },
+  {
+    "id": "swl-10 时分不补零",
+    "file": "src/renderer/session-list.ts",
+    "find": "const hm = `${pad2(d.getHours())}:${pad2(d.getMinutes())}`",
+    "replace": "const hm = `${d.getHours()}:${pad2(d.getMinutes())}`",
+    "count": 1,
+    "specs": [
+      "zb52-session-layout.spec.ts"
+    ],
+    "pattern": "zb52-1 |zb52-3 ",
+    "targets": [
+      "zb52-1 "
+    ],
+    "controls": [
+      "zb52-3 "
+    ],
+    "desc": "行内短标签 HH:mm 补零"
+  },
+  {
+    "id": "swl-11 补零函数失效",
+    "file": "src/renderer/session-list.ts",
+    "find": "const pad2 = (n: number): string => String(n).padStart(2, '0')",
+    "replace": "const pad2 = (n: number): string => String(n)",
+    "count": 1,
+    "specs": [
+      "zb52-session-layout.spec.ts"
+    ],
+    "pattern": "zb52-1 |zb52-3 ",
+    "targets": [
+      "zb52-1 "
+    ],
+    "controls": [
+      "zb52-3 "
+    ],
+    "desc": "两位补零"
+  }
+]

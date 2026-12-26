@@ -1,0 +1,3062 @@
+[
+  {
+    "id": "sw1-01 归档三态循环错序",
+    "file": "src/renderer/session-list-p1.ts",
+    "find": "return cur === 'hide' ? 'all' : cur === 'all' ? 'only' : 'hide'",
+    "replace": "return cur === 'hide' ? 'all' : cur === 'all' ? 'only' : 'all'",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-6a |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-6a "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "归档三态循环 hide → all → only → hide"
+  },
+  {
+    "id": "sw1-02 归档过滤非法值回 all",
+    "file": "src/renderer/session-list-p1.ts",
+    "find": "return raw === 'all' || raw === 'only' ? raw : 'hide'",
+    "replace": "return raw === 'all' || raw === 'only' ? raw : 'all'",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-6a |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-6a "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "normalizeArchiveFilter 缺省 hide"
+  },
+  {
+    "id": "sw1-03 排序档 manual 被吞",
+    "file": "src/renderer/session-list-p1.ts",
+    "find": "return raw === 'updated' || raw === 'manual' ? raw : 'created'",
+    "replace": "return raw === 'updated' ? raw : 'created'",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-6a |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-6a "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "normalizeSortMode：updated / manual / created"
+  },
+  {
+    "id": "sw1-04 manual 档走普通排序",
+    "file": "src/renderer/session-list-p1.ts",
+    "find": "if (sort !== 'manual') return sortSessions(list, sort)",
+    "replace": "if (true) return sortSessions(list, sort)",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-6a |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-6a "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "manual 档走手动序"
+  },
+  {
+    "id": "sw1-05 置顶行排后",
+    "file": "src/renderer/session-list-p1.ts",
+    "find": "if (pa !== pb) return pb - pa",
+    "replace": "if (pa !== pb) return pa - pb",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-6a |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-6a "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "手动序：置顶恒前"
+  },
+  {
+    "id": "sw1-06 手动索引逆序",
+    "file": "src/renderer/session-list-p1.ts",
+    "find": "if (ia !== undefined && ib !== undefined) return ia - ib",
+    "replace": "if (ia !== undefined && ib !== undefined) return ib - ia",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-6a |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-6a "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "手动序：按登记索引升序"
+  },
+  {
+    "id": "sw1-07 已登记排到未登记之后",
+    "file": "src/renderer/session-list-p1.ts",
+    "find": "if (ia !== undefined) return -1",
+    "replace": "if (ia !== undefined) return 1",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-6a |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-6a "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "手动序：已登记在前，未登记追尾"
+  },
+  {
+    "id": "sw1-08 未登记会话不按更新排序",
+    "file": "src/renderer/session-list-p1.ts",
+    "find": "return (fallbackIdx.get(a.sessionId) ?? 0) - (fallbackIdx.get(b.sessionId) ?? 0)",
+    "replace": "return 0",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-6a |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-6a "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "手动序：未登记的按更新降序追尾"
+  },
+  {
+    "id": "sw1-09 拖拽插到目标之后",
+    "file": "src/renderer/session-list-p1.ts",
+    "find": "return [...rest.slice(0, at), dragging, ...rest.slice(at)]",
+    "replace": "return [...rest.slice(0, at + 1), dragging, ...rest.slice(at + 1)]",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-6a |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-6a "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "reorder：插到目标之前"
+  },
+  {
+    "id": "sw1-10 目标不在序内丢条目",
+    "file": "src/renderer/session-list-p1.ts",
+    "find": "if (at < 0) return [...rest, dragging]",
+    "replace": "if (at < 0) return [...rest]",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-6a |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-6a "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "reorder：目标不在序内 → 拖拽项落末尾（不丢）"
+  },
+  {
+    "id": "sw1-11 标题 / id 命中被吞",
+    "file": "src/renderer/session-list-p1.ts",
+    "find": "if (matchesQuery(s, query)) return true",
+    "replace": "if (false && matchesQuery(s, query)) return true",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-6a |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-6a "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "行级命中：标题 / id 命中原口径"
+  },
+  {
+    "id": "sw1-13 内容命中集恒空",
+    "file": "src/renderer/session-list-p1.ts",
+    "find": "return new Set((hits ?? []).map((h) => h.sessionId))",
+    "replace": "return new Set()",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-6a |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-6a "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "contentHitIdSet"
+  },
+  {
+    "id": "sw1-14 主列表混入子链行",
+    "file": "src/renderer/session-list-p1.ts",
+    "find": "const topSource = sessions.filter((s) => !s.parentSessionId && s.archived !== true && match(s))",
+    "replace": "const topSource = sessions.filter((s) => s.archived !== true && match(s))",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-6a |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-6a "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "主列表不含子链行"
+  },
+  {
+    "id": "sw1-15 归档区取成非归档",
+    "file": "src/renderer/session-list-p1.ts",
+    "find": "const archivedSource = sessions.filter((s) => !s.parentSessionId && s.archived === true && match(s))",
+    "replace": "const archivedSource = sessions.filter((s) => !s.parentSessionId && s.archived !== true && match(s))",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-6a |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-6a "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "归档区 = 已归档"
+  },
+  {
+    "id": "sw1-16 归档徽标被查询过滤",
+    "file": "src/renderer/session-list-p1.ts",
+    "find": "const archivedTotal = sessions.filter((s) => !s.parentSessionId && s.archived === true).length",
+    "replace": "const archivedTotal = sessions.filter((s) => !s.parentSessionId && s.archived === true && match(s)).length",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-6a |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-6a "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "归档徽标计数不受查询影响"
+  },
+  {
+    "id": "sw1-17 hide 态仍出归档区",
+    "file": "src/renderer/session-list-p1.ts",
+    "find": "if (opts.archive === 'hide') return { top, archived: [], archivedTotal }",
+    "replace": "return { top, archived, archivedTotal }",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-6a |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-6a "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "hide：归档区为空"
+  },
+  {
+    "id": "sw1-18 only 态仍出主列表",
+    "file": "src/renderer/session-list-p1.ts",
+    "find": "if (opts.archive === 'only') return { top: [], archived, archivedTotal }",
+    "replace": "return { top, archived, archivedTotal }",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-6a |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-6a "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "only：主列表为空"
+  },
+  {
+    "id": "sw1-19 水位线隐藏计数恒 0",
+    "file": "src/renderer/session-list-p1.ts",
+    "find": "return { visible: list.slice(0, limit), hidden: list.slice(limit), hiddenCount: list.length - limit, beyond: true }",
+    "replace": "return { visible: list.slice(0, limit), hidden: list.slice(limit), hiddenCount: 0, beyond: true }",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-6b |zb54-P1-7b ",
+    "targets": [
+      "zb54-P1-6b "
+    ],
+    "controls": [
+      "zb54-P1-7b "
+    ],
+    "desc": "水位线：hiddenCount = 超出条数"
+  },
+  {
+    "id": "sw1-20 水位线不报越线",
+    "file": "src/renderer/session-list-p1.ts",
+    "find": "return { visible: list.slice(0, limit), hidden: list.slice(limit), hiddenCount: list.length - limit, beyond: true }",
+    "replace": "return { visible: list.slice(0, limit), hidden: list.slice(limit), hiddenCount: list.length - limit, beyond: false }",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-6b |zb54-P1-7b ",
+    "targets": [
+      "zb54-P1-6b "
+    ],
+    "controls": [
+      "zb54-P1-7b "
+    ],
+    "desc": "水位线：beyond 标记"
+  },
+  {
+    "id": "sw1-21 水位线 hidden 丢失",
+    "file": "src/renderer/session-list-p1.ts",
+    "find": "return { visible: list.slice(0, limit), hidden: list.slice(limit), hiddenCount: list.length - limit, beyond: true }",
+    "replace": "return { visible: list.slice(0, limit), hidden: [], hiddenCount: list.length - limit, beyond: true }",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-6b |zb54-P1-7b ",
+    "targets": [
+      "zb54-P1-6b "
+    ],
+    "controls": [
+      "zb54-P1-7b "
+    ],
+    "desc": "水位线：hidden 原样带出"
+  },
+  {
+    "id": "sw1-22 展开态不全量",
+    "file": "src/renderer/session-list-p1.ts",
+    "find": "if (expanded || forceExpand || list.length <= limit) return { visible: [...list], hidden: [], hiddenCount: 0, beyond: false }",
+    "replace": "if (forceExpand || list.length <= limit) return { visible: [...list], hidden: [], hiddenCount: 0, beyond: false }",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-6b |zb54-P1-7b ",
+    "targets": [
+      "zb54-P1-6b "
+    ],
+    "controls": [
+      "zb54-P1-7b "
+    ],
+    "desc": "水位线：展开 = 全量"
+  },
+  {
+    "id": "sw1-23 强制展开不全量",
+    "file": "src/renderer/session-list-p1.ts",
+    "find": "if (expanded || forceExpand || list.length <= limit) return { visible: [...list], hidden: [], hiddenCount: 0, beyond: false }",
+    "replace": "if (expanded || list.length <= limit) return { visible: [...list], hidden: [], hiddenCount: 0, beyond: false }",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-6b |zb54-P1-7b ",
+    "targets": [
+      "zb54-P1-6b "
+    ],
+    "controls": [
+      "zb54-P1-7b "
+    ],
+    "desc": "水位线：forceExpand = 全量"
+  },
+  {
+    "id": "sw1-24 水位线 5→4",
+    "file": "src/renderer/session-list-p1.ts",
+    "find": "export const SESSION_WATERLINE = 5",
+    "replace": "export const SESSION_WATERLINE = 4",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-6b |zb54-P1-7b ",
+    "targets": [
+      "zb54-P1-6b "
+    ],
+    "controls": [
+      "zb54-P1-7b "
+    ],
+    "desc": "水位线缺省 5 条"
+  },
+  {
+    "id": "sw1-25 手动序不去重",
+    "file": "src/renderer/session-list-p1.ts",
+    "find": "if (ids.length > 0) out[wsId] = [...new Set(ids)]",
+    "replace": "if (ids.length > 0) out[wsId] = ids",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-6c |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-6c "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "readManualOrders：重复 id 去重"
+  },
+  {
+    "id": "sw1-26 手动序坏 JSON 不降级",
+    "file": "src/renderer/session-list-p1.ts",
+    "find": "  } catch {\n    return {}\n  }\n}\n\nexport function writeManualOrders",
+    "replace": "  } catch {\n    throw new Error('bad manual order')\n  }\n}\n\nexport function writeManualOrders",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-6c |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-6c "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "readManualOrders：坏 JSON / 读抛错降级空序"
+  },
+  {
+    "id": "sw1-27 手动序写失败报成功",
+    "file": "src/renderer/session-list-p1.ts",
+    "find": "    store.setItem(MANUAL_ORDER_KEY, JSON.stringify(orders))\n    return true\n  } catch {\n    return false",
+    "replace": "    store.setItem(MANUAL_ORDER_KEY, JSON.stringify(orders))\n    return true\n  } catch {\n    return true",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-6c |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-6c "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "writeManualOrders 失败返回 false"
+  },
+  {
+    "id": "sw1-28 手动序非数组条目不跳过",
+    "file": "src/renderer/session-list-p1.ts",
+    "find": "if (!Array.isArray(v)) continue",
+    "replace": "if (false) continue",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-6c |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-6c "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "readManualOrders：非数组条目跳过（不拖垮其它工作区）"
+  },
+  {
+    "id": "sw1-29 hover 卡缺工作区名",
+    "file": "src/renderer/session-list-p1.ts",
+    "find": "wsName: ws.name,",
+    "replace": "wsName: '',",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-6c |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-6c "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "sessionHoverInfo：工作区名"
+  },
+  {
+    "id": "sw1-30 hover 卡丢「更新即创建」标记",
+    "file": "src/renderer/session-list-p1.ts",
+    "find": "updatedFromCreate: updatedLabel.fromCreate,",
+    "replace": "updatedFromCreate: false,",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-6c |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-6c "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "sessionHoverInfo：updatedFromCreate"
+  },
+  {
+    "id": "sw1-31 hover 卡事件数不取值",
+    "file": "src/renderer/session-list-p1.ts",
+    "find": "eventCount: s.eventCount ?? 0,",
+    "replace": "eventCount: 0,",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-6c |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-6c "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "sessionHoverInfo：eventCount 兜底 0"
+  },
+  {
+    "id": "sw1-32 hover 卡缺更新完整时刻",
+    "file": "src/renderer/session-list-p1.ts",
+    "find": "updatedFull: updatedLabel.full,",
+    "replace": "updatedFull: '',",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-6c |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-6c "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "sessionHoverInfo：updatedFull"
+  },
+  {
+    "id": "sw1-33 hover 卡缺工作区路径",
+    "file": "src/renderer/session-list-p1.ts",
+    "find": "wsPath: ws.path,",
+    "replace": "wsPath: '',",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-6c |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-6c "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "sessionHoverInfo：工作区路径"
+  },
+  {
+    "id": "sw1-34 hover 卡创建时刻不挡 ≤0",
+    "file": "src/renderer/session-list-p1.ts",
+    "find": "if (!Number.isFinite(ts) || ts <= 0) return ''",
+    "replace": "if (!Number.isFinite(ts)) return ''",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-6c |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-6c "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "hover 卡完整时刻：非法 → ''"
+  },
+  {
+    "id": "sw1-35 hover 卡缺标题",
+    "file": "src/renderer/session-list-p1.ts",
+    "find": "title: s.title,",
+    "replace": "title: '',",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-6c |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-6c "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "sessionHoverInfo：标题"
+  },
+  {
+    "id": "sw1-36 引用值不 trim",
+    "file": "src/renderer/composer-refs.ts",
+    "find": "const v = value.trim()",
+    "replace": "const v = value",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-7a |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-7a "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "makeRef：值 trim"
+  },
+  {
+    "id": "sw1-37 引用 id 不含值",
+    "file": "src/renderer/composer-refs.ts",
+    "find": "const id = `${kind}:${v}`",
+    "replace": "const id = `${kind}`",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-7a |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-7a "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "引用 id = kind:value"
+  },
+  {
+    "id": "sw1-38 引用标签截断阈值 28→3",
+    "file": "src/renderer/composer-refs.ts",
+    "find": "export function quoteLabel(text: string, max = 28): string {",
+    "replace": "export function quoteLabel(text: string, max = 3): string {",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-7a |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-7a "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "quoteLabel：28 字截断"
+  },
+  {
+    "id": "sw1-39 引用标签截断不加省略号",
+    "file": "src/renderer/composer-refs.ts",
+    "find": "return chars.length <= max ? flat : chars.slice(0, max).join('') + '…'",
+    "replace": "return chars.length <= max ? flat : chars.slice(0, max).join('')",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-7a |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-7a "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "quoteLabel：截断加 …"
+  },
+  {
+    "id": "sw1-40 session 引用被丢",
+    "file": "src/renderer/composer-refs.ts",
+    "find": "if (kind !== 'quote' && kind !== 'file' && kind !== 'dir' && kind !== 'session') return null",
+    "replace": "if (kind !== 'quote' && kind !== 'file' && kind !== 'dir') return null",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-7a |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-7a "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "normalizeRef：四种 kind"
+  },
+  {
+    "id": "sw1-41 空白值引用不丢",
+    "file": "src/renderer/composer-refs.ts",
+    "find": "if (typeof r['value'] !== 'string' || r['value'].trim().length === 0) return null",
+    "replace": "if (typeof r['value'] !== 'string') return null",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-7a |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-7a "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "normalizeRef：空白值丢弃"
+  },
+  {
+    "id": "sw1-42 引用列表不去重",
+    "file": "src/renderer/composer-refs.ts",
+    "find": "if (!r || seen.has(r.id)) continue",
+    "replace": "if (!r) continue",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-7a |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-7a "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "normalizeComposerRefs：按 id 去重"
+  },
+  {
+    "id": "sw1-43 重复添加不去重",
+    "file": "src/renderer/composer-refs.ts",
+    "find": "const i = list.findIndex((x) => x.id === ref.id)",
+    "replace": "const i = -1",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-7a |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-7a "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "addComposerRef：同 id 去重"
+  },
+  {
+    "id": "sw1-44 重复添加不刷新标签",
+    "file": "src/renderer/composer-refs.ts",
+    "find": "next[i] = ref",
+    "replace": "void next",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-7a |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-7a "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "addComposerRef：同 id 原位刷新"
+  },
+  {
+    "id": "sw1-45 删除引用按 kind 比对",
+    "file": "src/renderer/composer-refs.ts",
+    "find": "return list.filter((x) => x.id !== id)",
+    "replace": "return list.filter((x) => x.kind !== id)",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-7a |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-7a "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "removeComposerRef：按 id"
+  },
+  {
+    "id": "sw1-46 引用键不带会话 id",
+    "file": "src/renderer/composer-refs.ts",
+    "find": "return `${COMPOSER_REFS_KEY_PREFIX}::${wsId}::${sessionId}`",
+    "replace": "return `${COMPOSER_REFS_KEY_PREFIX}::${wsId}`",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-7a |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-7a "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "引用持久化按会话隔离"
+  },
+  {
+    "id": "sw1-47 引用清空不删键",
+    "file": "src/renderer/composer-refs.ts",
+    "find": "if (refs.length === 0) store.removeItem(key)",
+    "replace": "if (false) store.removeItem(key)",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-7a |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-7a "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "writeComposerRefs：空列表删键"
+  },
+  {
+    "id": "sw1-48 引用写失败报成功",
+    "file": "src/renderer/composer-refs.ts",
+    "find": "else store.setItem(key, JSON.stringify(refs))\n    return true\n  } catch {\n    return false",
+    "replace": "else store.setItem(key, JSON.stringify(refs))\n    return true\n  } catch {\n    return true",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-7a |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-7a "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "writeComposerRefs 失败返回 false"
+  },
+  {
+    "id": "sw1-49 无引用返回未 trim 正文",
+    "file": "src/renderer/composer-refs.ts",
+    "find": "if (refs.length === 0) return body",
+    "replace": "if (refs.length === 0) return text",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-7a |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-7a "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "composeSendText：无引用原样（trim）"
+  },
+  {
+    "id": "sw1-50 引用块不加 > ",
+    "file": "src/renderer/composer-refs.ts",
+    "find": ".map((l) => `> ${l}`)",
+    "replace": ".map((l) => l)",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-7a |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-7a "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "composeSendText：quote 逐行 `> `"
+  },
+  {
+    "id": "sw1-51 文件引用标记改写",
+    "file": "src/renderer/composer-refs.ts",
+    "find": "} else if (r.kind === 'file') lines.push(`@文件 ${r.value}`)",
+    "replace": "} else if (r.kind === 'file') lines.push(`@文档 ${r.value}`)",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-7a |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-7a "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "composeSendText：@文件"
+  },
+  {
+    "id": "sw1-52 目录引用标记改写",
+    "file": "src/renderer/composer-refs.ts",
+    "find": "else if (r.kind === 'dir') lines.push(`@目录 ${r.value}`)",
+    "replace": "else if (r.kind === 'dir') lines.push(`@文件夹 ${r.value}`)",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-7a |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-7a "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "composeSendText：@目录"
+  },
+  {
+    "id": "sw1-53 会话引用丢别名",
+    "file": "src/renderer/composer-refs.ts",
+    "find": "else lines.push(`@会话 ${r.sub ? `${r.sub}（${r.value}）` : r.value}`)",
+    "replace": "else lines.push(`@会话 ${r.sub ? `${r.value}` : r.value}`)",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-7a |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-7a "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "composeSendText：@会话 别名（id）"
+  },
+  {
+    "id": "sw1-54 正文与引用块无分隔",
+    "file": "src/renderer/composer-refs.ts",
+    "find": "return body ? `${body}\\n\\n---\\n${block}` : block",
+    "replace": "return body ? `${body}\\n${block}` : block",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-7a |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-7a "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "composeSendText：正文 + --- + 引用块"
+  },
+  {
+    "id": "sw1-55 空正文也加分隔",
+    "file": "src/renderer/composer-refs.ts",
+    "find": "return body ? `${body}\\n\\n---\\n${block}` : block",
+    "replace": "return body ? `${body}\\n\\n---\\n${block}` : `\\n\\n---\\n${block}`",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-7a |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-7a "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "composeSendText：空正文只留引用块"
+  },
+  {
+    "id": "sw1-56 投递模式 queue 被吞",
+    "file": "src/renderer/composer-refs.ts",
+    "find": "return raw === 'queue' ? 'queue' : 'steer'",
+    "replace": "return raw === 'queue' ? 'steer' : 'steer'",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-7b |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-7b "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "normalizeDeliveryMode：queue"
+  },
+  {
+    "id": "sw1-57 投递模式写到别的键",
+    "file": "src/renderer/composer-refs.ts",
+    "find": "store.setItem(DELIVERY_MODE_KEY, mode)",
+    "replace": "store.setItem(DELIVERY_MODE_KEY + 'x', mode)",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-7b |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-7b "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "writeDeliveryMode：写 DELIVERY_MODE_KEY"
+  },
+  {
+    "id": "sw1-58 投递模式文案错位",
+    "file": "src/renderer/composer-refs.ts",
+    "find": "return mode === 'queue' ? '排队' : '引导'",
+    "replace": "return mode === 'queue' ? '排队' : '排队'",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-7b |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-7b "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "deliveryModeLabel"
+  },
+  {
+    "id": "sw1-59 投递模式缺省 queue",
+    "file": "src/renderer/composer-refs.ts",
+    "find": "export const DEFAULT_DELIVERY_MODE: DeliveryMode = 'steer'",
+    "replace": "export const DEFAULT_DELIVERY_MODE: DeliveryMode = 'queue'",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-7b |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-7b "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "缺省投递模式 = steer"
+  },
+  {
+    "id": "sw1-60 队列缺文本条目不跳过",
+    "file": "src/renderer/queue-rows.ts",
+    "find": "if (!src || typeof src.payload !== 'string') continue",
+    "replace": "if (!src || typeof src.payload !== 'string') { out.push({ turnId: q.turnId, seq: 0, text: '', retracted: false }); continue }",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-7c |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-7c "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "queuedEntriesOf：查不到 user 文本的条目跳过"
+  },
+  {
+    "id": "sw1-61 队列撤回态丢失",
+    "file": "src/renderer/queue-rows.ts",
+    "find": "retracted: retracted.has(q.turnId) }",
+    "replace": "retracted: false }",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-7c |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-7c "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "queuedEntriesOf：撤回态"
+  },
+  {
+    "id": "sw1-62 队列顺序逆序",
+    "file": "src/renderer/queue-rows.ts",
+    "find": "for (const q of queue) {",
+    "replace": "for (const q of [...queue].reverse()) {",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-7c |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-7c "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "queuedEntriesOf：按 runtime.queue 序"
+  },
+  {
+    "id": "sw1-63 队列条目 seq 丢失",
+    "file": "src/renderer/queue-rows.ts",
+    "find": "out.push({ turnId: q.turnId, seq: src.seq, text: src.payload, retracted: retracted.has(q.turnId) })",
+    "replace": "out.push({ turnId: q.turnId, seq: 0, text: src.payload, retracted: retracted.has(q.turnId) })",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-7c |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-7c "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "queuedEntriesOf：seq = 首条 user 事件"
+  },
+  {
+    "id": "sw1-64 非法投票不当无效",
+    "file": "src/renderer/message-feedback.ts",
+    "find": "if (r['vote'] !== 'up' && r['vote'] !== 'down') return null",
+    "replace": "if (false) return null",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-8a |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-8a "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "normalizeFeedback：vote ∈ {up, down}"
+  },
+  {
+    "id": "sw1-65 反馈缺时间戳兜底非 0",
+    "file": "src/renderer/message-feedback.ts",
+    "find": "const ts = typeof r['ts'] === 'number' && Number.isFinite(r['ts']) ? r['ts'] : 0",
+    "replace": "const ts = typeof r['ts'] === 'number' && Number.isFinite(r['ts']) ? r['ts'] : 1",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-8a |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-8a "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "normalizeFeedback：ts 兜底 0"
+  },
+  {
+    "id": "sw1-66 反馈读时原因不截断",
+    "file": "src/renderer/message-feedback.ts",
+    "find": "out.note = r['note'].trim().slice(0, FEEDBACK_NOTE_MAX)",
+    "replace": "out.note = r['note'].trim()",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-8a |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-8a "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "normalizeFeedback：原因截断"
+  },
+  {
+    "id": "sw1-67 反馈写时原因不截断",
+    "file": "src/renderer/message-feedback.ts",
+    "find": "rec.note = note.trim().slice(0, FEEDBACK_NOTE_MAX)",
+    "replace": "rec.note = note.trim()",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-8a |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-8a "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "writeFeedback：原因截断"
+  },
+  {
+    "id": "sw1-68 换票原因不截断",
+    "file": "src/renderer/message-feedback.ts",
+    "find": "out.note = note.trim().slice(0, FEEDBACK_NOTE_MAX)",
+    "replace": "out.note = note.trim()",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-8a |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-8a "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "toggleVote：原因截断"
+  },
+  {
+    "id": "sw1-69 原因上限 300→301",
+    "file": "src/renderer/message-feedback.ts",
+    "find": "export const FEEDBACK_NOTE_MAX = 300",
+    "replace": "export const FEEDBACK_NOTE_MAX = 301",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-8a |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-8a "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "FEEDBACK_NOTE_MAX = 300"
+  },
+  {
+    "id": "sw1-70 反馈键不带消息 seq",
+    "file": "src/renderer/message-feedback.ts",
+    "find": "return `${FEEDBACK_KEY_PREFIX}::${wsId}::${sessionId}::${seq}`",
+    "replace": "return `${FEEDBACK_KEY_PREFIX}::${wsId}::${sessionId}`",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-8a |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-8a "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "反馈按消息 seq 隔离"
+  },
+  {
+    "id": "sw1-71 取消反馈不删键",
+    "file": "src/renderer/message-feedback.ts",
+    "find": "      store.removeItem(key)\n      return null",
+    "replace": "      void key\n      return null",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-8a |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-8a "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "writeFeedback(vote=null)：删键"
+  },
+  {
+    "id": "sw1-72 同票即取消（不看原因）",
+    "file": "src/renderer/message-feedback.ts",
+    "find": "if (cur && cur.vote === vote && (note === undefined || (cur.note ?? '') === note.trim())) return null",
+    "replace": "if (cur && (note === undefined || (cur.note ?? '') === note.trim())) return null",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-8a |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-8a "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "toggleVote：仅同票才可能取消"
+  },
+  {
+    "id": "sw1-73 同票无原因不取消",
+    "file": "src/renderer/message-feedback.ts",
+    "find": "if (cur && cur.vote === vote && (note === undefined || (cur.note ?? '') === note.trim())) return null",
+    "replace": "if (cur && cur.vote === vote && (false || (cur.note ?? '') === note.trim())) return null",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-8a |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-8a "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "toggleVote：同票不带原因 = 取消"
+  },
+  {
+    "id": "sw1-74 同票换原因被当取消",
+    "file": "src/renderer/message-feedback.ts",
+    "find": "if (cur && cur.vote === vote && (note === undefined || (cur.note ?? '') === note.trim())) return null",
+    "replace": "if (cur && cur.vote === vote) return null",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-8a |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-8a "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "toggleVote：同票换原因 = 更新"
+  },
+  {
+    "id": "sw1-75 关闭计划模式仍加前缀",
+    "file": "src/renderer/plan-mode.ts",
+    "find": "if (!on || body.length === 0 || body.startsWith('【计划模式】')) return body",
+    "replace": "if (body.length === 0 || body.startsWith('【计划模式】')) return body",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-9a |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-9a "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "applyPlanMode：关闭 = 原样"
+  },
+  {
+    "id": "sw1-76 已是计划指令仍加前缀",
+    "file": "src/renderer/plan-mode.ts",
+    "find": "if (!on || body.length === 0 || body.startsWith('【计划模式】')) return body",
+    "replace": "if (!on || body.length === 0) return body",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-9a |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-9a "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "applyPlanMode：不重复加前缀"
+  },
+  {
+    "id": "sw1-77 空文本也加前缀",
+    "file": "src/renderer/plan-mode.ts",
+    "find": "if (!on || body.length === 0 || body.startsWith('【计划模式】')) return body",
+    "replace": "if (!on || body.startsWith('【计划模式】')) return body",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-9a |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-9a "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "applyPlanMode：空文本原样"
+  },
+  {
+    "id": "sw1-78 计划前缀丢「不要直接改文件」约束",
+    "file": "src/renderer/plan-mode.ts",
+    "find": "不要直接修改文件或执行有副作用的操作；等我确认后再实施。",
+    "replace": "可以直接修改文件或执行有副作用的操作；等我确认后再实施。",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-9a |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-9a "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "PLAN_PROMPT_PREFIX 含「不要直接修改文件」"
+  },
+  {
+    "id": "sw1-79 计划状态非法值回 approved",
+    "file": "src/renderer/plan-mode.ts",
+    "find": "const status = r['status'] === 'approved' || r['status'] === 'dismissed' ? r['status'] : 'draft'",
+    "replace": "const status = r['status'] === 'approved' || r['status'] === 'dismissed' ? r['status'] : 'approved'",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-9a |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-9a "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "normalizePlanDoc：状态缺省 draft"
+  },
+  {
+    "id": "sw1-80 空白计划文本不当无效",
+    "file": "src/renderer/plan-mode.ts",
+    "find": "if (typeof r['text'] !== 'string' || r['text'].trim().length === 0) return null",
+    "replace": "if (typeof r['text'] !== 'string') return null",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-9a |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-9a "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "normalizePlanDoc：空白文本 = 无计划"
+  },
+  {
+    "id": "sw1-81 计划更新时刻兜底非 0",
+    "file": "src/renderer/plan-mode.ts",
+    "find": "const updatedAt = typeof r['updatedAt'] === 'number' && Number.isFinite(r['updatedAt']) ? r['updatedAt'] : 0",
+    "replace": "const updatedAt = typeof r['updatedAt'] === 'number' && Number.isFinite(r['updatedAt']) ? r['updatedAt'] : 1",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-9a |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-9a "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "normalizePlanDoc：updatedAt 兜底 0"
+  },
+  {
+    "id": "sw1-82 计划模式开关认真值",
+    "file": "src/renderer/plan-mode.ts",
+    "find": "return store.getItem(planModeKey(wsId, sessionId)) === '1'",
+    "replace": "return store.getItem(planModeKey(wsId, sessionId)) != null",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-9a |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-9a "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "readPlanMode：只认 '1'"
+  },
+  {
+    "id": "sw1-83 关闭计划模式不删键",
+    "file": "src/renderer/plan-mode.ts",
+    "find": "else store.removeItem(planModeKey(wsId, sessionId))",
+    "replace": "else store.setItem(planModeKey(wsId, sessionId), '0')",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-9a |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-9a "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "writePlanMode(off)：删键"
+  },
+  {
+    "id": "sw1-84 计划文档键不带会话 id",
+    "file": "src/renderer/plan-mode.ts",
+    "find": "return `${PLAN_DOC_KEY_PREFIX}::${wsId}::${sessionId}`",
+    "replace": "return `${PLAN_DOC_KEY_PREFIX}::${wsId}`",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-9a |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-9a "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "计划文档按会话隔离"
+  },
+  {
+    "id": "sw1-85 计划状态文案错位",
+    "file": "src/renderer/plan-mode.ts",
+    "find": "return status === 'approved' ? '已批准' : status === 'dismissed' ? '已放弃' : '待审阅'",
+    "replace": "return status === 'approved' ? '已批准' : status === 'dismissed' ? '已放弃' : '待定'",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-9a |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-9a "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "planStatusLabel：待审阅"
+  },
+  {
+    "id": "sw1-86 清空计划不删键",
+    "file": "src/renderer/plan-mode.ts",
+    "find": "if (doc === null) store.removeItem(key)",
+    "replace": "if (false) store.removeItem(key)",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-9a |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-9a "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "writePlanDoc(null)：删键"
+  },
+  {
+    "id": "sw1-87 计划模式开写非 1",
+    "file": "src/renderer/plan-mode.ts",
+    "find": "if (on) store.setItem(planModeKey(wsId, sessionId), '1')",
+    "replace": "if (on) store.setItem(planModeKey(wsId, sessionId), '0')",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-9a |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-9a "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "writePlanMode(on)：写 '1'"
+  },
+  {
+    "id": "sw1-88 计划模式键不带会话 id",
+    "file": "src/renderer/plan-mode.ts",
+    "find": "return `${PLAN_MODE_KEY_PREFIX}::${wsId}::${sessionId}`",
+    "replace": "return `${PLAN_MODE_KEY_PREFIX}::${wsId}`",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-9a |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-9a "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "计划模式开关按会话隔离"
+  },
+  {
+    "id": "sw1-89 用量负值计入",
+    "file": "src/renderer/turn-usage.ts",
+    "find": "return typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0",
+    "replace": "return typeof v === 'number' && Number.isFinite(v) ? v : 0",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-8b |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-8b "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "turnUsageOf：只计正有限数"
+  },
+  {
+    "id": "sw1-90 非 turnEnd 也读 usage",
+    "file": "src/renderer/turn-usage.ts",
+    "find": "if (e.kind !== 'turnEnd') continue",
+    "replace": "if (false) continue",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-8b |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-8b "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "turnUsageOf：只读 turnEnd"
+  },
+  {
+    "id": "sw1-91 input 不累加",
+    "file": "src/renderer/turn-usage.ts",
+    "find": "cur.input += input",
+    "replace": "cur.input = input",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-8b |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-8b "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "turnUsageOf：同回合多轮 input 累加"
+  },
+  {
+    "id": "sw1-92 output 不累加",
+    "file": "src/renderer/turn-usage.ts",
+    "find": "cur.output += output",
+    "replace": "cur.output = output",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-8b |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-8b "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "turnUsageOf：同回合多轮 output 累加"
+  },
+  {
+    "id": "sw1-93 cacheRead 不累加",
+    "file": "src/renderer/turn-usage.ts",
+    "find": "cur.cacheRead += cacheRead",
+    "replace": "cur.cacheRead = cacheRead",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-8b |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-8b "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "turnUsageOf：同回合多轮 cacheRead 累加"
+  },
+  {
+    "id": "sw1-94 cacheCreation 不累加",
+    "file": "src/renderer/turn-usage.ts",
+    "find": "cur.cacheCreation += cacheCreation",
+    "replace": "cur.cacheCreation = cacheCreation",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-8b |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-8b "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "turnUsageOf：同回合多轮 cacheCreation 累加"
+  },
+  {
+    "id": "sw1-95 请求数不累加",
+    "file": "src/renderer/turn-usage.ts",
+    "find": "cur.requests += 1",
+    "replace": "cur.requests = 1",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-8b |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-8b "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "turnUsageOf：requests = 带 usage 的 turnEnd 条数"
+  },
+  {
+    "id": "sw1-96 全零 usage 也成条",
+    "file": "src/renderer/turn-usage.ts",
+    "find": "if (input === 0 && output === 0 && cacheRead === 0 && cacheCreation === 0) continue",
+    "replace": "if (false) continue",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-8b |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-8b "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "turnUsageOf：全零 usage 不成条"
+  },
+  {
+    "id": "sw1-97 k 档阈值 1000→10000",
+    "file": "src/renderer/turn-usage.ts",
+    "find": "if (n >= 1000) return `${(n / 1000).toFixed(1)}k`",
+    "replace": "if (n >= 10_000) return `${(n / 1000).toFixed(1)}k`",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-8b |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-8b "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "formatTokens：≥1000 用 k"
+  },
+  {
+    "id": "sw1-98 k 档不保留一位小数",
+    "file": "src/renderer/turn-usage.ts",
+    "find": "if (n >= 1000) return `${(n / 1000).toFixed(1)}k`",
+    "replace": "if (n >= 1000) return `${(n / 1000).toFixed(0)}k`",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-8b |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-8b "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "formatTokens：k 档一位小数"
+  },
+  {
+    "id": "sw1-99 M 档不保留一位小数",
+    "file": "src/renderer/turn-usage.ts",
+    "find": "if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`",
+    "replace": "if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(0)}M`",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-8b |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-8b "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "formatTokens：M 档一位小数"
+  },
+  {
+    "id": "sw1-100 非法用量不格式化为 0",
+    "file": "src/renderer/turn-usage.ts",
+    "find": "if (!Number.isFinite(n) || n <= 0) return '0'",
+    "replace": "if (!Number.isFinite(n) || n <= 0) return '1'",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-8b |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-8b "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "formatTokens：≤0 / 非法 → '0'"
+  },
+  {
+    "id": "sw1-101 零缓存读也显示",
+    "file": "src/renderer/turn-usage.ts",
+    "find": "if (u.cacheRead > 0) parts.push(`缓存读 ${formatTokens(u.cacheRead)}`)",
+    "replace": "if (u.cacheRead >= 0) parts.push(`缓存读 ${formatTokens(u.cacheRead)}`)",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-8b |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-8b "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "turnUsageText：缓存读 >0 才显示"
+  },
+  {
+    "id": "sw1-102 零缓存写也显示",
+    "file": "src/renderer/turn-usage.ts",
+    "find": "if (u.cacheCreation > 0) parts.push(`缓存写 ${formatTokens(u.cacheCreation)}`)",
+    "replace": "if (u.cacheCreation >= 0) parts.push(`缓存写 ${formatTokens(u.cacheCreation)}`)",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-8b |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-8b "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "turnUsageText：缓存写 >0 才显示"
+  },
+  {
+    "id": "sw1-103 单请求也显示请求数",
+    "file": "src/renderer/turn-usage.ts",
+    "find": "if (u.requests > 1) parts.push(`${u.requests} 请求`)",
+    "replace": "if (u.requests >= 1) parts.push(`${u.requests} 请求`)",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-8b |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-8b "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "turnUsageText：请求数 >1 才显示"
+  },
+  {
+    "id": "sw1-104 缓存读不显示",
+    "file": "src/renderer/turn-usage.ts",
+    "find": "if (u.cacheRead > 0) parts.push(`缓存读 ${formatTokens(u.cacheRead)}`)",
+    "replace": "if (false && u.cacheRead > 0) parts.push(`缓存读 ${formatTokens(u.cacheRead)}`)",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-8b |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-8b "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "turnUsageText：缓存读"
+  },
+  {
+    "id": "sw1-105 百元级不取整",
+    "file": "src/renderer/turn-usage.ts",
+    "find": "return String(Math.round(n))",
+    "replace": "return String(n)",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-8b |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-8b "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "formatTokens：<1000 取整"
+  },
+  {
+    "id": "sw1-106 合计 input 不累加",
+    "file": "src/renderer/turn-usage.ts",
+    "find": "total.input += u.input",
+    "replace": "total.input = u.input",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-8b |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-8b "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "totalUsageOf：input 跨回合累加"
+  },
+  {
+    "id": "sw1-107 合计 output 不累加",
+    "file": "src/renderer/turn-usage.ts",
+    "find": "total.output += u.output",
+    "replace": "total.output = u.output",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-8b |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-8b "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "totalUsageOf：output 跨回合累加"
+  },
+  {
+    "id": "sw1-108 合计 cacheRead 不累加",
+    "file": "src/renderer/turn-usage.ts",
+    "find": "total.cacheRead += u.cacheRead",
+    "replace": "total.cacheRead = u.cacheRead",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-8b |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-8b "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "totalUsageOf：cacheRead 跨回合累加"
+  },
+  {
+    "id": "sw1-109 合计 cacheCreation 不累加",
+    "file": "src/renderer/turn-usage.ts",
+    "find": "total.cacheCreation += u.cacheCreation",
+    "replace": "total.cacheCreation = u.cacheCreation",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-8b |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-8b "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "totalUsageOf：cacheCreation 跨回合累加"
+  },
+  {
+    "id": "sw1-110 合计请求数不累加",
+    "file": "src/renderer/turn-usage.ts",
+    "find": "total.requests += u.requests",
+    "replace": "total.requests = u.requests",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-8b |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-8b "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "totalUsageOf：requests 跨回合累加"
+  },
+  {
+    "id": "sw1-111 续轮 user 也导出",
+    "file": "src/renderer/session-export.ts",
+    "find": "if (e.kind === 'user' && driven(e)) continue",
+    "replace": "if (false) continue",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-8c |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-8c "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "导出：续轮 / 收尾轮 user 不导出"
+  },
+  {
+    "id": "sw1-112 收尾轮不算驱动轮",
+    "file": "src/renderer/session-export.ts",
+    "find": "return src === 'continuation' || src === 'wrapup'",
+    "replace": "return src === 'continuation'",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-8c |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-8c "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "driven：continuation | wrapup"
+  },
+  {
+    "id": "sw1-113 用户 / 助手小节互换",
+    "file": "src/renderer/session-export.ts",
+    "find": "lines.push(e.kind === 'user' ? `## 用户` : `## 助手`)",
+    "replace": "lines.push(e.kind === 'user' ? `## 助手` : `## 用户`)",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-8c |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-8c "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "导出小节：## 用户 / ## 助手"
+  },
+  {
+    "id": "sw1-114 空会话无占位文案",
+    "file": "src/renderer/session-export.ts",
+    "find": "if (n === 0) lines.push('（本会话暂无可导出的对话正文）', '')",
+    "replace": "if (false) lines.push('（本会话暂无可导出的对话正文）', '')",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-8c |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-8c "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "导出：空会话占位文案"
+  },
+  {
+    "id": "sw1-115 空标题不兜底",
+    "file": "src/renderer/session-export.ts",
+    "find": "const lines: string[] = [`# ${title || '会话导出'}`, '', ",
+    "replace": "const lines: string[] = [`# ${title}`, '', ",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-8c |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-8c "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "导出：空标题兜底「会话导出」"
+  },
+  {
+    "id": "sw1-116 对象正文 text 不读",
+    "file": "src/renderer/session-export.ts",
+    "find": "if (typeof p.text === 'string') return p.text",
+    "replace": "if (typeof p.text === 'string') return ''",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-8c |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-8c "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "textOf：payload.text"
+  },
+  {
+    "id": "sw1-117 对象正文 content 不读",
+    "file": "src/renderer/session-export.ts",
+    "find": "if (typeof p.content === 'string') return p.content",
+    "replace": "if (typeof p.content === 'string') return ''",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-8c |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-8c "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "textOf：payload.content"
+  },
+  {
+    "id": "sw1-118 文件名不替换控制字符",
+    "file": "src/renderer/session-export.ts",
+    "find": ".replace(/[\\\\/:*?\"<>|\\u0000-\\u001f]/g, '_')",
+    "replace": ".replace(/[\\\\/:*?\"<>|]/g, '_')",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-8c |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-8c "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "exportFileName：替换路径分隔 / 控制字符"
+  },
+  {
+    "id": "sw1-119 文件名长度上限 60→70",
+    "file": "src/renderer/session-export.ts",
+    "find": "const short = chars.length > 60 ? chars.slice(0, 60).join('') : chars.join('')",
+    "replace": "const short = chars.length > 70 ? chars.slice(0, 70).join('') : chars.join('')",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-8c |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-8c "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "exportFileName：60 字上限"
+  },
+  {
+    "id": "sw1-120 纯空白标题不兜底",
+    "file": "src/renderer/session-export.ts",
+    "find": "const chars = Array.from(safe || '会话')",
+    "replace": "const chars = Array.from(safe)",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-8c |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-8c "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "exportFileName：纯空白标题兜底「会话」"
+  },
+  {
+    "id": "sw1-121 空白正文消息也成节",
+    "file": "src/renderer/session-export.ts",
+    "find": "if (!text) continue",
+    "replace": "if (false) continue",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-8c |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-8c "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "导出：空白正文不成节"
+  },
+  {
+    "id": "sw1-122 ZIP 条目 CRC 写死 0",
+    "file": "src/renderer/session-export.ts",
+    "find": "const crc = crc32(f.data)",
+    "replace": "const crc = 0",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-8c |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-8c "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "ZIP：条目 CRC-32"
+  },
+  {
+    "id": "sw1-123 CRC-32 末态不取反",
+    "file": "src/renderer/session-export.ts",
+    "find": "return (c ^ 0xffffffff) >>> 0",
+    "replace": "return c >>> 0",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-8c |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-8c "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "CRC-32：结果取反"
+  },
+  {
+    "id": "sw1-124 local header 缺 UTF-8 标志",
+    "file": "src/renderer/session-export.ts",
+    "find": "lv.setUint16(6, 0x0800, true) // UTF-8 文件名",
+    "replace": "lv.setUint16(6, 0x0000, true) // UTF-8 文件名",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-8c |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-8c "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "ZIP local header：UTF-8 文件名标志"
+  },
+  {
+    "id": "sw1-125 local header CRC 错位",
+    "file": "src/renderer/session-export.ts",
+    "find": "lv.setUint32(14, crc, true)",
+    "replace": "lv.setUint32(14, crc + 1, true)",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-8c |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-8c "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "ZIP local header：CRC 字段"
+  },
+  {
+    "id": "sw1-126 local header 非压缩长度错位",
+    "file": "src/renderer/session-export.ts",
+    "find": "lv.setUint32(22, f.data.length, true)",
+    "replace": "lv.setUint32(22, f.data.length + 1, true)",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-8c |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-8c "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "ZIP local header：解压长度 = 数据长（store）"
+  },
+  {
+    "id": "sw1-127 local header 非 store",
+    "file": "src/renderer/session-export.ts",
+    "find": "lv.setUint16(8, 0, true) // store",
+    "replace": "lv.setUint16(8, 8, true) // store",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-8c |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-8c "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "ZIP：压缩方法 store(0)"
+  },
+  {
+    "id": "sw1-128 中央目录 CRC 写死 0",
+    "file": "src/renderer/session-export.ts",
+    "find": "cv.setUint32(16, crc, true)",
+    "replace": "cv.setUint32(16, 0, true)",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-8c |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-8c "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "ZIP 中央目录：CRC"
+  },
+  {
+    "id": "sw1-129 中央目录长度错位",
+    "file": "src/renderer/session-export.ts",
+    "find": "cv.setUint32(20, f.data.length, true)",
+    "replace": "cv.setUint32(20, f.data.length + 1, true)",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-8c |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-8c "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "ZIP 中央目录：长度"
+  },
+  {
+    "id": "sw1-130 中央目录回指偏移错位",
+    "file": "src/renderer/session-export.ts",
+    "find": "cv.setUint32(42, offset, true)",
+    "replace": "cv.setUint32(42, offset + 1, true)",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-8c |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-8c "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "ZIP 中央目录：local header 偏移"
+  },
+  {
+    "id": "sw1-131 条目偏移不累加数据长",
+    "file": "src/renderer/session-export.ts",
+    "find": "offset += local.length + f.data.length",
+    "replace": "offset += local.length",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-8c |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-8c "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "ZIP：下一条目偏移 = header + data"
+  },
+  {
+    "id": "sw1-132 EOCD 本盘条目数错",
+    "file": "src/renderer/session-export.ts",
+    "find": "ev.setUint16(8, files.length, true)",
+    "replace": "ev.setUint16(8, files.length - 1, true)",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-8c |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-8c "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "ZIP EOCD：本盘条目数"
+  },
+  {
+    "id": "sw1-133 EOCD 中央目录大小错位",
+    "file": "src/renderer/session-export.ts",
+    "find": "ev.setUint32(12, centralSize, true)",
+    "replace": "ev.setUint32(12, centralSize + 1, true)",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-8c |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-8c "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "ZIP EOCD：中央目录大小"
+  },
+  {
+    "id": "sw1-134 transcript 内容非正文",
+    "file": "src/renderer/session-export.ts",
+    "find": "{ name: 'transcript.md', data: enc.encode(buildSessionMarkdown(title, events, now)) },",
+    "replace": "{ name: 'transcript.md', data: enc.encode(buildSessionMarkdown(title, [], now)) },",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-8c |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-8c "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "ZIP：transcript.md = Markdown 导出同口径"
+  },
+  {
+    "id": "sw1-135 meta 事件数错位",
+    "file": "src/renderer/session-export.ts",
+    "find": "eventCount: events.length }",
+    "replace": "eventCount: events.length + 1 }",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-8c |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-8c "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "ZIP meta.json：eventCount"
+  },
+  {
+    "id": "sw1-136 内容搜索搜非消息事件",
+    "file": "src/host-core/sessions.ts",
+    "find": "if (kind !== 'user' && kind !== 'assistant') return null",
+    "replace": "if (false) return null",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-Host 内容搜索|zb54-P1-6b ",
+    "targets": [
+      "zb54-Host 内容搜索"
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "内容搜索：只搜 user / assistant 正文"
+  },
+  {
+    "id": "sw1-137 每会话命中上限 2→3",
+    "file": "src/host-core/sessions.ts",
+    "find": "if (n >= 2) break",
+    "replace": "if (n >= 3) break",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-Host 内容搜索|zb54-P1-6b ",
+    "targets": [
+      "zb54-Host 内容搜索"
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "内容搜索：每会话最多 2 条"
+  },
+  {
+    "id": "sw1-138 已删除会话不跳过",
+    "file": "src/host-core/sessions.ts",
+    "find": "if (seen.has(sid) || idx.sessions[sid]?.deleted) continue",
+    "replace": "if (seen.has(sid)) continue",
+    "count": 2,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-Host 内容搜索|zb54-P1-6b ",
+    "targets": [
+      "zb54-Host 内容搜索"
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "内容搜索：跳过已删除会话"
+  },
+  {
+    "id": "sw1-139 空查询不短路",
+    "file": "src/host-core/sessions.ts",
+    "find": "if (q.length === 0) return []",
+    "replace": "if (false) return []",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-Host 内容搜索|zb54-P1-6b ",
+    "targets": [
+      "zb54-Host 内容搜索"
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "内容搜索：空查询返回空"
+  },
+  {
+    "id": "sw1-140 内容搜索大小写敏感",
+    "file": "src/host-core/sessions.ts",
+    "find": "if (body === null || !body.toLowerCase().includes(needle)) continue",
+    "replace": "if (body === null || !body.includes(needle)) continue",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-Host 内容搜索|zb54-P1-6b ",
+    "targets": [
+      "zb54-Host 内容搜索"
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "内容搜索：大小写不敏感"
+  },
+  {
+    "id": "sw1-141 总命中上限 60→1",
+    "file": "src/host-core/sessions.ts",
+    "find": "const MAX_HITS = 60",
+    "replace": "const MAX_HITS = 1",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-Host 内容搜索|zb54-P1-6b ",
+    "targets": [
+      "zb54-Host 内容搜索"
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "内容搜索：总命中 ≤ 60"
+  },
+  {
+    "id": "sw1-142 片段前侧不加省略号",
+    "file": "src/host-core/sessions.ts",
+    "find": "return `${start > 0 ? '…' : ''}${flat.slice(start, end)}${end < flat.length ? '…' : ''}`",
+    "replace": "return `${flat.slice(start, end)}${end < flat.length ? '…' : ''}`",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-Host 内容搜索|zb54-P1-6b ",
+    "targets": [
+      "zb54-Host 内容搜索"
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "snippetAround：前侧被截加 …"
+  },
+  {
+    "id": "sw1-143 片段后侧不加省略号",
+    "file": "src/host-core/sessions.ts",
+    "find": "return `${start > 0 ? '…' : ''}${flat.slice(start, end)}${end < flat.length ? '…' : ''}`",
+    "replace": "return `${start > 0 ? '…' : ''}${flat.slice(start, end)}`",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-Host 内容搜索|zb54-P1-6b ",
+    "targets": [
+      "zb54-Host 内容搜索"
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "snippetAround：后侧被截加 …"
+  },
+  {
+    "id": "sw1-144 无命中返回空片段",
+    "file": "src/host-core/sessions.ts",
+    "find": "if (at < 0) return flat.slice(0, radius * 2)",
+    "replace": "if (at < 0) return ''",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-Host 内容搜索|zb54-P1-6b ",
+    "targets": [
+      "zb54-Host 内容搜索"
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "snippetAround：无命中返回开头窗口"
+  },
+  {
+    "id": "sw1-145 片段查询大小写敏感",
+    "file": "src/host-core/sessions.ts",
+    "find": "const q = query.toLowerCase()",
+    "replace": "const q = query",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-Host 内容搜索|zb54-P1-6b ",
+    "targets": [
+      "zb54-Host 内容搜索"
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "snippetAround：查询大小写不敏感"
+  },
+  {
+    "id": "sw1-146 片段窗口起点不前移",
+    "file": "src/host-core/sessions.ts",
+    "find": "const start = Math.max(0, at - radius)",
+    "replace": "const start = Math.max(0, at)",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-Host 内容搜索|zb54-P1-6b ",
+    "targets": [
+      "zb54-Host 内容搜索"
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "snippetAround：命中前留 radius 字符"
+  },
+  {
+    "id": "sw1-147 片段窗口终点不后移",
+    "file": "src/host-core/sessions.ts",
+    "find": "const end = Math.min(flat.length, at + q.length + radius)",
+    "replace": "const end = Math.min(flat.length, at + q.length)",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-Host 内容搜索|zb54-P1-6b ",
+    "targets": [
+      "zb54-Host 内容搜索"
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "snippetAround：命中后留 radius 字符"
+  },
+  {
+    "id": "sw1-148 缺 seq 的事件行不跳过",
+    "file": "src/host-core/sessions.ts",
+    "find": "if (typeof ev.kind !== 'string' || typeof ev.seq !== 'number') continue",
+    "replace": "if (typeof ev.kind !== 'string') continue",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-Host 内容搜索|zb54-P1-6b ",
+    "targets": [
+      "zb54-Host 内容搜索"
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "内容搜索：缺 kind / seq 的行跳过"
+  },
+  {
+    "id": "sw1-149 不存在的扫描目录不跳过",
+    "file": "src/host-core/sessions.ts",
+    "find": "if (!existsSync(dir)) continue",
+    "replace": "if (false) continue",
+    "count": 2,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-Host 内容搜索|zb54-P1-6b ",
+    "targets": [
+      "zb54-Host 内容搜索"
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "内容搜索：不存在的扫描目录跳过"
+  },
+  {
+    "id": "sw1-150 非 .jsonl 文件也搜",
+    "file": "src/host-core/sessions.ts",
+    "find": "if (!f.endsWith('.jsonl')) continue",
+    "replace": "if (false) continue",
+    "count": 2,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-Host 内容搜索|zb54-P1-6b ",
+    "targets": [
+      "zb54-Host 内容搜索"
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "内容搜索：只扫 .jsonl"
+  },
+  {
+    "id": "sw1-151 命中片段不以命中词为中心",
+    "file": "src/host-core/sessions.ts",
+    "find": "snippet: snippetAround(body, q) }",
+    "replace": "snippet: snippetAround(body, '') }",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-Host 内容搜索|zb54-P1-6b ",
+    "targets": [
+      "zb54-Host 内容搜索"
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "内容搜索：片段以命中词为中心"
+  },
+  {
+    "id": "sw1-152 噪声目录不跳过",
+    "file": "src/host-core/workspace-files.ts",
+    "find": "if (SKIP_DIRS.has(name)) continue",
+    "replace": "if (false) continue",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-Host 工作区文件列举|zb54-P1-6b ",
+    "targets": [
+      "zb54-Host 工作区文件列举"
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "文件列举：跳过 .car / .git / node_modules 等"
+  },
+  {
+    "id": "sw1-153 限深 4→5",
+    "file": "src/host-core/workspace-files.ts",
+    "find": "const MAX_DEPTH = 4",
+    "replace": "const MAX_DEPTH = 5",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-Host 工作区文件列举|zb54-P1-6b ",
+    "targets": [
+      "zb54-Host 工作区文件列举"
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "文件列举：限深 4 层"
+  },
+  {
+    "id": "sw1-154 限深 4→3",
+    "file": "src/host-core/workspace-files.ts",
+    "find": "const MAX_DEPTH = 4",
+    "replace": "const MAX_DEPTH = 3",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-Host 工作区文件列举|zb54-P1-6b ",
+    "targets": [
+      "zb54-Host 工作区文件列举"
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "文件列举：限深 4 层（第 4 层在内）"
+  },
+  {
+    "id": "sw1-155 跟进越界链接",
+    "file": "src/host-core/workspace-files.ts",
+    "find": "if (linked) continue",
+    "replace": "if (false) continue",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-Host 工作区文件列举|zb54-P1-6b ",
+    "targets": [
+      "zb54-Host 工作区文件列举"
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "文件列举：不跟进 symlink / junction（不越界）"
+  },
+  {
+    "id": "sw1-156 链接判定用 stat",
+    "file": "src/host-core/workspace-files.ts",
+    "find": "linked = lstatSync(abs).isSymbolicLink()",
+    "replace": "linked = statSync(abs).isSymbolicLink()",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-Host 工作区文件列举|zb54-P1-6b ",
+    "targets": [
+      "zb54-Host 工作区文件列举"
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "文件列举：链接判定走 lstat（stat 会跟到目标）"
+  },
+  {
+    "id": "sw1-157 目录查询大小写敏感",
+    "file": "src/host-core/workspace-files.ts",
+    "find": "if (rel.toLowerCase().includes(q)) out.push({ path: rel, kind: 'dir' })",
+    "replace": "if (rel.includes(q)) out.push({ path: rel, kind: 'dir' })",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-Host 工作区文件列举|zb54-P1-6b ",
+    "targets": [
+      "zb54-Host 工作区文件列举"
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "文件列举：查询大小写不敏感（目录）"
+  },
+  {
+    "id": "sw1-158 文件查询大小写敏感",
+    "file": "src/host-core/workspace-files.ts",
+    "find": "        if (rel.toLowerCase().includes(q)) {",
+    "replace": "        if (rel.includes(q)) {",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-Host 工作区文件列举|zb54-P1-6b ",
+    "targets": [
+      "zb54-Host 工作区文件列举"
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "文件列举：查询大小写不敏感（文件）"
+  },
+  {
+    "id": "sw1-159 相对路径非 POSIX",
+    "file": "src/host-core/workspace-files.ts",
+    "find": "const rel = relative(root, abs).split(sep).join('/')",
+    "replace": "const rel = relative(root, abs)",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-Host 工作区文件列举|zb54-P1-6b ",
+    "targets": [
+      "zb54-Host 工作区文件列举"
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "文件列举：相对 POSIX 路径"
+  },
+  {
+    "id": "sw1-160 目录 kind 标错",
+    "file": "src/host-core/workspace-files.ts",
+    "find": "out.push({ path: rel, kind: 'dir' })",
+    "replace": "out.push({ path: rel, kind: 'file' })",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-Host 工作区文件列举|zb54-P1-6b ",
+    "targets": [
+      "zb54-Host 工作区文件列举"
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "文件列举：目录 kind = dir"
+  },
+  {
+    "id": "sw1-161 文件 kind 标错",
+    "file": "src/host-core/workspace-files.ts",
+    "find": "out.push({ path: rel, kind: 'file' })",
+    "replace": "out.push({ path: rel, kind: 'dir' })",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-Host 工作区文件列举|zb54-P1-6b ",
+    "targets": [
+      "zb54-Host 工作区文件列举"
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "文件列举：文件 kind = file"
+  },
+  {
+    "id": "sw1-162 扫描上限 4000→3",
+    "file": "src/host-core/workspace-files.ts",
+    "find": "const MAX_SCAN = 4000",
+    "replace": "const MAX_SCAN = 3",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-Host 工作区文件列举|zb54-P1-6b ",
+    "targets": [
+      "zb54-Host 工作区文件列举"
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "文件列举：扫描上限 4000"
+  },
+  {
+    "id": "sw1-163 条目上限 120→200",
+    "file": "src/host-core/workspace-files.ts",
+    "find": "const MAX_ENTRIES = 120",
+    "replace": "const MAX_ENTRIES = 200",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-Host 文件列举上限|zb54-P1-6b ",
+    "targets": [
+      "zb54-Host 文件列举上限"
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "文件列举：条目上限 120"
+  },
+  {
+    "id": "sw1-164 条目上限 120→5",
+    "file": "src/host-core/workspace-files.ts",
+    "find": "const MAX_ENTRIES = 120",
+    "replace": "const MAX_ENTRIES = 5",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-Host 文件列举上限|zb54-P1-6b ",
+    "targets": [
+      "zb54-Host 文件列举上限"
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "文件列举：条目上限 120"
+  },
+  {
+    "id": "sw1-165 内容搜索 IPC 不接宿主函数",
+    "file": "src/host-core/service.ts",
+    "find": "return { query, hits: searchSessionContents(root, workspaceId, sessionPlanFor(workspaceId, root), query) }",
+    "replace": "return { query, hits: [] }",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-IPC |zb54-P1-6b ",
+    "targets": [
+      "zb54-IPC "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "session:search → searchSessionContents（生产调用点）"
+  },
+  {
+    "id": "sw1-166 内容搜索 IPC 丢查询词",
+    "file": "src/host-core/service.ts",
+    "find": "return { query, hits: searchSessionContents(root, workspaceId, sessionPlanFor(workspaceId, root), query) }",
+    "replace": "return { query, hits: searchSessionContents(root, workspaceId, sessionPlanFor(workspaceId, root), '') }",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-IPC |zb54-P1-6b ",
+    "targets": [
+      "zb54-IPC "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "session:search 透传查询词"
+  },
+  {
+    "id": "sw1-167 文件列举 IPC 不接宿主函数",
+    "file": "src/host-core/service.ts",
+    "find": "return { entries: listWorkspaceEntries(registry.pathOf(workspaceId), query) }",
+    "replace": "return { entries: [] }",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-IPC |zb54-P1-6b ",
+    "targets": [
+      "zb54-IPC "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "workspace:list-files → listWorkspaceEntries（生产调用点）"
+  },
+  {
+    "id": "sw1-168 plan tab 校验被丢",
+    "file": "src/renderer/right-dock.ts",
+    "find": "    case 'plan':\n      return { id: DOCK_PLAN_ID, kind: 'plan' }",
+    "replace": "    case 'plan':\n      return null",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-9b |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-9b "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "normalizeTab：plan tab 合法"
+  },
+  {
+    "id": "sw1-169 plan tab 标题写死",
+    "file": "src/renderer/right-dock.ts",
+    "find": "return dockKindLabel('plan', '计划')",
+    "replace": "return '变更'",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-P1-9b |zb54-P1-6b ",
+    "targets": [
+      "zb54-P1-9b "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "dockTabTitle：plan 走 registry"
+  },
+  {
+    "id": "sw1-170 preload 内容搜索桥改频道",
+    "file": "src/main/preload.ts",
+    "find": "searchSessionContent: (workspaceId, query) => ipcRenderer.invoke(IpcChannel.SessionSearch, { workspaceId, query }),",
+    "replace": "searchSessionContent: (workspaceId, query) => ipcRenderer.invoke(IpcChannel.SessionList, { workspaceId, query }),",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-STATIC |zb54-P1-6b ",
+    "targets": [
+      "zb54-STATIC "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "preload：searchSessionContent → SessionSearch（静态门）"
+  },
+  {
+    "id": "sw1-171 main 文件列举 handler 改频道",
+    "file": "src/main/main.ts",
+    "find": "  ipcMain.handle(IpcChannel.WorkspaceListFiles, (_event, payload: { workspaceId: string; query?: string }) =>",
+    "replace": "  ipcMain.handle(IpcChannel.WorkspaceList, (_event, payload: { workspaceId: string; query?: string }) =>",
+    "count": 1,
+    "specs": [
+      "zb54-session-window-p1.spec.ts"
+    ],
+    "pattern": "zb54-STATIC |zb54-P1-6b ",
+    "targets": [
+      "zb54-STATIC "
+    ],
+    "controls": [
+      "zb54-P1-6b "
+    ],
+    "desc": "main：ipcMain.handle(WorkspaceListFiles)（静态门）"
+  }
+]

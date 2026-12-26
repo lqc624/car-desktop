@@ -66,7 +66,7 @@ import {
   normalizeSessionWindowPrefs,
   withSessionView,
 } from '../src/renderer/session-window.ts'
-import { dockTabKindTitle, dockTabTitle, planTab } from '../src/renderer/right-dock.ts'
+import { changesTab, lineageTab, producedTab, dockTabKindTitle, dockTabTitle, planTab } from '../src/renderer/right-dock.ts'
 
 const srcText = (rel: string): string => readFileSync(new URL(rel, import.meta.url), 'utf8').replace(/\r\n/g, '\n')
 
@@ -119,6 +119,7 @@ test('zb55-2 shellModeOf：断点 768 / 1024 三档（<768 drawer / <1024 compac
   assert.equal(shellModeOf(1024), 'wide')
   assert.equal(shellModeOf(1280), 'wide')
   assert.equal(shellModeOf(0), 'drawer')
+  assert.equal(shellModeOf(Number.NaN), 'wide', '非有限视口降级 1280')
 })
 
 test('zb55-3 computeShellLayout 宽屏：侧栏默认 280 / 折叠 rail 56 / 右栏首开 45% 视口但保中栏 400', () => {
@@ -130,6 +131,8 @@ test('zb55-3 computeShellLayout 宽屏：侧栏默认 280 / 折叠 rail 56 / 右
   assert.equal(hidden.dockMode, 'hidden')
   assert.equal(hidden.dockWidthPx, 0)
   assert.equal(hidden.spaceShort, false)
+  assert.equal(hidden.sidebarDrawer, false, '宽屏不进抽屉态')
+  assert.equal(hidden.showBackdrop, false)
 
   const rail = computeShellLayout({ ...base, sidebarCollapsed: true })
   assert.equal(rail.sidebarRail, true)
@@ -163,6 +166,11 @@ test('zb55-3 computeShellLayout 宽屏：侧栏默认 280 / 折叠 rail 56 / 右
   assert.equal(cramped.dockWidthPx <= Math.floor(1440 * 0.7), true)
   const wideRail = computeShellLayout({ ...base, viewportWidth: 1440, sidebarCollapsed: true, dockVisible: true, dockPreferredWidth: 1200 })
   assert.equal(wideRail.dockWidthPx, 1440 - 56 - 60 - 400)
+  // 70% 视口上限独立生效（超宽屏 + rail 时中栏约束更松）：3000 × 0.7 = 2100
+  assert.equal(computeShellLayout({ ...base, viewportWidth: 3000, sidebarCollapsed: true, dockVisible: true, dockPreferredWidth: 5000 }).dockWidthPx, 2100, '上限 70% 视口')
+  // 用户像素宽度低于下限 → 抬到 300；视口 ≤0 按非法降级 1280
+  assert.equal(computeShellLayout({ ...base, viewportWidth: 1440, dockVisible: true, dockPreferredWidth: 100 }).dockWidthPx, 300, '下限 300')
+  assert.equal(computeShellLayout({ ...base, viewportWidth: 0, dockVisible: true }).mode, 'wide', '视口 ≤0 降级 1280')
 
   // 全屏：不计算 push 宽度
   const full = computeShellLayout({ ...base, dockVisible: true, dockFullscreen: true })
@@ -200,6 +208,10 @@ test('zb55-4 computeShellLayout compact：默认 rail / 窥视展开 / 打开右
   const short = computeShellLayout({ ...base, viewportWidth: 768, dockVisible: true })
   assert.equal(short.dockWidthPx, 300)
   assert.equal(short.spaceShort, true)
+  // 300 恰好可行（816 - 56 - 60 = 300）→ 不报空间不足；首开 45% 超出则钳到 300
+  const exact = computeShellLayout({ ...base, viewportWidth: 816, dockVisible: true })
+  assert.equal(exact.dockWidthPx, 300)
+  assert.equal(exact.spaceShort, false, '恰为 300 不算空间不足')
 
   // 用户拖过太宽：钳制到中栏保底上限
   const clamped = computeShellLayout({ ...base, dockVisible: true, dockPreferredWidth: 900 })
@@ -210,6 +222,7 @@ test('zb55-5 computeShellLayout drawer（<768）：不占主区宽度 / 抽屉 +
   const base = { viewportWidth: 700, sidebarWidth: 280, sidebarCollapsed: false, sidebarOpen: false, dockVisible: false, dockPreferredWidth: null, dockFullscreen: false }
   const closed = computeShellLayout(base)
   assert.equal(closed.mode, 'drawer')
+  assert.equal(closed.sidebarRail, false, '抽屉态不出图标轨道')
   assert.equal(closed.sidebarDrawer, true)
   assert.equal(closed.sidebarDrawerOpen, false)
   assert.equal(closed.sidebarWidthPx, 0)
@@ -239,6 +252,7 @@ test('zb55-6 端侧布局偏好持久化：全局一份 / 坏值降级 / 写失�
   assert.equal(readSidebarWidth(kv), 360)
   writeSidebarWidth(kv, 999)
   assert.equal(readSidebarWidth(kv), 420, '写入时钳制到 420')
+  assert.equal(kv.data.get(SIDEBAR_WIDTH_KEY), '420', '落盘即钳制（原始存储值不带越界宽度）')
   kv.setItem(SIDEBAR_WIDTH_KEY, '200')
   assert.equal(readSidebarWidth(kv), 264)
   kv.setItem(SIDEBAR_WIDTH_KEY, 'not-a-number')
@@ -251,6 +265,9 @@ test('zb55-6 端侧布局偏好持久化：全局一份 / 坏值降级 / 写失�
   writeSidebarCollapsed(kv, false)
   assert.equal(kv.data.has(SIDEBAR_COLLAPSED_KEY), false)
   assert.equal(readSidebarCollapsed(kv), false)
+  kv.setItem(SIDEBAR_COLLAPSED_KEY, 'true')
+  assert.equal(readSidebarCollapsed(kv), false, "折叠开关只认 '1'")
+  kv.removeItem(SIDEBAR_COLLAPSED_KEY)
 
   assert.equal(readDockWidth(kv), null)
   assert.equal(writeDockWidth(kv, 480), true)
@@ -285,6 +302,7 @@ test('zb55-7 ui-registry 会话 View：内置 4 项 / 扩展注册接入 session
     assert.equal(isRegisteredConversationView('stats'), true)
     assert.deepEqual(listExtraConversationViews().map((v) => v.id), ['stats'])
     assert.equal(getConversationView('stats')?.label, '统计')
+    assert.equal(getConversationView('stats')?.hint, '扩展统计视图', 'hint 透传')
     assert.equal(normalizeSessionView('stats'), 'stats')
     assert.equal(withSessionView({ ...normalizeSessionWindowPrefs({}), view: 'chat' }, 'stats').view, 'stats')
 
@@ -295,6 +313,28 @@ test('zb55-7 ui-registry 会话 View：内置 4 项 / 扩展注册接入 session
     registerConversationView({ id: 'chat', label: 'Chat' })
     assert.equal(listExtraConversationViews().length, 1, '重注册内置 view 不进入扩展列表')
     assert.equal(unregisterConversationView('chat'), false, '内置 view 不可注销')
+    // 再注册缺省沿用原 order（hint 不沿用——仅随本次定义透传）；带 builtin 的扩展项再注册不丢 builtin 标记
+    registerConversationView({ id: 'stats', label: '统计 3' })
+    assert.equal(getConversationView('stats')?.order, 10, '再注册缺省沿用原 order')
+    assert.equal(getConversationView('stats')?.hint, undefined, 'hint 不跨注册沿用（只认本次定义）')
+    registerConversationView({ id: 'core-x', label: 'X', builtin: true, order: 60 })
+    registerConversationView({ id: 'core-x', label: 'X2' })
+    assert.equal(listExtraConversationViews().some((v) => v.id === 'core-x'), false, 'builtin 扩展项再注册仍是 builtin')
+    unregisterConversationView('core-x')
+    // 标签截断 60 字；order 缺省 100、非有限回退 100
+    assert.equal(registerConversationView({ id: 'long-label', label: '长'.repeat(80) }) && Array.from(getConversationView('long-label')!.label).length, 60, '标签截断 60')
+    assert.equal(getConversationView('long-label')?.order, 100, '缺省 order 100')
+    assert.equal(registerConversationView({ id: 'nan-order', label: 'N', order: Number.NaN }) && getConversationView('nan-order')!.order, 100, '非有限 order 回退 100')
+    unregisterConversationView('long-label')
+    unregisterConversationView('nan-order')
+    // 同 order 按注册序；再注册不挪位（沿用原注册序）
+    registerConversationView({ id: 'tie-a', label: 'A', order: 5 })
+    registerConversationView({ id: 'tie-b', label: 'B', order: 5 })
+    registerConversationView({ id: 'tie-a', label: 'A2' })
+    const tie = listExtraConversationViews().map((v) => v.id)
+    assert.ok(tie.indexOf('tie-a') < tie.indexOf('tie-b'), '同 order 按注册序（再注册不挪位）')
+    unregisterConversationView('tie-a')
+    unregisterConversationView('tie-b')
 
     // 排序：order 升序
     registerConversationView({ id: 'zeta', label: 'Z', order: 200 })
@@ -320,12 +360,17 @@ test('zb55-8 ui-registry 会话头 action / 右栏 dock kind / 订阅通知', ()
   const unsub = subscribeUiRegistry(() => {
     calls++
   })
+  // 订阅者抛错不得影响注册表写入
+  const unsubBoom = subscribeUiRegistry(() => {
+    throw new Error('订阅者炸了')
+  })
   try {
     const actions = listHeaderActions()
     assert.equal(actions.length >= 1, true)
     assert.equal(actions[0].id, 'copy-session-id')
     assert.equal(actions[0].label, '复制会话 ID')
     assert.equal(getHeaderAction('copy-session-id')?.icon, '⧉')
+    assert.equal(getHeaderAction('copy-session-id')?.title, '复制当前会话 ID')
     const v0 = uiRegistryVersion()
     let clicked = 0
     assert.equal(registerHeaderAction({ id: 'custom-act', label: '自定义动作', icon: '★', order: 20, onClick: () => { clicked++ } }), true)
@@ -334,6 +379,22 @@ test('zb55-8 ui-registry 会话头 action / 右栏 dock kind / 订阅通知', ()
     assert.deepEqual(listHeaderActions().map((a) => a.id), ['copy-session-id', 'custom-act'])
     getHeaderAction('custom-act')?.onClick?.()
     assert.equal(clicked, 1)
+    // 再注册缺省沿用原 onClick；图标截断 4 字
+    registerHeaderAction({ id: 'custom-act', label: '自定义动作 2' })
+    assert.equal(typeof getHeaderAction('custom-act')?.onClick, 'function', '再注册缺省沿用原 onClick')
+    assert.equal(getHeaderAction('custom-act')?.order, 20, '再注册缺省沿用原 order')
+    getHeaderAction('custom-act')?.onClick?.()
+    assert.equal(clicked, 2)
+    assert.equal(registerHeaderAction({ id: 'icon-long', label: '长图标', icon: '★★★★★' }) && Array.from(getHeaderAction('icon-long')!.icon ?? '').length, 4, '图标截断 4 字')
+    unregisterHeaderAction('icon-long')
+    // 同 order 按注册序；再注册不挪位
+    registerHeaderAction({ id: 'tie-ha', label: 'HA', order: 5 })
+    registerHeaderAction({ id: 'tie-hb', label: 'HB', order: 5 })
+    registerHeaderAction({ id: 'tie-ha', label: 'HA2' })
+    const acts = listHeaderActions().map((a) => a.id)
+    assert.ok(acts.indexOf('tie-ha') < acts.indexOf('tie-hb'), '会话头 action：同 order 按注册序（再注册不挪位）')
+    unregisterHeaderAction('tie-ha')
+    unregisterHeaderAction('tie-hb')
     registerHeaderAction({ id: 'early-act', label: '提前动作', order: 1 })
     assert.deepEqual(listHeaderActions().map((a) => a.id), ['early-act', 'copy-session-id', 'custom-act'])
     assert.equal(registerHeaderAction({ id: 'bad id', label: 'x' }), false)
@@ -353,6 +414,23 @@ test('zb55-8 ui-registry 会话头 action / 右栏 dock kind / 订阅通知', ()
     assert.equal(dockKindIcon('subchain'), '⑂')
     assert.equal(dockKindLabel('unknown-kind'), 'unknown-kind')
     assert.equal(dockKindIcon('unknown-kind', '?'), '?')
+    // 重注册内置 kind 的标签 → dockTabTitle 同步（标题读 registry，不写死）；reset 后回内置标签
+    registerDockTabKind({ kind: 'plan', label: '方案' })
+    registerDockTabKind({ kind: 'changes', label: '改动' })
+    registerDockTabKind({ kind: 'produced', label: '成果' })
+    registerDockTabKind({ kind: 'lineage', label: '血缘' })
+    assert.equal(dockTabTitle(planTab()), '方案')
+    assert.equal(dockTabTitle(changesTab()), '改动')
+    assert.equal(dockTabTitle(producedTab()), '成果')
+    assert.equal(dockTabTitle(lineageTab()), '血缘')
+    // 同 order 按注册序；再注册不挪位
+    registerDockTabKind({ kind: 'tie-ka', label: 'KA', order: 15 })
+    registerDockTabKind({ kind: 'tie-kb', label: 'KB', order: 15 })
+    registerDockTabKind({ kind: 'tie-ka', label: 'KA2' })
+    const kinds = listDockTabKinds().map((k) => k.kind)
+    assert.ok(kinds.indexOf('tie-ka') < kinds.indexOf('tie-kb'), 'dock kind：同 order 按注册序（再注册不挪位）')
+    resetUiRegistryForTests()
+    assert.equal(dockTabTitle(planTab()), '计划', 'reset 后回内置标签')
     assert.equal(registerDockTabKind({ kind: 'gallery', label: '图库', icon: '🖼', order: 70 }), true)
     assert.equal(dockKindLabel('gallery'), '图库')
     assert.equal(dockKindIcon('gallery'), '🖼')
@@ -366,6 +444,7 @@ test('zb55-8 ui-registry 会话头 action / 右栏 dock kind / 订阅通知', ()
     assert.equal(dockTabTitle(planTab()).includes('计划'), true)
   } finally {
     unsub()
+    unsubBoom()
     resetUiRegistryForTests()
   }
 })

@@ -1,0 +1,344 @@
+[
+  {
+    "id": "swn-01 默认名无效时刻不兜底",
+    "file": "src/host-core/sessions.ts",
+    "find": "if (!Number.isFinite(createdAt) || createdAt <= 0) return '会话'",
+    "replace": "if (!Number.isFinite(createdAt)) return '会话'",
+    "count": 1,
+    "specs": [
+      "zb51-session-title.spec.ts"
+    ],
+    "pattern": "zb51-1 |zb51-6 ",
+    "targets": [
+      "zb51-1 "
+    ],
+    "controls": [
+      "zb51-6 "
+    ],
+    "desc": "默认名：无效创建时刻兜底「会话」"
+  },
+  {
+    "id": "swn-02 默认名月份差一",
+    "file": "src/host-core/sessions.ts",
+    "find": "return `会话 ${p2(d.getMonth() + 1)}-",
+    "replace": "return `会话 ${p2(d.getMonth())}-",
+    "count": 1,
+    "specs": [
+      "zb51-session-title.spec.ts"
+    ],
+    "pattern": "zb51-1 |zb51-6 ",
+    "targets": [
+      "zb51-1 "
+    ],
+    "controls": [
+      "zb51-6 "
+    ],
+    "desc": "默认名：月份 +1（本地时间）"
+  },
+  {
+    "id": "swn-03 无后缀占位不当占位",
+    "file": "src/host-core/sessions.ts",
+    "find": "if (title === LEGACY_PLACEHOLDER_TITLE) return 0",
+    "replace": "if (title === LEGACY_PLACEHOLDER_TITLE) return null",
+    "count": 1,
+    "specs": [
+      "zb51-session-title.spec.ts"
+    ],
+    "pattern": "zb51-4 |zb51-6 ",
+    "targets": [
+      "zb51-4 "
+    ],
+    "controls": [
+      "zb51-6 "
+    ],
+    "desc": "旧占位「未命名会话」（0 后缀）读时自愈"
+  },
+  {
+    "id": "swn-04 后缀计数循环失效",
+    "file": "src/host-core/sessions.ts",
+    "find": "while (rest.startsWith(FORK_TITLE_SUFFIX, n * FORK_TITLE_SUFFIX.length)) n++",
+    "replace": "while (false && rest.startsWith(FORK_TITLE_SUFFIX, n * FORK_TITLE_SUFFIX.length)) n++",
+    "count": 1,
+    "specs": [
+      "zb51-session-title.spec.ts"
+    ],
+    "pattern": "zb51-4 |zb51-6 ",
+    "targets": [
+      "zb51-4 "
+    ],
+    "controls": [
+      "zb51-6 "
+    ],
+    "desc": "旧占位：⎇ 后缀逐个计数"
+  },
+  {
+    "id": "swn-05 后缀纯度校验缺失",
+    "file": "src/host-core/sessions.ts",
+    "find": "return n * FORK_TITLE_SUFFIX.length === rest.length ? n : null",
+    "replace": "return n",
+    "count": 1,
+    "specs": [
+      "zb51-session-title.spec.ts"
+    ],
+    "pattern": "zb51-4 |zb51-6 ",
+    "targets": [
+      "zb51-4 "
+    ],
+    "controls": [
+      "zb51-6 "
+    ],
+    "desc": "旧占位：后缀必须是纯 ⎇ 重复（夹带杂字不算占位）"
+  },
+  {
+    "id": "swn-06 占位自愈丢自动标题",
+    "file": "src/host-core/sessions.ts",
+    "find": "const base = autoTitle ?? defaultSessionTitle(createdAt)",
+    "replace": "const base = defaultSessionTitle(createdAt)",
+    "count": 1,
+    "specs": [
+      "zb51-session-title.spec.ts"
+    ],
+    "pattern": "zb51-4 |zb51-6 ",
+    "targets": [
+      "zb51-4 "
+    ],
+    "controls": [
+      "zb51-6 "
+    ],
+    "desc": "旧占位自愈：自动标题优先于默认名"
+  },
+  {
+    "id": "swn-07 带后缀也标自动",
+    "file": "src/host-core/sessions.ts",
+    "find": "titleAuto: autoTitle !== null && forks === 0 }",
+    "replace": "titleAuto: autoTitle !== null }",
+    "count": 1,
+    "specs": [
+      "zb51-session-title.spec.ts"
+    ],
+    "pattern": "zb51-4 |zb51-6 ",
+    "targets": [
+      "zb51-4 "
+    ],
+    "controls": [
+      "zb51-6 "
+    ],
+    "desc": "titleAuto 只在无分叉后缀时为 true"
+  },
+  {
+    "id": "swn-08 显式标题标自动",
+    "file": "src/host-core/sessions.ts",
+    "find": "return { title: raw, titleAuto: false }",
+    "replace": "return { title: raw, titleAuto: true }",
+    "count": 1,
+    "specs": [
+      "zb51-session-title.spec.ts"
+    ],
+    "pattern": "zb51-2 |zb51-6 ",
+    "targets": [
+      "zb51-2 "
+    ],
+    "controls": [
+      "zb51-6 "
+    ],
+    "desc": "显式索引标题不标自动"
+  },
+  {
+    "id": "swn-09 无标题回退旧占位",
+    "file": "src/host-core/sessions.ts",
+    "find": "return { title: autoTitle ?? defaultSessionTitle(createdAt), titleAuto: autoTitle !== null }",
+    "replace": "return { title: autoTitle ?? '未命名会话', titleAuto: autoTitle !== null }",
+    "count": 1,
+    "specs": [
+      "zb51-session-title.spec.ts"
+    ],
+    "pattern": "zb51-2 |zb51-6 ",
+    "targets": [
+      "zb51-2 "
+    ],
+    "controls": [
+      "zb51-6 "
+    ],
+    "desc": "无索引标题：自动标题 ?? 默认名（不再「未命名会话」）"
+  },
+  {
+    "id": "swn-10 默认名标自动",
+    "file": "src/host-core/sessions.ts",
+    "find": "return { title: autoTitle ?? defaultSessionTitle(createdAt), titleAuto: autoTitle !== null }",
+    "replace": "return { title: autoTitle ?? defaultSessionTitle(createdAt), titleAuto: true }",
+    "count": 1,
+    "specs": [
+      "zb51-session-title.spec.ts"
+    ],
+    "pattern": "zb51-2 |zb51-6 ",
+    "targets": [
+      "zb51-2 "
+    ],
+    "controls": [
+      "zb51-6 "
+    ],
+    "desc": "默认名不标自动"
+  },
+  {
+    "id": "swn-11 titleAuto 不出列表行",
+    "file": "src/host-core/sessions.ts",
+    "find": "...(resolved.titleAuto ? { titleAuto: true } : {}),",
+    "replace": "...(resolved.titleAuto ? {} : {}),",
+    "count": 1,
+    "specs": [
+      "zb51-session-title.spec.ts"
+    ],
+    "pattern": "zb51-2 |zb51-6 ",
+    "targets": [
+      "zb51-2 "
+    ],
+    "controls": [
+      "zb51-6 "
+    ],
+    "desc": "sessionInfo 透出 titleAuto"
+  },
+  {
+    "id": "swn-12 列表标题绕过派生单点",
+    "file": "src/host-core/sessions.ts",
+    "find": "title: resolved.title,",
+    "replace": "title: entry?.title ?? resolved.title,",
+    "count": 1,
+    "specs": [
+      "zb51-session-title.spec.ts"
+    ],
+    "pattern": "zb51-4 |zb51-6 ",
+    "targets": [
+      "zb51-4 "
+    ],
+    "controls": [
+      "zb51-6 "
+    ],
+    "desc": "sessionInfo 标题 = resolveSessionTitle 单点"
+  },
+  {
+    "id": "swn-13 fork 父标题回退索引占位",
+    "file": "src/host-core/service.ts",
+    "find": "const parentTitle = sessionInfo(root, workspaceId, sessionId, forkPlan, idx).title",
+    "replace": "const parentTitle = idx.sessions[sessionId]?.title ?? '未命名会话'",
+    "count": 1,
+    "specs": [
+      "zb51-session-title.spec.ts"
+    ],
+    "pattern": "zb51-3 |zb51-1 ",
+    "targets": [
+      "zb51-3 "
+    ],
+    "controls": [
+      "zb51-1 "
+    ],
+    "desc": "fork 父标题取 sessionInfo 有效标题"
+  },
+  {
+    "id": "swn-14 fork 子链不加谱系后缀",
+    "file": "src/host-core/service.ts",
+    "find": "idx.sessions[childId] = { title: parentTitle + ' ⎇', forkedFrom: sessionId }",
+    "replace": "idx.sessions[childId] = { title: parentTitle, forkedFrom: sessionId }",
+    "count": 1,
+    "specs": [
+      "zb51-session-title.spec.ts"
+    ],
+    "pattern": "zb51-3 |zb51-1 ",
+    "targets": [
+      "zb51-3 "
+    ],
+    "controls": [
+      "zb51-1 "
+    ],
+    "desc": "fork 子链标题 = 父有效标题 + ⎇"
+  },
+  {
+    "id": "swn-15 活句柄 open 透传句柄旧标题",
+    "file": "src/host-core/service.ts",
+    "find": "title: sessionInfo(root, workspaceId, sessionId, sessionPlanFor(workspaceId, root)).title,",
+    "replace": "title: alive.title,",
+    "count": 1,
+    "specs": [
+      "zb51-session-title.spec.ts"
+    ],
+    "pattern": "zb51-5 |zb51-1 ",
+    "targets": [
+      "zb51-5 "
+    ],
+    "controls": [
+      "zb51-1 "
+    ],
+    "desc": "session:open（活句柄）标题取 sessionInfo"
+  },
+  {
+    "id": "swn-16 只读回放回退索引占位",
+    "file": "src/host-core/service.ts",
+    "find": "title: sessionInfo(root, workspaceId, sessionId, plan, idx).title,",
+    "replace": "title: idx.sessions[sessionId]?.title ?? '未命名会话',",
+    "count": 1,
+    "specs": [
+      "zb51-session-title.spec.ts"
+    ],
+    "pattern": "zb51-7 |zb51-1 ",
+    "targets": [
+      "zb51-7 "
+    ],
+    "controls": [
+      "zb51-1 "
+    ],
+    "desc": "只读回放标题取 sessionInfo 有效标题"
+  },
+  {
+    "id": "swn-17 打开即恢复句柄标题不走单点",
+    "file": "src/host-core/service.ts",
+    "find": "const handle = await buildResumedHandle(workspaceId, sessionId, sessionInfo(root, workspaceId, sessionId, plan, idx).title)",
+    "replace": "const handle = await buildResumedHandle(workspaceId, sessionId, idx.sessions[sessionId]?.title ?? '未命名会话')",
+    "count": 1,
+    "specs": [
+      "zb51-session-title.spec.ts"
+    ],
+    "pattern": "zb51-5 |zb51-1 ",
+    "targets": [
+      "zb51-5 "
+    ],
+    "controls": [
+      "zb51-1 "
+    ],
+    "desc": "打开即恢复：buildResumedHandle 标题取 sessionInfo（重启后自动标题会话的 open 回包）"
+  },
+  {
+    "id": "swn-18 惰性续写句柄标题不走单点",
+    "file": "src/host-core/service.ts",
+    "find": "handle = await buildResumedHandle(workspaceId, sessionId, sessionInfo(root, workspaceId, sessionId, sessionPlanFor(workspaceId, root), idx).title)",
+    "replace": "handle = await buildResumedHandle(workspaceId, sessionId, idx.sessions[sessionId]?.title ?? '未命名会话')",
+    "count": 1,
+    "specs": [
+      "zb51-session-title.spec.ts"
+    ],
+    "pattern": "zb51-6 |zb51-5 ",
+    "targets": [
+      "zb51-6 "
+    ],
+    "controls": [
+      "zb51-5 "
+    ],
+    "desc": "惰性续写：buildResumedHandle 标题取 sessionInfo（仅静态门可杀——该句柄标题在宿主内无读点）"
+  },
+  {
+    "id": "swn-19 撤销恢复句柄标题不走单点",
+    "file": "src/host-core/service.ts",
+    "find": "const handle = await buildResumedHandle(workspaceId, sessionId, sessionInfo(root, workspaceId, sessionId, restorePlan, idx).title)",
+    "replace": "const handle = await buildResumedHandle(workspaceId, sessionId, readSessionIndex(root).sessions[sessionId]?.title ?? '未命名会话')",
+    "count": 1,
+    "specs": [
+      "zb51-session-title.spec.ts"
+    ],
+    "pattern": "zb51-6 |zb51-5 ",
+    "targets": [
+      "zb51-6 "
+    ],
+    "controls": [
+      "zb51-5 "
+    ],
+    "desc": "恢复路径：buildResumedHandle 标题取 sessionInfo（静态门）"
+  }
+]

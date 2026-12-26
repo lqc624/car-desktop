@@ -3,9 +3,9 @@
  *
  * 口径：只读、只返回工作区内相对路径（POSIX 分隔符）、限深 4 层、最多 120 条；
  * 跳过 .car / .git / node_modules 等噪声目录；查询 = 路径子串（大小写不敏感）。
- * 不读文件内容、不越界（拼接后必须仍在 root 内）。
+ * 不读文件内容、不越界（拼接后必须仍在 root 内；symlink / junction 不跟进——其目标可能在 root 外）。
  */
-import { existsSync, readdirSync, statSync } from 'node:fs'
+import { existsSync, lstatSync, readdirSync, statSync } from 'node:fs'
 import { join, relative, resolve, sep } from 'node:path'
 import type { WorkspaceFileEntry } from '../shared/ipc-contract.ts'
 
@@ -38,11 +38,15 @@ export function listWorkspaceEntries(root: string, query = ''): WorkspaceFileEnt
       const abs = join(dir, name)
       if (!existsSync(abs) || !inside(root, abs)) continue
       let st: ReturnType<typeof statSync>
+      let linked = false
       try {
+        linked = lstatSync(abs).isSymbolicLink()
         st = statSync(abs)
       } catch {
         continue
       }
+      // 不跟进链接：inside() 是词法判断，拦不住「root 内的 junction / symlink 指向 root 外」
+      if (linked) continue
       const rel = relative(root, abs).split(sep).join('/')
       if (st.isDirectory()) {
         if (SKIP_DIRS.has(name)) continue

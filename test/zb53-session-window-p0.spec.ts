@@ -22,6 +22,7 @@ import {
   DEFAULT_FOLD_MODE,
   FOLD_MODES,
   FOLD_MODE_LABEL,
+  foldHasAttention,
   foldProcessRows,
   isProcessRow,
   normalizeCollapseTiming,
@@ -45,6 +46,7 @@ import {
   activeDockTabOf,
   changesTab,
   closeDockTab,
+  collapseDock,
   dockStorageKey,
   dockTabTitle,
   fileTab,
@@ -130,6 +132,10 @@ test('zb53-2 foldProcessRows 完全展开: 不折任何过程行（逐行渲染�
   assert.equal(isProcessRow(rows[1]!), true, '思考块 = 过程行')
   assert.equal(isProcessRow(rows[0]!), false, '用户消息不是过程行')
   assert.equal(isProcessRow(rows[5]!), false, '最终回答不是过程行')
+  // 段键逐段唯一（React key 语义）：两次工具组 / 两张工具卡互不撞键
+  const keyed = foldProcessRows([userRow(), groupRow(2), toolRow(), groupRow(1), toolRow(), agentRow()], { mode: 'expanded' })
+  const keys = keyed.map((s) => s.key)
+  assert.equal(new Set(keys).size, keys.length, 'expanded 下各段键互不相同')
 })
 
 test('zb53-3 foldProcessRows 标准/简洁/详细: 分组阈值与叙事行不吞', () => {
@@ -154,14 +160,20 @@ test('zb53-3 foldProcessRows 标准/简洁/详细: 分组阈值与叙事行不�
   const det = foldOnly(foldProcessRows(long, { mode: 'detailed' }))
   assert.equal(det.length, 1)
   assert.equal(det[0]!.rows.length, 6)
+  // 详细档阈值恰为 6：5 行过程段不折
+  const five = [userRow(), thinkRow(), toolRow(), toolRow(), toolRow(), toolRow(), agentRow()]
+  assert.equal(foldOnly(foldProcessRows(five, { mode: 'detailed' })).length, 0, '详细：5 行过程段不折')
   // 回合边界（agent 消息 / 叙事行）切段，不跨段合并
   const split = foldProcessRows([userRow(), toolRow(), toolRow(), agentRow(), toolRow(), toolRow()], { mode: 'standard' })
   assert.equal(foldOnly(split).length, 2)
+  assert.notEqual(foldOnly(split)[0]!.key, foldOnly(split)[1]!.key, '两段折叠键互不相同（按首行 seq）')
   // 工具组计入 cardCount 且保留需关注计数
   const g = foldOnly(foldProcessRows([userRow(), groupRow(4, 2, false), toolRow(), agentRow()], { mode: 'standard' }))[0]!
   assert.equal(g.summary.tools, 5)
   assert.equal(g.summary.attention, 2)
   assert.equal(g.defaultOpen, true, '含需关注项 → 默认展开（折叠不吞失败事实）')
+  assert.equal(foldHasAttention(g), true, '需关注徽标判定取自段摘要')
+  assert.equal(foldHasAttention(stdFolds[0]!), false)
 })
 
 test('zb53-4 foldProcessRows 默认展开: 运行中 / 失败 / onNextSend 最新回合 / finalOnly 仅需关注展开', () => {
@@ -173,6 +185,9 @@ test('zb53-4 foldProcessRows 默认展开: 运行中 / 失败 / onNextSend 最�
   const running = foldOnly(foldProcessRows([userRow(), toolRow({ running: true }), toolRow()], { mode: 'standard' }))[0]!
   assert.equal(running.summary.running, true)
   assert.equal(running.defaultOpen, true, '运行中的过程段默认展开')
+  const runningGroup = foldOnly(foldProcessRows([userRow(), groupRow(3, 0, true), toolRow()], { mode: 'standard' }))[0]!
+  assert.equal(runningGroup.summary.running, true, '运行中的工具组 = 段运行中')
+  assert.equal(runningGroup.defaultOpen, true)
   assert.equal(foldOnly(foldProcessRows([userRow(), toolRow({ running: true }), toolRow()], { mode: 'finalOnly' }))[0]!.defaultOpen, false, 'finalOnly：运行中也不自动展开')
   const failed = foldOnly(foldProcessRows([userRow(), toolRow({ error: '爆炸' }), toolRow()], { mode: 'finalOnly' }))[0]!
   assert.equal(failed.summary.attention, 1)
@@ -193,7 +208,9 @@ test('zb53-5 session-window 纯函数与端侧偏好: 4 个 View / 默认值 / �
   assert.equal(normalizeSessionWindowPrefs({ view: 'trace', foldMode: 'concise', collapseTiming: 'onNextSend' }).view, 'trace')
   assert.deepEqual(normalizeSessionWindowPrefs({ view: 'nope', foldMode: 'x', collapseTiming: 'y' }), DEFAULT_SESSION_WINDOW_PREFS)
   assert.deepEqual(normalizeSessionWindowPrefs(null), DEFAULT_SESSION_WINDOW_PREFS)
+  assert.equal(normalizeSessionWindowPrefs({ view: 3, foldMode: 'x', collapseTiming: 7 }).view, 'chat', '非字符串 view 回退 chat')
   assert.equal(withSessionView(DEFAULT_SESSION_WINDOW_PREFS, 'files').foldMode, 'expanded')
+  assert.deepEqual(withSessionView({ view: 'chat', foldMode: 'detailed', collapseTiming: 'onNextSend' }, 'files'), { view: 'files', foldMode: 'detailed', collapseTiming: 'onNextSend' }, '切 View 不动折叠偏好')
   assert.equal(sessionWindowKey('w1', 's1'), `${SESSION_WINDOW_KEY_PREFIX}::w1::s1`)
   const kv = makeKV()
   assert.deepEqual(readSessionWindowPrefs(kv, 'w1', 's1'), DEFAULT_SESSION_WINDOW_PREFS, '缺省')
@@ -222,6 +239,7 @@ test('zb53-6 right-dock 状态机: 去重聚焦 / 关活动 tab 回退邻位 / �
   assert.equal(d.tabs.length, 2)
   assert.equal(dockTabTitle(d.tabs[1]!), 'a.md')
   assert.equal(d.activeId, 'file:C:\\ws\\a.md')
+  assert.equal((d.tabs[1] as { changeSeq?: number }).changeSeq, 12, '变更序号随 tab 保留')
   // 同文件重复打开：去重 + 参数覆盖 + 聚焦
   d = openDockTab(d, fileTab({ path: 'C:\\ws\\a.md', source: 'produced', changeSeq: 12, openDiffTab: true }))
   assert.equal(d.tabs.length, 2)
@@ -241,12 +259,39 @@ test('zb53-6 right-dock 状态机: 去重聚焦 / 关活动 tab 回退邻位 / �
   assert.equal(d.tabs.filter((t) => t.kind === 'subchain').length, 1)
   assert.equal(d.tabs.find((t) => t.kind === 'subchain')!.kind === 'subchain' && (d.tabs.find((t) => t.kind === 'subchain') as { childId: string }).childId, 'c2')
   assert.equal(activeDockTabOf(d)?.kind, 'subchain')
+  assert.equal(subchainTab('c1', 'p1').id, 'subchain:c1')
+  assert.equal(dockTabTitle(subchainTab('c1', 'p1')), '子链 c1')
+  // 关非活动 tab → 活动项不变；关中间活动 tab → 右侧邻位接棒（同 index）
+  let mid = { ...EMPTY_DOCK, tabs: [] }
+  mid = openDockTab(mid, producedTab())
+  mid = openDockTab(mid, lineageTab())
+  mid = openDockTab(mid, changesTab())
+  mid = closeDockTab(mid, 'lineage')
+  assert.equal(mid.tabs.length, 2)
+  assert.equal(mid.activeId, 'changes', '关非活动 tab → 活动项不变')
+  mid = openDockTab(mid, lineageTab())
+  mid = activateDockTab(mid, 'changes')
+  mid = closeDockTab(mid, 'changes')
+  assert.equal(mid.activeId, 'lineage', '关中间活动 tab → 右侧邻位接棒')
+  // 关排在活动 tab 左侧的非活动 tab：邻位接棒只适用于关活动 tab——活动项仍不变
+  let side = { ...EMPTY_DOCK, tabs: [] }
+  side = openDockTab(side, producedTab())
+  side = openDockTab(side, lineageTab())
+  side = openDockTab(side, changesTab())
+  side = closeDockTab(side, 'produced')
+  assert.equal(side.activeId, 'changes', '关左侧非活动 tab → 活动项不变（不落到邻位 lineage）')
+  // 活动 id 失效回退首枚
+  assert.equal(activeDockTabOf({ ...EMPTY_DOCK, tabs: [producedTab(), lineageTab()], activeId: 'gone' })?.id, 'produced')
   // 全屏 / 收起
   const full = toggleDockFullscreen(d)
   assert.equal(full.fullscreen, true)
   const coll = toggleDockCollapsed(full)
   assert.equal(coll.collapsed, true)
   assert.equal(coll.fullscreen, false, '收起即退全屏')
+  assert.equal(toggleDockFullscreen(full).fullscreen, false, '全屏再切回')
+  const collapsedBySwitch = collapseDock(full)
+  assert.equal(collapsedBySwitch.collapsed, true, '右栏开关：整栏收起')
+  assert.equal(collapsedBySwitch.fullscreen, false, '收起同时退全屏')
   assert.equal(isDockVisible(coll), false)
   assert.equal(isDockTabShown(coll, 'produced'), false, '收起时 toolbar pill 不亮')
   const reopened = openDockTab(coll, producedTab())
@@ -254,12 +299,24 @@ test('zb53-6 right-dock 状态机: 去重聚焦 / 关活动 tab 回退邻位 / �
   // 激活不存在的 id 不改状态；激活 tab 清收起
   assert.equal(activateDockTab(reopened, 'nope'), reopened)
   assert.equal(activateDockTab(coll, 'produced').collapsed, false)
+  assert.equal(activateDockTab(coll, 'subchain:c2').collapsed, false, '重复激活当前活动 tab 仍清收起')
+  assert.equal(toggleDockFullscreen(coll).collapsed, false, '进全屏即清收起')
   // 关到空 → activeId null / fullscreen false / collapsed false
   let empty = { ...EMPTY_DOCK, tabs: [] }
   empty = openDockTab(empty, producedTab())
   empty = toggleDockFullscreen(empty)
   empty = closeDockTab(empty, 'produced')
   assert.deepEqual(empty, { ...EMPTY_DOCK, tabs: [] })
+  // 空 dock 上全屏 / 收起切换 no-op；收起态关到空 → collapsed 清零
+  const bare = { ...EMPTY_DOCK, tabs: [] }
+  assert.equal(toggleDockFullscreen(bare), bare, '空 dock 全屏切换 no-op')
+  assert.equal(toggleDockCollapsed(bare), bare, '空 dock 收起切换 no-op')
+  assert.equal(collapseDock(bare), bare, '空 dock 上右栏开关 no-op')
+  let lone = { ...EMPTY_DOCK, tabs: [] }
+  lone = openDockTab(lone, producedTab())
+  lone = toggleDockCollapsed(lone)
+  lone = closeDockTab(lone, 'produced')
+  assert.deepEqual(lone, { ...EMPTY_DOCK, tabs: [] }, '收起态关到空 → collapsed 清零')
 })
 
 test('zb53-7 right-dock 持久化与校验: 按 ws::sid 隔离 / 读回 / 坏数据丢弃 / 写失败降级', () => {
@@ -272,6 +329,11 @@ test('zb53-7 right-dock 持久化与校验: 按 ws::sid 隔离 / 读回 / 坏数
   assert.equal(writeDock(kv, 'w1', 's1', d), true)
   assert.deepEqual(readDock(kv, 'w1', 's1'), d)
   assert.deepEqual(readDock(kv, 'w1', 's2'), { ...EMPTY_DOCK, tabs: [] }, '会话隔离')
+  // 全屏位 / 收起位读写往返
+  assert.equal(writeDock(kv, 'w1', 's3', { ...EMPTY_DOCK, tabs: [producedTab()], activeId: 'produced', fullscreen: true }), true)
+  assert.equal(writeDock(kv, 'w1', 's4', { ...EMPTY_DOCK, tabs: [producedTab()], activeId: 'produced', collapsed: true }), true)
+  assert.equal(readDock(kv, 'w1', 's3').fullscreen, true, '全屏位持久化')
+  assert.equal(readDock(kv, 'w1', 's4').collapsed, true, '收起位持久化')
   // 校验：非法 tab 丢弃 / 重复 id 去重 / 活动 id 失效回退首枚
   const norm = normalizeDock({
     tabs: [
@@ -292,6 +354,18 @@ test('zb53-7 right-dock 持久化与校验: 按 ws::sid 隔离 / 读回 / 坏数
   assert.equal(norm.fullscreen, false)
   assert.equal(norm.collapsed, true)
   assert.equal(normalizeDock('nope').tabs.length, 0)
+  // 更多校验：子链缺 parentSessionId 丢弃 / openDiffTab 只认 === true / 空 tabs 清全屏与收起 / 全屏优先于收起 / tabs 非数组
+  assert.equal(normalizeDock({ tabs: [{ id: 'subchain:c9', kind: 'subchain', childId: 'c9' }] }).tabs.length, 0, '子链缺 parentSessionId 丢弃')
+  assert.equal('openDiffTab' in (normalizeDock({ tabs: [{ id: 'file:C:\\ws\\b.md', kind: 'file', path: 'C:\\ws\\b.md', openDiffTab: 'yes' }] }).tabs[0] ?? {}), false, 'openDiffTab 只认 === true')
+  assert.deepEqual(normalizeDock({ tabs: [], activeId: 'x', fullscreen: true, collapsed: true }), { ...EMPTY_DOCK, tabs: [] }, '空 tabs：全屏 / 收起 / 活动 id 全清')
+  assert.equal(normalizeDock({ tabs: [{ id: 'produced', kind: 'produced' }], activeId: 'produced', fullscreen: true, collapsed: true }).collapsed, false, '全屏优先于收起')
+  assert.equal(normalizeDock({}).tabs.length, 0)
+  assert.equal(normalizeDock({ tabs: 'x' }).tabs.length, 0, 'tabs 非数组 = 空')
+  // 文件 tab 来源读盘不变（查看器的来源标注依赖它：fs_write 产出 / file 附件）；缺来源 = 产出
+  const attach = normalizeDock({ tabs: [{ id: 'file:C:\\ws\\notes.md', kind: 'file', path: 'C:\\ws\\notes.md', source: 'attach' }] })
+  assert.equal((attach.tabs[0] as { source: string }).source, 'attach', '附件来源的文件 tab 读盘后仍是 attach')
+  const untagged = normalizeDock({ tabs: [{ id: 'file:C:\\ws\\out.md', kind: 'file', path: 'C:\\ws\\out.md' }] })
+  assert.equal((untagged.tabs[0] as { source: string }).source, 'produced', '缺来源 = 产出')
   kv.data.set(dockStorageKey('w1', 's1'), 'not-json')
   assert.deepEqual(readDock(kv, 'w1', 's1'), { ...EMPTY_DOCK, tabs: [] }, '坏 JSON 降级空 dock')
   kv.failWrites = true

@@ -1,0 +1,1406 @@
+[
+  {
+    "id": "sw2-01 抽屉断点含 768",
+    "file": "src/renderer/shell-layout.ts",
+    "find": "if (vw < SHELL_DRAWER_BREAKPOINT) return 'drawer'",
+    "replace": "if (vw <= SHELL_DRAWER_BREAKPOINT) return 'drawer'",
+    "count": 1,
+    "specs": [
+      "zb55-shell-layout-p2.spec.ts"
+    ],
+    "pattern": "zb55-2 |zb55-10 ",
+    "targets": [
+      "zb55-2 "
+    ],
+    "controls": [
+      "zb55-10 "
+    ],
+    "desc": "shellModeOf：<768 drawer"
+  },
+  {
+    "id": "sw2-02 compact 断点含 1024",
+    "file": "src/renderer/shell-layout.ts",
+    "find": "if (vw < SHELL_COMPACT_BREAKPOINT) return 'compact'",
+    "replace": "if (vw <= SHELL_COMPACT_BREAKPOINT) return 'compact'",
+    "count": 1,
+    "specs": [
+      "zb55-shell-layout-p2.spec.ts"
+    ],
+    "pattern": "zb55-2 |zb55-10 ",
+    "targets": [
+      "zb55-2 "
+    ],
+    "controls": [
+      "zb55-10 "
+    ],
+    "desc": "shellModeOf：<1024 compact"
+  },
+  {
+    "id": "sw2-03 非有限视口不降级 1280",
+    "file": "src/renderer/shell-layout.ts",
+    "find": "const vw = Number.isFinite(viewportWidth) ? viewportWidth : 1280",
+    "replace": "const vw = Number.isFinite(viewportWidth) ? viewportWidth : 0",
+    "count": 1,
+    "specs": [
+      "zb55-shell-layout-p2.spec.ts"
+    ],
+    "pattern": "zb55-2 |zb55-10 ",
+    "targets": [
+      "zb55-2 "
+    ],
+    "controls": [
+      "zb55-10 "
+    ],
+    "desc": "shellModeOf：非有限视口降级 1280"
+  },
+  {
+    "id": "sw2-04 侧栏宽度不取整",
+    "file": "src/renderer/shell-layout.ts",
+    "find": "return Math.round(Math.min(SIDEBAR_MAX_WIDTH, Math.max(SIDEBAR_MIN_WIDTH, n)))",
+    "replace": "return Math.min(SIDEBAR_MAX_WIDTH, Math.max(SIDEBAR_MIN_WIDTH, n))",
+    "count": 1,
+    "specs": [
+      "zb55-shell-layout-p2.spec.ts"
+    ],
+    "pattern": "zb55-1 |zb55-10 ",
+    "targets": [
+      "zb55-1 "
+    ],
+    "controls": [
+      "zb55-10 "
+    ],
+    "desc": "clampSidebarWidth：取整"
+  },
+  {
+    "id": "sw2-05 侧栏宽度无下限",
+    "file": "src/renderer/shell-layout.ts",
+    "find": "return Math.round(Math.min(SIDEBAR_MAX_WIDTH, Math.max(SIDEBAR_MIN_WIDTH, n)))",
+    "replace": "return Math.round(Math.min(SIDEBAR_MAX_WIDTH, n))",
+    "count": 1,
+    "specs": [
+      "zb55-shell-layout-p2.spec.ts"
+    ],
+    "pattern": "zb55-1 |zb55-10 ",
+    "targets": [
+      "zb55-1 "
+    ],
+    "controls": [
+      "zb55-10 "
+    ],
+    "desc": "clampSidebarWidth：下限 264"
+  },
+  {
+    "id": "sw2-06 侧栏宽度无上限",
+    "file": "src/renderer/shell-layout.ts",
+    "find": "return Math.round(Math.min(SIDEBAR_MAX_WIDTH, Math.max(SIDEBAR_MIN_WIDTH, n)))",
+    "replace": "return Math.round(Math.max(SIDEBAR_MIN_WIDTH, n))",
+    "count": 1,
+    "specs": [
+      "zb55-shell-layout-p2.spec.ts"
+    ],
+    "pattern": "zb55-1 |zb55-10 ",
+    "targets": [
+      "zb55-1 "
+    ],
+    "controls": [
+      "zb55-10 "
+    ],
+    "desc": "clampSidebarWidth：上限 420"
+  },
+  {
+    "id": "sw2-07 非有限宽度不回缺省",
+    "file": "src/renderer/shell-layout.ts",
+    "find": "if (!Number.isFinite(n)) return SIDEBAR_DEFAULT_WIDTH",
+    "replace": "if (false) return SIDEBAR_DEFAULT_WIDTH",
+    "count": 1,
+    "specs": [
+      "zb55-shell-layout-p2.spec.ts"
+    ],
+    "pattern": "zb55-1 |zb55-10 ",
+    "targets": [
+      "zb55-1 "
+    ],
+    "controls": [
+      "zb55-10 "
+    ],
+    "desc": "clampSidebarWidth：非数值 → 280"
+  },
+  {
+    "id": "sw2-08 右栏偏好宽度 0 不当空",
+    "file": "src/renderer/shell-layout.ts",
+    "find": "if (!Number.isFinite(n) || n <= 0) return null",
+    "replace": "if (!Number.isFinite(n)) return null",
+    "count": 1,
+    "specs": [
+      "zb55-shell-layout-p2.spec.ts"
+    ],
+    "pattern": "zb55-1 |zb55-10 ",
+    "targets": [
+      "zb55-1 "
+    ],
+    "controls": [
+      "zb55-10 "
+    ],
+    "desc": "normalizeDockPreferredWidth：≤0 → null"
+  },
+  {
+    "id": "sw2-09 右栏偏好宽度不取整",
+    "file": "src/renderer/shell-layout.ts",
+    "find": "  return Math.round(n)\n}",
+    "replace": "  return n\n}",
+    "count": 1,
+    "specs": [
+      "zb55-shell-layout-p2.spec.ts"
+    ],
+    "pattern": "zb55-1 |zb55-10 ",
+    "targets": [
+      "zb55-1 "
+    ],
+    "controls": [
+      "zb55-10 "
+    ],
+    "desc": "normalizeDockPreferredWidth：取整"
+  },
+  {
+    "id": "sw2-10 视口 ≤0 不降级",
+    "file": "src/renderer/shell-layout.ts",
+    "find": "const vw = Number.isFinite(input.viewportWidth) && input.viewportWidth > 0 ? Math.floor(input.viewportWidth) : 1280",
+    "replace": "const vw = Number.isFinite(input.viewportWidth) ? Math.floor(input.viewportWidth) : 1280",
+    "count": 1,
+    "specs": [
+      "zb55-shell-layout-p2.spec.ts"
+    ],
+    "pattern": "zb55-3 |zb55-10 ",
+    "targets": [
+      "zb55-3 "
+    ],
+    "controls": [
+      "zb55-10 "
+    ],
+    "desc": "computeShellLayout：非法视口降级 1280"
+  },
+  {
+    "id": "sw2-11 抽屉关闭仍占宽",
+    "file": "src/renderer/shell-layout.ts",
+    "find": "      sidebarWidthPx: open ? width : 0,",
+    "replace": "      sidebarWidthPx: width,",
+    "count": 1,
+    "specs": [
+      "zb55-shell-layout-p2.spec.ts"
+    ],
+    "pattern": "zb55-5 |zb55-10 ",
+    "targets": [
+      "zb55-5 "
+    ],
+    "controls": [
+      "zb55-10 "
+    ],
+    "desc": "抽屉关闭不占主区宽度"
+  },
+  {
+    "id": "sw2-12 抽屉关闭仍有蒙层",
+    "file": "src/renderer/shell-layout.ts",
+    "find": "      showBackdrop: open,",
+    "replace": "      showBackdrop: true,",
+    "count": 1,
+    "specs": [
+      "zb55-shell-layout-p2.spec.ts"
+    ],
+    "pattern": "zb55-5 |zb55-10 ",
+    "targets": [
+      "zb55-5 "
+    ],
+    "controls": [
+      "zb55-10 "
+    ],
+    "desc": "抽屉蒙层随开合"
+  },
+  {
+    "id": "sw2-13 窄屏右栏不自动全屏",
+    "file": "src/renderer/shell-layout.ts",
+    "find": "const dockMode: ShellLayoutState['dockMode'] = input.dockVisible ? 'fullscreen' : 'hidden'",
+    "replace": "const dockMode: ShellLayoutState['dockMode'] = input.dockVisible ? 'push' : 'hidden'",
+    "count": 1,
+    "specs": [
+      "zb55-shell-layout-p2.spec.ts"
+    ],
+    "pattern": "zb55-5 |zb55-10 ",
+    "targets": [
+      "zb55-5 "
+    ],
+    "controls": [
+      "zb55-10 "
+    ],
+    "desc": "<768 右栏自动全屏"
+  },
+  {
+    "id": "sw2-14 抽屉态出图标轨道",
+    "file": "src/renderer/shell-layout.ts",
+    "find": "      sidebarRail: false,\n      sidebarDrawer: true,",
+    "replace": "      sidebarRail: true,\n      sidebarDrawer: true,",
+    "count": 1,
+    "specs": [
+      "zb55-shell-layout-p2.spec.ts"
+    ],
+    "pattern": "zb55-5 |zb55-10 ",
+    "targets": [
+      "zb55-5 "
+    ],
+    "controls": [
+      "zb55-10 "
+    ],
+    "desc": "抽屉态无 rail"
+  },
+  {
+    "id": "sw2-15 抽屉打开态不透传",
+    "file": "src/renderer/shell-layout.ts",
+    "find": "      sidebarDrawerOpen: open,",
+    "replace": "      sidebarDrawerOpen: false,",
+    "count": 1,
+    "specs": [
+      "zb55-shell-layout-p2.spec.ts"
+    ],
+    "pattern": "zb55-5 |zb55-10 ",
+    "targets": [
+      "zb55-5 "
+    ],
+    "controls": [
+      "zb55-10 "
+    ],
+    "desc": "抽屉打开态透传"
+  },
+  {
+    "id": "sw2-16 宽屏手动折叠无效",
+    "file": "src/renderer/shell-layout.ts",
+    "find": "const rail = input.sidebarCollapsed || (mode === 'compact' && (!input.sidebarOpen || input.dockVisible))",
+    "replace": "const rail = (mode === 'compact' && (!input.sidebarOpen || input.dockVisible))",
+    "count": 1,
+    "specs": [
+      "zb55-shell-layout-p2.spec.ts"
+    ],
+    "pattern": "zb55-3 |zb55-10 ",
+    "targets": [
+      "zb55-3 "
+    ],
+    "controls": [
+      "zb55-10 "
+    ],
+    "desc": "宽屏：sidebarCollapsed → rail"
+  },
+  {
+    "id": "sw2-17 宽屏默认也收成 rail",
+    "file": "src/renderer/shell-layout.ts",
+    "find": "const rail = input.sidebarCollapsed || (mode === 'compact' && (!input.sidebarOpen || input.dockVisible))",
+    "replace": "const rail = input.sidebarCollapsed || ((!input.sidebarOpen || input.dockVisible))",
+    "count": 1,
+    "specs": [
+      "zb55-shell-layout-p2.spec.ts"
+    ],
+    "pattern": "zb55-3 |zb55-10 ",
+    "targets": [
+      "zb55-3 "
+    ],
+    "controls": [
+      "zb55-10 "
+    ],
+    "desc": "宽屏默认展开侧栏（非 rail）"
+  },
+  {
+    "id": "sw2-18 compact 默认不收 rail",
+    "file": "src/renderer/shell-layout.ts",
+    "find": "const rail = input.sidebarCollapsed || (mode === 'compact' && (!input.sidebarOpen || input.dockVisible))",
+    "replace": "const rail = input.sidebarCollapsed || (mode === 'compact' && (input.dockVisible))",
+    "count": 1,
+    "specs": [
+      "zb55-shell-layout-p2.spec.ts"
+    ],
+    "pattern": "zb55-4 |zb55-10 ",
+    "targets": [
+      "zb55-4 "
+    ],
+    "controls": [
+      "zb55-10 "
+    ],
+    "desc": "compact：默认 rail"
+  },
+  {
+    "id": "sw2-19 compact 开右栏不收 rail",
+    "file": "src/renderer/shell-layout.ts",
+    "find": "const rail = input.sidebarCollapsed || (mode === 'compact' && (!input.sidebarOpen || input.dockVisible))",
+    "replace": "const rail = input.sidebarCollapsed || (mode === 'compact' && (!input.sidebarOpen))",
+    "count": 1,
+    "specs": [
+      "zb55-shell-layout-p2.spec.ts"
+    ],
+    "pattern": "zb55-4 |zb55-10 ",
+    "targets": [
+      "zb55-4 "
+    ],
+    "controls": [
+      "zb55-10 "
+    ],
+    "desc": "compact：打开右栏自动 rail（即使窥视展开）"
+  },
+  {
+    "id": "sw2-20 rail 宽度非 56",
+    "file": "src/renderer/shell-layout.ts",
+    "find": "const sidebarWidthPx = rail ? SIDEBAR_RAIL_WIDTH : width",
+    "replace": "const sidebarWidthPx = rail ? 0 : width",
+    "count": 1,
+    "specs": [
+      "zb55-shell-layout-p2.spec.ts"
+    ],
+    "pattern": "zb55-3 |zb55-10 ",
+    "targets": [
+      "zb55-3 "
+    ],
+    "controls": [
+      "zb55-10 "
+    ],
+    "desc": "rail 宽 56"
+  },
+  {
+    "id": "sw2-21 rail 态仍占全宽",
+    "file": "src/renderer/shell-layout.ts",
+    "find": "const sidebarWidthPx = rail ? SIDEBAR_RAIL_WIDTH : width",
+    "replace": "const sidebarWidthPx = width",
+    "count": 1,
+    "specs": [
+      "zb55-shell-layout-p2.spec.ts"
+    ],
+    "pattern": "zb55-3 |zb55-10 ",
+    "targets": [
+      "zb55-3 "
+    ],
+    "controls": [
+      "zb55-10 "
+    ],
+    "desc": "rail 态占 56 而非全宽"
+  },
+  {
+    "id": "sw2-22 右栏不可见也进 push",
+    "file": "src/renderer/shell-layout.ts",
+    "find": "  let dockMode: ShellLayoutState['dockMode'] = 'hidden'",
+    "replace": "  let dockMode: ShellLayoutState['dockMode'] = 'push'",
+    "count": 1,
+    "specs": [
+      "zb55-shell-layout-p2.spec.ts"
+    ],
+    "pattern": "zb55-3 |zb55-10 ",
+    "targets": [
+      "zb55-3 "
+    ],
+    "controls": [
+      "zb55-10 "
+    ],
+    "desc": "右栏不可见 = hidden"
+  },
+  {
+    "id": "sw2-23 全屏偏好不生效",
+    "file": "src/renderer/shell-layout.ts",
+    "find": "      dockMode = 'fullscreen'",
+    "replace": "      dockMode = 'push'",
+    "count": 1,
+    "specs": [
+      "zb55-shell-layout-p2.spec.ts"
+    ],
+    "pattern": "zb55-3 |zb55-10 ",
+    "targets": [
+      "zb55-3 "
+    ],
+    "controls": [
+      "zb55-10 "
+    ],
+    "desc": "dockFullscreen → fullscreen"
+  },
+  {
+    "id": "sw2-24 70% 视口上限失效",
+    "file": "src/renderer/shell-layout.ts",
+    "find": "const maxByViewport = Math.floor(vw * DOCK_MAX_VIEWPORT_RATIO)",
+    "replace": "const maxByViewport = Math.floor(vw)",
+    "count": 1,
+    "specs": [
+      "zb55-shell-layout-p2.spec.ts"
+    ],
+    "pattern": "zb55-3 |zb55-10 ",
+    "targets": [
+      "zb55-3 "
+    ],
+    "controls": [
+      "zb55-10 "
+    ],
+    "desc": "右栏上限 70% 视口"
+  },
+  {
+    "id": "sw2-25 中栏余量不含行距",
+    "file": "src/renderer/shell-layout.ts",
+    "find": "const maxForChat = vw - sidebarWidthPx - MAIN_HORIZONTAL_RESERVE - CHAT_ROW_GAP - CHAT_MIN_WIDTH",
+    "replace": "const maxForChat = vw - sidebarWidthPx - MAIN_HORIZONTAL_RESERVE - CHAT_MIN_WIDTH",
+    "count": 1,
+    "specs": [
+      "zb55-shell-layout-p2.spec.ts"
+    ],
+    "pattern": "zb55-3 |zb55-10 ",
+    "targets": [
+      "zb55-3 "
+    ],
+    "controls": [
+      "zb55-10 "
+    ],
+    "desc": "maxForChat：扣 CHAT_ROW_GAP"
+  },
+  {
+    "id": "sw2-26 中栏余量不含主区留白",
+    "file": "src/renderer/shell-layout.ts",
+    "find": "const maxForChat = vw - sidebarWidthPx - MAIN_HORIZONTAL_RESERVE - CHAT_ROW_GAP - CHAT_MIN_WIDTH",
+    "replace": "const maxForChat = vw - sidebarWidthPx - CHAT_ROW_GAP - CHAT_MIN_WIDTH",
+    "count": 1,
+    "specs": [
+      "zb55-shell-layout-p2.spec.ts"
+    ],
+    "pattern": "zb55-3 |zb55-10 ",
+    "targets": [
+      "zb55-3 "
+    ],
+    "controls": [
+      "zb55-10 "
+    ],
+    "desc": "maxForChat：扣 MAIN_HORIZONTAL_RESERVE"
+  },
+  {
+    "id": "sw2-27 中栏无 400 保底",
+    "file": "src/renderer/shell-layout.ts",
+    "find": "const maxForChat = vw - sidebarWidthPx - MAIN_HORIZONTAL_RESERVE - CHAT_ROW_GAP - CHAT_MIN_WIDTH",
+    "replace": "const maxForChat = vw - sidebarWidthPx - MAIN_HORIZONTAL_RESERVE - CHAT_ROW_GAP",
+    "count": 1,
+    "specs": [
+      "zb55-shell-layout-p2.spec.ts"
+    ],
+    "pattern": "zb55-3 |zb55-10 ",
+    "targets": [
+      "zb55-3 "
+    ],
+    "controls": [
+      "zb55-10 "
+    ],
+    "desc": "maxForChat：扣 CHAT_MIN_WIDTH（中栏保底 400）"
+  },
+  {
+    "id": "sw2-28 中栏余量按展开侧栏宽算",
+    "file": "src/renderer/shell-layout.ts",
+    "find": "const maxForChat = vw - sidebarWidthPx - MAIN_HORIZONTAL_RESERVE - CHAT_ROW_GAP - CHAT_MIN_WIDTH",
+    "replace": "const maxForChat = vw - width - MAIN_HORIZONTAL_RESERVE - CHAT_ROW_GAP - CHAT_MIN_WIDTH",
+    "count": 1,
+    "specs": [
+      "zb55-shell-layout-p2.spec.ts"
+    ],
+    "pattern": "zb55-3 |zb55-10 ",
+    "targets": [
+      "zb55-3 "
+    ],
+    "controls": [
+      "zb55-10 "
+    ],
+    "desc": "maxForChat：按实际侧栏占位（rail 56）"
+  },
+  {
+    "id": "sw2-29 两上限取大",
+    "file": "src/renderer/shell-layout.ts",
+    "find": "const maxAllowed = Math.min(maxByViewport, maxForChat)",
+    "replace": "const maxAllowed = Math.max(maxByViewport, maxForChat)",
+    "count": 1,
+    "specs": [
+      "zb55-shell-layout-p2.spec.ts"
+    ],
+    "pattern": "zb55-3 |zb55-10 ",
+    "targets": [
+      "zb55-3 "
+    ],
+    "controls": [
+      "zb55-10 "
+    ],
+    "desc": "maxAllowed = min(70% 视口, 中栏余量)"
+  },
+  {
+    "id": "sw2-30 恰 300 也报空间不足",
+    "file": "src/renderer/shell-layout.ts",
+    "find": "if (maxAllowed < DOCK_MIN_WIDTH) {",
+    "replace": "if (maxAllowed <= DOCK_MIN_WIDTH) {",
+    "count": 1,
+    "specs": [
+      "zb55-shell-layout-p2.spec.ts"
+    ],
+    "pattern": "zb55-4 |zb55-10 ",
+    "targets": [
+      "zb55-4 "
+    ],
+    "controls": [
+      "zb55-10 "
+    ],
+    "desc": "空间不足判定：< 300（恰 300 可行）"
+  },
+  {
+    "id": "sw2-31 空间不足时右栏宽 0",
+    "file": "src/renderer/shell-layout.ts",
+    "find": "        dockWidthPx = DOCK_MIN_WIDTH\n        spaceShort = true",
+    "replace": "        dockWidthPx = 0\n        spaceShort = true",
+    "count": 1,
+    "specs": [
+      "zb55-shell-layout-p2.spec.ts"
+    ],
+    "pattern": "zb55-4 |zb55-10 ",
+    "targets": [
+      "zb55-4 "
+    ],
+    "controls": [
+      "zb55-10 "
+    ],
+    "desc": "空间不足：右栏压到 300"
+  },
+  {
+    "id": "sw2-32 空间不足不报",
+    "file": "src/renderer/shell-layout.ts",
+    "find": "        dockWidthPx = DOCK_MIN_WIDTH\n        spaceShort = true",
+    "replace": "        dockWidthPx = DOCK_MIN_WIDTH\n        spaceShort = false",
+    "count": 1,
+    "specs": [
+      "zb55-shell-layout-p2.spec.ts"
+    ],
+    "pattern": "zb55-4 |zb55-10 ",
+    "targets": [
+      "zb55-4 "
+    ],
+    "controls": [
+      "zb55-10 "
+    ],
+    "desc": "空间不足：spaceShort = true"
+  },
+  {
+    "id": "sw2-33 用户像素宽度不保留",
+    "file": "src/renderer/shell-layout.ts",
+    "find": "let desired = normalizeDockPreferredWidth(input.dockPreferredWidth)",
+    "replace": "let desired = null as number | null",
+    "count": 1,
+    "specs": [
+      "zb55-shell-layout-p2.spec.ts"
+    ],
+    "pattern": "zb55-3 |zb55-10 ",
+    "targets": [
+      "zb55-3 "
+    ],
+    "controls": [
+      "zb55-10 "
+    ],
+    "desc": "右栏：保留用户像素宽度"
+  },
+  {
+    "id": "sw2-34 有偏好仍按视口算",
+    "file": "src/renderer/shell-layout.ts",
+    "find": "if (desired === null) {",
+    "replace": "if (true) {",
+    "count": 1,
+    "specs": [
+      "zb55-shell-layout-p2.spec.ts"
+    ],
+    "pattern": "zb55-3 |zb55-10 ",
+    "targets": [
+      "zb55-3 "
+    ],
+    "controls": [
+      "zb55-10 "
+    ],
+    "desc": "右栏：仅无偏好时按 45% 视口"
+  },
+  {
+    "id": "sw2-35 首开比例 45%→40%",
+    "file": "src/renderer/shell-layout.ts",
+    "find": "const desiredViewport = Math.round(vw * DOCK_INITIAL_VIEWPORT_RATIO)",
+    "replace": "const desiredViewport = Math.round(vw * 0.4)",
+    "count": 1,
+    "specs": [
+      "zb55-shell-layout-p2.spec.ts"
+    ],
+    "pattern": "zb55-3 |zb55-10 ",
+    "targets": [
+      "zb55-3 "
+    ],
+    "controls": [
+      "zb55-10 "
+    ],
+    "desc": "右栏首开 45% 视口"
+  },
+  {
+    "id": "sw2-36 宽屏不回落 42% 行宽",
+    "file": "src/renderer/shell-layout.ts",
+    "find": "desired = mode === 'wide' && desiredViewport > maxForChat ? legacyRowWidth : desiredViewport",
+    "replace": "desired = desiredViewport",
+    "count": 1,
+    "specs": [
+      "zb55-shell-layout-p2.spec.ts"
+    ],
+    "pattern": "zb55-3 |zb55-10 ",
+    "targets": [
+      "zb55-3 "
+    ],
+    "controls": [
+      "zb55-10 "
+    ],
+    "desc": "宽屏 45% 挤压中栏 → 回落 42% 会话行几何"
+  },
+  {
+    "id": "sw2-37 恒取 42% 行宽",
+    "file": "src/renderer/shell-layout.ts",
+    "find": "desired = mode === 'wide' && desiredViewport > maxForChat ? legacyRowWidth : desiredViewport",
+    "replace": "desired = legacyRowWidth",
+    "count": 1,
+    "specs": [
+      "zb55-shell-layout-p2.spec.ts"
+    ],
+    "pattern": "zb55-3 |zb55-10 ",
+    "targets": [
+      "zb55-3 "
+    ],
+    "controls": [
+      "zb55-10 "
+    ],
+    "desc": "1440+ 仍按 45% 视口"
+  },
+  {
+    "id": "sw2-38 compact 也回落 42%",
+    "file": "src/renderer/shell-layout.ts",
+    "find": "desired = mode === 'wide' && desiredViewport > maxForChat ? legacyRowWidth : desiredViewport",
+    "replace": "desired = desiredViewport > maxForChat ? legacyRowWidth : desiredViewport",
+    "count": 1,
+    "specs": [
+      "zb55-shell-layout-p2.spec.ts"
+    ],
+    "pattern": "zb55-4 |zb55-10 ",
+    "targets": [
+      "zb55-4 "
+    ],
+    "controls": [
+      "zb55-10 "
+    ],
+    "desc": "回落 42% 仅限宽屏"
+  },
+  {
+    "id": "sw2-39 回落比例 42%→50%",
+    "file": "src/renderer/shell-layout.ts",
+    "find": "const legacyRowWidth = Math.round(Math.max(0, vw - sidebarWidthPx - MAIN_HORIZONTAL_RESERVE) * 0.42)",
+    "replace": "const legacyRowWidth = Math.round(Math.max(0, vw - sidebarWidthPx - MAIN_HORIZONTAL_RESERVE) * 0.5)",
+    "count": 1,
+    "specs": [
+      "zb55-shell-layout-p2.spec.ts"
+    ],
+    "pattern": "zb55-3 |zb55-10 ",
+    "targets": [
+      "zb55-3 "
+    ],
+    "controls": [
+      "zb55-10 "
+    ],
+    "desc": "回落比例 0.42（PROD-2 几何）"
+  },
+  {
+    "id": "sw2-40 右栏宽无 300 下限",
+    "file": "src/renderer/shell-layout.ts",
+    "find": "dockWidthPx = Math.max(DOCK_MIN_WIDTH, Math.min(desired, maxAllowed))",
+    "replace": "dockWidthPx = Math.min(desired, maxAllowed)",
+    "count": 1,
+    "specs": [
+      "zb55-shell-layout-p2.spec.ts"
+    ],
+    "pattern": "zb55-3 |zb55-10 ",
+    "targets": [
+      "zb55-3 "
+    ],
+    "controls": [
+      "zb55-10 "
+    ],
+    "desc": "右栏宽下限 300"
+  },
+  {
+    "id": "sw2-41 右栏宽不受上限约束",
+    "file": "src/renderer/shell-layout.ts",
+    "find": "dockWidthPx = Math.max(DOCK_MIN_WIDTH, Math.min(desired, maxAllowed))",
+    "replace": "dockWidthPx = Math.max(DOCK_MIN_WIDTH, desired)",
+    "count": 1,
+    "specs": [
+      "zb55-shell-layout-p2.spec.ts"
+    ],
+    "pattern": "zb55-3 |zb55-10 ",
+    "targets": [
+      "zb55-3 "
+    ],
+    "controls": [
+      "zb55-10 "
+    ],
+    "desc": "右栏宽 ≤ maxAllowed"
+  },
+  {
+    "id": "sw2-42 宽屏误标抽屉态",
+    "file": "src/renderer/shell-layout.ts",
+    "find": "    sidebarDrawer: false,\n    sidebarDrawerOpen: false,",
+    "replace": "    sidebarDrawer: true,\n    sidebarDrawerOpen: false,",
+    "count": 1,
+    "specs": [
+      "zb55-shell-layout-p2.spec.ts"
+    ],
+    "pattern": "zb55-3 |zb55-10 ",
+    "targets": [
+      "zb55-3 "
+    ],
+    "controls": [
+      "zb55-10 "
+    ],
+    "desc": "非抽屉模式 sidebarDrawer = false"
+  },
+  {
+    "id": "sw2-43 宽屏误显蒙层",
+    "file": "src/renderer/shell-layout.ts",
+    "find": "    showBackdrop: false,",
+    "replace": "    showBackdrop: true,",
+    "count": 1,
+    "specs": [
+      "zb55-shell-layout-p2.spec.ts"
+    ],
+    "pattern": "zb55-3 |zb55-10 ",
+    "targets": [
+      "zb55-3 "
+    ],
+    "controls": [
+      "zb55-10 "
+    ],
+    "desc": "非抽屉模式无蒙层"
+  },
+  {
+    "id": "sw2-44 读侧栏宽度不认存储值",
+    "file": "src/renderer/shell-layout.ts",
+    "find": "return raw === null ? SIDEBAR_DEFAULT_WIDTH : clampSidebarWidth(raw)",
+    "replace": "return SIDEBAR_DEFAULT_WIDTH",
+    "count": 1,
+    "specs": [
+      "zb55-shell-layout-p2.spec.ts"
+    ],
+    "pattern": "zb55-6 |zb55-10 ",
+    "targets": [
+      "zb55-6 "
+    ],
+    "controls": [
+      "zb55-10 "
+    ],
+    "desc": "readSidebarWidth：读存储值"
+  },
+  {
+    "id": "sw2-45 写侧栏宽度不钳制",
+    "file": "src/renderer/shell-layout.ts",
+    "find": "store.setItem(SIDEBAR_WIDTH_KEY, String(clampSidebarWidth(value)))",
+    "replace": "store.setItem(SIDEBAR_WIDTH_KEY, String(value))",
+    "count": 1,
+    "specs": [
+      "zb55-shell-layout-p2.spec.ts"
+    ],
+    "pattern": "zb55-6 |zb55-10 ",
+    "targets": [
+      "zb55-6 "
+    ],
+    "controls": [
+      "zb55-10 "
+    ],
+    "desc": "writeSidebarWidth：落盘前钳制"
+  },
+  {
+    "id": "sw2-46 折叠开关认真值",
+    "file": "src/renderer/shell-layout.ts",
+    "find": "return store.getItem(SIDEBAR_COLLAPSED_KEY) === '1'",
+    "replace": "return store.getItem(SIDEBAR_COLLAPSED_KEY) != null",
+    "count": 1,
+    "specs": [
+      "zb55-shell-layout-p2.spec.ts"
+    ],
+    "pattern": "zb55-6 |zb55-10 ",
+    "targets": [
+      "zb55-6 "
+    ],
+    "controls": [
+      "zb55-10 "
+    ],
+    "desc": "readSidebarCollapsed：只认 '1'"
+  },
+  {
+    "id": "sw2-47 折叠开关写反",
+    "file": "src/renderer/shell-layout.ts",
+    "find": "if (collapsed) store.setItem(SIDEBAR_COLLAPSED_KEY, '1')",
+    "replace": "if (!collapsed) store.setItem(SIDEBAR_COLLAPSED_KEY, '1')",
+    "count": 1,
+    "specs": [
+      "zb55-shell-layout-p2.spec.ts"
+    ],
+    "pattern": "zb55-6 |zb55-10 ",
+    "targets": [
+      "zb55-6 "
+    ],
+    "controls": [
+      "zb55-10 "
+    ],
+    "desc": "writeSidebarCollapsed：true 写 / false 删"
+  },
+  {
+    "id": "sw2-48 无偏好宽度读成 0",
+    "file": "src/renderer/shell-layout.ts",
+    "find": "return raw === null ? null : normalizeDockPreferredWidth(raw)",
+    "replace": "return raw === null ? 0 : normalizeDockPreferredWidth(raw)",
+    "count": 1,
+    "specs": [
+      "zb55-shell-layout-p2.spec.ts"
+    ],
+    "pattern": "zb55-6 |zb55-10 ",
+    "targets": [
+      "zb55-6 "
+    ],
+    "controls": [
+      "zb55-10 "
+    ],
+    "desc": "readDockWidth：无存储 = null"
+  },
+  {
+    "id": "sw2-49 写非法右栏宽报成功",
+    "file": "src/renderer/shell-layout.ts",
+    "find": "if (w === null) return false",
+    "replace": "if (false) return false",
+    "count": 1,
+    "specs": [
+      "zb55-shell-layout-p2.spec.ts"
+    ],
+    "pattern": "zb55-6 |zb55-10 ",
+    "targets": [
+      "zb55-6 "
+    ],
+    "controls": [
+      "zb55-10 "
+    ],
+    "desc": "writeDockWidth：非法值返回 false"
+  },
+  {
+    "id": "sw2-50 写右栏宽走样",
+    "file": "src/renderer/shell-layout.ts",
+    "find": "store.setItem(DOCK_WIDTH_KEY, String(w))",
+    "replace": "store.setItem(DOCK_WIDTH_KEY, String(w + 1))",
+    "count": 1,
+    "specs": [
+      "zb55-shell-layout-p2.spec.ts"
+    ],
+    "pattern": "zb55-6 |zb55-10 ",
+    "targets": [
+      "zb55-6 "
+    ],
+    "controls": [
+      "zb55-10 "
+    ],
+    "desc": "writeDockWidth：原值落盘"
+  },
+  {
+    "id": "sw2-51 注册 id 不校验",
+    "file": "src/renderer/ui-registry.ts",
+    "find": "return ID_RE.test(s) ? s : null",
+    "replace": "return s",
+    "count": 1,
+    "specs": [
+      "zb55-shell-layout-p2.spec.ts"
+    ],
+    "pattern": "zb55-7 |zb55-10 ",
+    "targets": [
+      "zb55-7 "
+    ],
+    "controls": [
+      "zb55-10 "
+    ],
+    "desc": "cleanKey：id 须匹配 ^[a-z][a-z0-9-]*$"
+  },
+  {
+    "id": "sw2-52 标签不截断",
+    "file": "src/renderer/ui-registry.ts",
+    "find": "return s.length > 0 ? s.slice(0, 60) : null",
+    "replace": "return s.length > 0 ? s : null",
+    "count": 1,
+    "specs": [
+      "zb55-shell-layout-p2.spec.ts"
+    ],
+    "pattern": "zb55-7 |zb55-10 ",
+    "targets": [
+      "zb55-7 "
+    ],
+    "controls": [
+      "zb55-10 "
+    ],
+    "desc": "cleanLabel：截断 60"
+  },
+  {
+    "id": "sw2-53 非有限 order 不回 100",
+    "file": "src/renderer/ui-registry.ts",
+    "find": "return Number.isFinite(n) ? n : 100",
+    "replace": "return n",
+    "count": 1,
+    "specs": [
+      "zb55-shell-layout-p2.spec.ts"
+    ],
+    "pattern": "zb55-7 |zb55-10 ",
+    "targets": [
+      "zb55-7 "
+    ],
+    "controls": [
+      "zb55-10 "
+    ],
+    "desc": "cleanOrder：非有限 → 100"
+  },
+  {
+    "id": "sw2-54 同 order 逆注册序",
+    "file": "src/renderer/ui-registry.ts",
+    "find": "    if (ao !== bo) return ao - bo\n    return a.seq - b.seq",
+    "replace": "    if (ao !== bo) return ao - bo\n    return b.seq - a.seq",
+    "count": 1,
+    "specs": [
+      "zb55-shell-layout-p2.spec.ts"
+    ],
+    "pattern": "zb55-7 |zb55-10 ",
+    "targets": [
+      "zb55-7 "
+    ],
+    "controls": [
+      "zb55-10 "
+    ],
+    "desc": "排序：同 order 按注册序"
+  },
+  {
+    "id": "sw2-55 排序不看 order",
+    "file": "src/renderer/ui-registry.ts",
+    "find": "    if (ao !== bo) return ao - bo\n    return a.seq - b.seq",
+    "replace": "    if (ao !== bo) return 0\n    return a.seq - b.seq",
+    "count": 1,
+    "specs": [
+      "zb55-shell-layout-p2.spec.ts"
+    ],
+    "pattern": "zb55-8 |zb55-10 ",
+    "targets": [
+      "zb55-8 "
+    ],
+    "controls": [
+      "zb55-10 "
+    ],
+    "desc": "排序：order 升序"
+  },
+  {
+    "id": "sw2-56 订阅者异常外抛",
+    "file": "src/renderer/ui-registry.ts",
+    "find": "    try {\n      l()\n    } catch {\n      /* 订阅者异常不影响注册表写 */\n    }",
+    "replace": "    l()",
+    "count": 1,
+    "specs": [
+      "zb55-shell-layout-p2.spec.ts"
+    ],
+    "pattern": "zb55-8 |zb55-10 ",
+    "targets": [
+      "zb55-8 "
+    ],
+    "controls": [
+      "zb55-10 "
+    ],
+    "desc": "bump：订阅者异常不影响注册表写"
+  },
+  {
+    "id": "sw2-57 内置 id 不算 builtin",
+    "file": "src/renderer/ui-registry.ts",
+    "find": "const builtin = BUILTIN_VIEW_IDS.has(id) || prev?.def.builtin === true || def.builtin === true",
+    "replace": "const builtin = def.builtin === true",
+    "count": 1,
+    "specs": [
+      "zb55-shell-layout-p2.spec.ts"
+    ],
+    "pattern": "zb55-7 |zb55-10 ",
+    "targets": [
+      "zb55-7 "
+    ],
+    "controls": [
+      "zb55-10 "
+    ],
+    "desc": "registerConversationView：内置 id 恒 builtin"
+  },
+  {
+    "id": "sw2-58 再注册丢 builtin 标记",
+    "file": "src/renderer/ui-registry.ts",
+    "find": "const builtin = BUILTIN_VIEW_IDS.has(id) || prev?.def.builtin === true || def.builtin === true",
+    "replace": "const builtin = BUILTIN_VIEW_IDS.has(id) || def.builtin === true",
+    "count": 1,
+    "specs": [
+      "zb55-shell-layout-p2.spec.ts"
+    ],
+    "pattern": "zb55-7 |zb55-10 ",
+    "targets": [
+      "zb55-7 "
+    ],
+    "controls": [
+      "zb55-10 "
+    ],
+    "desc": "registerConversationView：再注册沿用 builtin 标记"
+  },
+  {
+    "id": "sw2-59 hint 不透传",
+    "file": "src/renderer/ui-registry.ts",
+    "find": "...(typeof def.hint === 'string' && def.hint.trim() ? { hint: def.hint.trim() } : {}),",
+    "replace": "...({}),",
+    "count": 1,
+    "specs": [
+      "zb55-shell-layout-p2.spec.ts"
+    ],
+    "pattern": "zb55-7 |zb55-10 ",
+    "targets": [
+      "zb55-7 "
+    ],
+    "controls": [
+      "zb55-10 "
+    ],
+    "desc": "registerConversationView：hint 透传"
+  },
+  {
+    "id": "sw2-60 再注册不沿用 order",
+    "file": "src/renderer/ui-registry.ts",
+    "find": "order: cleanOrder(def.order ?? prev?.def.order ?? 100),\n    builtin,",
+    "replace": "order: cleanOrder(def.order ?? 100),\n    builtin,",
+    "count": 1,
+    "specs": [
+      "zb55-shell-layout-p2.spec.ts"
+    ],
+    "pattern": "zb55-7 |zb55-10 ",
+    "targets": [
+      "zb55-7 "
+    ],
+    "controls": [
+      "zb55-10 "
+    ],
+    "desc": "registerConversationView：再注册沿用原 order"
+  },
+  {
+    "id": "sw2-61 再注册丢 render",
+    "file": "src/renderer/ui-registry.ts",
+    "find": "...(typeof def.render === 'function' ? { render: def.render } : prev?.def.render ? { render: prev.def.render } : {}),",
+    "replace": "...(typeof def.render === 'function' ? { render: def.render } : {}),",
+    "count": 1,
+    "specs": [
+      "zb55-shell-layout-p2.spec.ts"
+    ],
+    "pattern": "zb55-7 |zb55-10 ",
+    "targets": [
+      "zb55-7 "
+    ],
+    "controls": [
+      "zb55-10 "
+    ],
+    "desc": "registerConversationView：再注册沿用 render"
+  },
+  {
+    "id": "sw2-62 view 再注册改注册序",
+    "file": "src/renderer/ui-registry.ts",
+    "find": "views.set(id, { key: id, def: next, seq: prev?.seq ?? seq++ })",
+    "replace": "views.set(id, { key: id, def: next, seq: seq++ })",
+    "count": 1,
+    "specs": [
+      "zb55-shell-layout-p2.spec.ts"
+    ],
+    "pattern": "zb55-7 |zb55-10 ",
+    "targets": [
+      "zb55-7 "
+    ],
+    "controls": [
+      "zb55-10 "
+    ],
+    "desc": "registerConversationView：再注册保持注册序"
+  },
+  {
+    "id": "sw2-63 内置 view 可注销",
+    "file": "src/renderer/ui-registry.ts",
+    "find": "if (BUILTIN_VIEW_IDS.has(id)) return false",
+    "replace": "if (false) return false",
+    "count": 1,
+    "specs": [
+      "zb55-shell-layout-p2.spec.ts"
+    ],
+    "pattern": "zb55-7 |zb55-10 ",
+    "targets": [
+      "zb55-7 "
+    ],
+    "controls": [
+      "zb55-10 "
+    ],
+    "desc": "unregisterConversationView：内置 view 不可注销"
+  },
+  {
+    "id": "sw2-64 扩展 View 列表含内置",
+    "file": "src/renderer/ui-registry.ts",
+    "find": "return sorted(views).filter((v) => v.builtin !== true)",
+    "replace": "return sorted(views)",
+    "count": 1,
+    "specs": [
+      "zb55-shell-layout-p2.spec.ts"
+    ],
+    "pattern": "zb55-7 |zb55-10 ",
+    "targets": [
+      "zb55-7 "
+    ],
+    "controls": [
+      "zb55-10 "
+    ],
+    "desc": "listExtraConversationViews：仅非 builtin"
+  },
+  {
+    "id": "sw2-65 图标不截断",
+    "file": "src/renderer/ui-registry.ts",
+    "find": "...(typeof def.icon === 'string' && def.icon.trim() ? { icon: def.icon.trim().slice(0, 4) } : {}),",
+    "replace": "...(typeof def.icon === 'string' && def.icon.trim() ? { icon: def.icon.trim() } : {}),",
+    "count": 2,
+    "specs": [
+      "zb55-shell-layout-p2.spec.ts"
+    ],
+    "pattern": "zb55-8 |zb55-10 ",
+    "targets": [
+      "zb55-8 "
+    ],
+    "controls": [
+      "zb55-10 "
+    ],
+    "desc": "图标截断 4 字（action / dock kind）"
+  },
+  {
+    "id": "sw2-66 action 再注册丢 onClick",
+    "file": "src/renderer/ui-registry.ts",
+    "find": "...(typeof def.onClick === 'function' ? { onClick: def.onClick } : prev?.def.onClick ? { onClick: prev.def.onClick } : {}),",
+    "replace": "...(typeof def.onClick === 'function' ? { onClick: def.onClick } : {}),",
+    "count": 1,
+    "specs": [
+      "zb55-shell-layout-p2.spec.ts"
+    ],
+    "pattern": "zb55-8 |zb55-10 ",
+    "targets": [
+      "zb55-8 "
+    ],
+    "controls": [
+      "zb55-10 "
+    ],
+    "desc": "registerHeaderAction：再注册沿用 onClick"
+  },
+  {
+    "id": "sw2-67 action title 不透传",
+    "file": "src/renderer/ui-registry.ts",
+    "find": "...(typeof def.title === 'string' && def.title.trim() ? { title: def.title.trim() } : {}),",
+    "replace": "...({}),",
+    "count": 1,
+    "specs": [
+      "zb55-shell-layout-p2.spec.ts"
+    ],
+    "pattern": "zb55-8 |zb55-10 ",
+    "targets": [
+      "zb55-8 "
+    ],
+    "controls": [
+      "zb55-10 "
+    ],
+    "desc": "registerHeaderAction：title 透传"
+  },
+  {
+    "id": "sw2-68 action 再注册改注册序",
+    "file": "src/renderer/ui-registry.ts",
+    "find": "headerActions.set(id, { key: id, def: next, seq: prev?.seq ?? seq++ })",
+    "replace": "headerActions.set(id, { key: id, def: next, seq: seq++ })",
+    "count": 1,
+    "specs": [
+      "zb55-shell-layout-p2.spec.ts"
+    ],
+    "pattern": "zb55-8 |zb55-10 ",
+    "targets": [
+      "zb55-8 "
+    ],
+    "controls": [
+      "zb55-10 "
+    ],
+    "desc": "registerHeaderAction：再注册保持注册序"
+  },
+  {
+    "id": "sw2-69 action 再注册不沿用 order",
+    "file": "src/renderer/ui-registry.ts",
+    "find": "order: cleanOrder(def.order ?? prev?.def.order ?? 100),\n    ...(typeof def.onClick",
+    "replace": "order: cleanOrder(def.order ?? 100),\n    ...(typeof def.onClick",
+    "count": 1,
+    "specs": [
+      "zb55-shell-layout-p2.spec.ts"
+    ],
+    "pattern": "zb55-8 |zb55-10 ",
+    "targets": [
+      "zb55-8 "
+    ],
+    "controls": [
+      "zb55-10 "
+    ],
+    "desc": "registerHeaderAction：再注册沿用原 order"
+  },
+  {
+    "id": "sw2-70 dock kind 再注册改注册序",
+    "file": "src/renderer/ui-registry.ts",
+    "find": "dockKinds.set(kind, { key: kind, def: next, seq: prev?.seq ?? seq++ })",
+    "replace": "dockKinds.set(kind, { key: kind, def: next, seq: seq++ })",
+    "count": 1,
+    "specs": [
+      "zb55-shell-layout-p2.spec.ts"
+    ],
+    "pattern": "zb55-8 |zb55-10 ",
+    "targets": [
+      "zb55-8 "
+    ],
+    "controls": [
+      "zb55-10 "
+    ],
+    "desc": "registerDockTabKind：再注册保持注册序"
+  },
+  {
+    "id": "sw2-71 复制会话 ID 动作丢 title",
+    "file": "src/renderer/ui-registry.ts",
+    "find": "icon: '⧉', title: '复制当前会话 ID', order: 10 })",
+    "replace": "icon: '⧉', title: '复制当前会话 ID 的副本', order: 10 })",
+    "count": 1,
+    "specs": [
+      "zb55-shell-layout-p2.spec.ts"
+    ],
+    "pattern": "zb55-8 |zb55-10 ",
+    "targets": [
+      "zb55-8 "
+    ],
+    "controls": [
+      "zb55-10 "
+    ],
+    "desc": "内置 action：复制会话 ID 带 title / icon"
+  },
+  {
+    "id": "sw2-72 dock kind 标签不认回退文案",
+    "file": "src/renderer/ui-registry.ts",
+    "find": "return dockKinds.get(kind)?.def.label ?? fallback ?? kind",
+    "replace": "return dockKinds.get(kind)?.def.label ?? kind",
+    "count": 1,
+    "specs": [
+      "zb55-shell-layout-p2.spec.ts"
+    ],
+    "pattern": "zb55-8 |zb55-10 ",
+    "targets": [
+      "zb55-8 "
+    ],
+    "controls": [
+      "zb55-10 "
+    ],
+    "desc": "dockKindLabel：未注册 → fallback ?? kind"
+  },
+  {
+    "id": "sw2-73 dock kind 图标不读注册表",
+    "file": "src/renderer/ui-registry.ts",
+    "find": "return dockKinds.get(kind)?.def.icon ?? fallback",
+    "replace": "return fallback",
+    "count": 1,
+    "specs": [
+      "zb55-shell-layout-p2.spec.ts"
+    ],
+    "pattern": "zb55-8 |zb55-10 ",
+    "targets": [
+      "zb55-8 "
+    ],
+    "controls": [
+      "zb55-10 "
+    ],
+    "desc": "dockKindIcon：读注册表"
+  },
+  {
+    "id": "sw2-74 产出 tab 标题写死",
+    "file": "src/renderer/right-dock.ts",
+    "find": "return dockKindLabel('produced', '产出')",
+    "replace": "return '产出'",
+    "count": 1,
+    "specs": [
+      "zb55-shell-layout-p2.spec.ts"
+    ],
+    "pattern": "zb55-8 |zb55-10 ",
+    "targets": [
+      "zb55-8 "
+    ],
+    "controls": [
+      "zb55-10 "
+    ],
+    "desc": "dockTabTitle：produced 走 registry"
+  },
+  {
+    "id": "sw2-75 变更 tab 标题写死",
+    "file": "src/renderer/right-dock.ts",
+    "find": "return dockKindLabel('changes', '变更')",
+    "replace": "return '变更'",
+    "count": 1,
+    "specs": [
+      "zb55-shell-layout-p2.spec.ts"
+    ],
+    "pattern": "zb55-8 |zb55-10 ",
+    "targets": [
+      "zb55-8 "
+    ],
+    "controls": [
+      "zb55-10 "
+    ],
+    "desc": "dockTabTitle：changes 走 registry"
+  },
+  {
+    "id": "sw2-76 谱系 tab 标题写死",
+    "file": "src/renderer/right-dock.ts",
+    "find": "return dockKindLabel('lineage', '谱系')",
+    "replace": "return '谱系'",
+    "count": 1,
+    "specs": [
+      "zb55-shell-layout-p2.spec.ts"
+    ],
+    "pattern": "zb55-8 |zb55-10 ",
+    "targets": [
+      "zb55-8 "
+    ],
+    "controls": [
+      "zb55-10 "
+    ],
+    "desc": "dockTabTitle：lineage 走 registry"
+  },
+  {
+    "id": "sw2-77 计划 tab 标题写死",
+    "file": "src/renderer/right-dock.ts",
+    "find": "return dockKindLabel('plan', '计划')",
+    "replace": "return '计划'",
+    "count": 1,
+    "specs": [
+      "zb55-shell-layout-p2.spec.ts"
+    ],
+    "pattern": "zb55-8 |zb55-10 ",
+    "targets": [
+      "zb55-8 "
+    ],
+    "controls": [
+      "zb55-10 "
+    ],
+    "desc": "dockTabTitle：plan 走 registry"
+  },
+  {
+    "id": "sw2-78 扩展 kind 标题不读注册表",
+    "file": "src/renderer/right-dock.ts",
+    "find": "return dockKindLabel(kind)",
+    "replace": "return kind",
+    "count": 1,
+    "specs": [
+      "zb55-shell-layout-p2.spec.ts"
+    ],
+    "pattern": "zb55-8 |zb55-10 ",
+    "targets": [
+      "zb55-8 "
+    ],
+    "controls": [
+      "zb55-10 "
+    ],
+    "desc": "dockTabKindTitle：读 registry"
+  }
+]
