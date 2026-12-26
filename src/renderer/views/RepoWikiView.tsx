@@ -210,6 +210,10 @@ export function RepoWikiView({
   const [busyWs, setBusyWs] = useState<string | null>(null)
   // RW-2（v0.19 C1）：知识回流开关（per-workspace——缺省关 deny-by-default；null = 未加载）
   const [backflowOn, setBackflowOn] = useState<boolean | null>(null)
+  // LX-5（随批 B）：AI 按需只读知识工具开关（独立于回流开关——缺省关；null = 未加载）
+  const [knowledgeToolOn, setKnowledgeToolOn] = useState<boolean | null>(null)
+  // LX-4（随批 B）：人工回源核验进行态
+  const [verifying, setVerifying] = useState(false)
   // LX-3（随批 A · Q-LX3「仅当前会话链」）：当前页版本历史 + 改动对比 + 回滚进行态
   const [history, setHistory] = useState<RepoWikiHistoryDTO | null>(null)
   const [histError, setHistError] = useState<string | null>(null)
@@ -230,20 +234,25 @@ export function RepoWikiView({
     }
   }
 
-  // RW-2：回流开关随选中工作区加载（per-workspace store——缺省关）
+  // RW-2 + LX-5：回流开关 / 知识工具开关随选中工作区加载（per-workspace store——缺省双关）
   useEffect(() => {
     if (!selected) {
       setBackflowOn(null)
+      setKnowledgeToolOn(null)
       return
     }
     let cancelled = false
     void window.car
       .repoWikiSettingsGet(selected.id)
       .then((st) => {
-        if (!cancelled) setBackflowOn(st.backflowEnabled)
+        if (cancelled) return
+        setBackflowOn(st.backflowEnabled)
+        setKnowledgeToolOn(st.knowledgeToolEnabled)
       })
       .catch(() => {
-        if (!cancelled) setBackflowOn(null)
+        if (cancelled) return
+        setBackflowOn(null)
+        setKnowledgeToolOn(null)
       })
     return () => {
       cancelled = true
@@ -253,12 +262,28 @@ export function RepoWikiView({
   const toggleBackflow = async (on: boolean): Promise<void> => {
     if (!selected) return
     try {
-      const st = await window.car.repoWikiSettingsSet(selected.id, on)
+      const st = await window.car.repoWikiSettingsSet(selected.id, { backflowEnabled: on })
       setBackflowOn(st.backflowEnabled)
       onStatus(
         on
           ? `知识回流已开启（${selected.name}）——00 总览页随会话固定注入（repo-wiki 注入行落链可查；改设置已开会话下一 turn 生效）`
           : '知识回流已关闭——下一 turn 起零新增注入（已注入行 append-only 留痕，压缩折叠后自然出上下文）',
+      )
+    } catch (e) {
+      onFail(e)
+    }
+  }
+
+  // LX-5：AI 按需只读知识工具开关（独立于回流开关——推 vs 自取；部分更新不碰回流键）
+  const toggleKnowledgeTool = async (on: boolean): Promise<void> => {
+    if (!selected) return
+    try {
+      const st = await window.car.repoWikiSettingsSet(selected.id, { knowledgeToolEnabled: on })
+      setKnowledgeToolOn(st.knowledgeToolEnabled)
+      onStatus(
+        on
+          ? `知识工具已开启（${selected.name}）——模型可按需调用 knowledge_read 读取本工作区 RepoWiki 在册页 / 白盒记忆（不自动注入；已开会话立即生效）`
+          : '知识工具已关闭——knowledge_read 立即从工具面摘除，授权门同步拒绝（fail-closed）',
       )
     } catch (e) {
       onFail(e)
@@ -331,6 +356,29 @@ export function RepoWikiView({
         : !history.pristine
           ? '页面在记录后被外部修改——回滚已禁用（防覆盖未入链改动）。可先导出备份或重新生成'
           : '把盘页还原到这次修订之前的版本（当前正文先留底到会话链——可再撤销）'
+
+  // LX-4：人工回源核验（pageSha256 = 当前渲染页正文 sha——TOCTOU 对拍入参；页文变了要刷新后重核）
+  const verifiedNow = !!(activeMeta?.verified && activeMeta.sha256 && activeMeta.verified.pageSha256 === activeMeta.sha256)
+  const verifyTip = !openId
+    ? '需要打开该工作区的会话（核验记录 repo-wiki/verify 落在会话链上）'
+    : verifiedNow
+      ? '当前页修订已标记人工核验（页文任何改动后自动失效，需重新核验）'
+      : '确认你已对照当前代码核验过本页内容——链上落 repo-wiki/verify + manifest 页级 verified（绑定当前页 sha256）'
+  const doVerify = async (): Promise<void> => {
+    if (!selected || !openId || !activePage || !activeMeta || !activeMeta.sha256) return
+    try {
+      setVerifying(true)
+      const r = await window.car.repoWikiVerify(selected.id, openId, activePage, activeMeta.sha256)
+      onStatus(
+        `RepoWiki 页「${activeMeta.title}」已标记人工核验（${r.by}@${r.at}，针对当前页修订 ${r.pageSha256.slice(0, 8)}——verify 叙事 seq ${r.seq}）`,
+      )
+      await loadManifest(selected.id)
+    } catch (e) {
+      onFail(e)
+    } finally {
+      setVerifying(false)
+    }
+  }
 
   const showRevision = async (seq: number): Promise<void> => {
     if (!selected || !openId || !activePage) return
@@ -443,6 +491,20 @@ export function RepoWikiView({
               />
               知识回流引用开关（RW-2 · 缺省关）——开启后 00 总览页固定注入本工作区会话（每轮落链可查；页缺失零注入）
             </label>
+            {/* LX-5（随批 B）：AI 按需只读知识工具开关（独立于回流开关：回流 = 宿主推，本开关 = 模型按需自取） */}
+            <label
+              className="inline"
+              title="与「知识回流引用开关」的区别：回流 = 宿主把 00 总览固定推给模型（自动注入）；本开关 = 模型按需调用 knowledge_read 自取（仅当前工作区 RepoWiki 在册页与白盒记忆，不自动注入）。缺省关；开启/关闭对已开会话立即生效"
+            >
+              <input
+                type="checkbox"
+                data-testid="rw-knowledge-tool-toggle"
+                checked={knowledgeToolOn === true}
+                disabled={knowledgeToolOn === null}
+                onChange={(e) => void toggleKnowledgeTool(e.target.checked)}
+              />
+              允许 AI 按需读取知识（工具调用，不自动注入）
+            </label>
           </div>
           {/* C1（RW-5 · Q-R1）+ LX-2（Q-LX2）：滞后检测——读取时确定性计算（零 LLM 零副作用）。
               宿主出 staleDetail = 真实变更映射两组分列（git 提交间 diff + 未提交修改 + 新增文件 + sha256 对拍）；
@@ -538,6 +600,28 @@ export function RepoWikiView({
             ))}
           </div>
           <div className="rw-content">
+            {/* LX-4（随批 B）：人工回源核验条——逐页核验（不提供一键全部核验）；绑定当前页 sha256，页文一变自动失效 */}
+            {activeMeta && (
+              <div className="row wrap" data-testid="rw-verify-bar" style={{ alignItems: 'center', marginBottom: 6 }}>
+                {verifiedNow ? (
+                  <span className="fv-badge" data-testid="rw-verified-badge">
+                    ✓ 已核验 · {activeMeta.verified!.by}@{activeMeta.verified!.at}
+                  </span>
+                ) : (
+                  <span className="dim2">未人工核验（机器生成）</span>
+                )}
+                <button
+                  className="mini"
+                  data-testid="rw-verify-btn"
+                  disabled={!openId || !activeMeta.sha256 || verifying || verifiedNow}
+                  title={verifyTip}
+                  onClick={() => void doVerify()}
+                >
+                  {verifiedNow ? '✓ 已对照代码核验' : '标记已核验（已对照代码核验）'}
+                </button>
+                {!openId && <span className="dim">需要打开会话（核验记录落会话链）</span>}
+              </div>
+            )}
             {currentMd != null ? (
               <MdBody className="fv-md rw-md" html={DOMPurify.sanitize(marked.parse(currentMd, { async: false }))} />
             ) : (

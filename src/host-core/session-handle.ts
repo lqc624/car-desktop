@@ -51,7 +51,7 @@ import { classifyActRisk, describeActTarget } from './browserTasks.ts'
 import { domainOfUrl, type BrowserGrantsStore } from './browserGrants.ts'
 import { buildPersonaText, type PersonalizationState } from '../shared/personalization.ts'
 import { buildUserProfileText, type UserProfileState } from '../shared/userProfile.ts'
-import { assembleWikiPageRefText, type RepoWikiBackflowState, type WikiPageContent } from '../shared/repoWikiBackflow.ts'
+import { assembleWikiPageRefText, trustTierOf, type KnowledgeTrustInput, type RepoWikiBackflowState, type WikiPageContent } from '../shared/repoWikiBackflow.ts'
 import { kernelRetractQueuedTurn, RETRACT_NEEDS_KERNEL } from './turnRetract.ts'
 import { defaultCompactionThreshold } from '../shared/compaction-policy.ts'
 import { injectionMatcher, lastLiveInjection, liveInjectionKeys, liveSystemTextSet } from './knowledgeInjectionLiveness.ts'
@@ -225,6 +225,8 @@ export interface SessionHandleDeps {
   repoWikiBackflow?: () => RepoWikiBackflowState | null
   /** RW-2：RepoWiki 页面读取面（@页面引用 add 校验 + 每轮 inject 装配数据源；页缺失 = null） */
   loadWikiPage?: (pageId: string) => WikiPageContent | null
+  /** LX-5（随批 B）：知识工具开关实时读（service 注入 store 闭包——关 = knowledge_read 授权门拒绝 fail-closed） */
+  knowledgeToolEnabled?: () => boolean
 }
 
 interface HandleInit {
@@ -700,6 +702,23 @@ export class SessionHandle {
   }
 
   /**
+   * LX-5（随批 B）：knowledge_read 工具面热同步（开关开 = 挂 def；关 = 摘除）。运行时投影不落链；
+   * 不走 private attachTools（readonly 策略下 attachTools 会跳过声明面）——原位改 allTools（先删旧项再追加末尾）
+   * 后原位重建 this.tools（数组引用稳定；readonly 策略只保留 readonly 声明工具——knowledge_read 本来就是 readonly）。
+   */
+  syncKnowledgeTool(def: HostToolDef | null): void {
+    for (let i = this.allTools.length - 1; i >= 0; i--) {
+      if (this.allTools[i]!.name === 'knowledge_read') this.allTools.splice(i, 1)
+    }
+    if (def) this.allTools.push(def)
+    this.tools.length = 0
+    for (const t of this.allTools) {
+      if (this.policy === 'readonly' && t.declaredSideEffect !== 'readonly') continue
+      this.tools.push(t)
+    }
+  }
+
+  /**
    * C7（AD-2 · D-V171-5）：后台完成引导 append（不起 run——与 sendTurn busy 分流同形态：
    * user 事件 `T<n>` 落链 → pendingSteerTurns FIFO 在下一 turn 收口后经 pump 消费，消费时经
    * prepareTurn 统一装配——批 C）。空闲期 append = 留待下次 sendTurn 触发消费（等待语义闭合，
@@ -942,6 +961,11 @@ export class SessionHandle {
         pageSha256: rw.pageSha256,
         chars: rw.bytes,
         truncated: rw.truncated,
+        // LX-4（随批 B）：链上 meta 同步扩充（审计可回答「当时模型拿到的是哪个基线、有无滞后、是否已核验」——
+        // meta 不进模型消息；模型只看到文本头，二者同源）
+        ...(rw.trust ? { trustTier: trustTierOf(rw.trust) } : {}),
+        ...(rw.trust?.baselineGitHead ? { baselineGitHead: rw.trust.baselineGitHead } : {}),
+        ...(rw.trust && rw.trust.stalePageCount != null ? { stalePageCount: rw.trust.stalePageCount } : {}),
       })
     }
   }
@@ -1173,6 +1197,7 @@ export class SessionHandle {
     const last = lastLiveInjection(this.log.events, live, injectionMatcher('wiki-page', 'inject'))
     const parts: string[] = []
     const warnings: string[] = []
+    const trusts: KnowledgeTrustInput[] = []
     let anyTruncated = false
     for (const refId of activeIds) {
       const pageId = refId.slice('wiki:'.length)
@@ -1183,6 +1208,7 @@ export class SessionHandle {
       }
       const a = assembleWikiPageRefText(page)
       if (a.truncated) anyTruncated = true
+      if (page.trust) trusts.push(page.trust)
       parts.push(a.text)
     }
     const rendered = parts.join('\n\n---\n\n')
@@ -1194,6 +1220,14 @@ export class SessionHandle {
         `CAR-E-MEM-BUDGET: RepoWiki 页面引用注入超合并预算（${rendered.length} > ${budgetChars} 字符——记忆+引用+附件共享上下文预算，fail-visible 禁静默截断）`,
       )
     }
+    // LX-4：meta 扩充汇总（全页带 trust 才写——旧最小构造零漂移）：
+    //  trustTier = 全部页已核验才 human-reviewed 否则 unverified；stalePageCount = 各页数值之和（任一 null/缺即省略）；
+    //  baselineGitHead = 各页一致且存在才写
+    const allTrusted = trusts.length > 0 && trusts.length === parts.length
+    const staleKnown = allTrusted && trusts.every((t) => t.stalePageCount != null)
+    const staleSum = staleKnown ? trusts.reduce((n, t) => n + (t.stalePageCount ?? 0), 0) : null
+    const head0 = trusts[0]?.baselineGitHead
+    const baselineGitHead = allTrusted && head0 !== undefined && trusts.every((t) => t.baselineGitHead === head0) ? head0 : undefined
     this.log.append('user', 'system', 'system', rendered, {
       injection: 'wiki-page',
       op: 'inject',
@@ -1202,6 +1236,9 @@ export class SessionHandle {
       chars: rendered.length,
       ...(anyTruncated ? { truncated: true } : {}),
       ...(warnings.length ? { warnings } : {}),
+      ...(allTrusted ? { trustTier: trusts.every((t) => t.verified != null) ? 'human-reviewed' : 'unverified' } : {}),
+      ...(staleSum != null ? { stalePageCount: staleSum } : {}),
+      ...(baselineGitHead !== undefined ? { baselineGitHead } : {}),
     })
     if (warnings.length) console.error('[host] wiki 页面引用注入告警：', warnings.join('; '))
     return rendered.length
@@ -2133,6 +2170,23 @@ export class SessionHandle {
       this.authz.decideByRule(
         { authorizationId: `${this.sessionId}:ro-tool:${call.tool}:${call.id}`, actor: 'user', capability: 'fs-read', resource: `bash-output（后台任务 ${String(call.args['taskId'] ?? '?')} 输出尾部——已脱敏）` },
         { decision: 'APPROVED', reason: 'ro-toolface auto-approve（bash_output——后台任务输出回读，redact 在 run 内承担）' },
+      )
+      return true
+    }
+    // ⓪⁼（LX-5 · 随批 B）：knowledge_read——受管知识按需只读面直判（仅当前工作区 wiki/manifest 在册页与 memory 条目，
+    // 非文件路径面——无 path 语义；redact 在 run 内承担）。**实时读开关**：关 = 拒绝 fail-closed（审计留痕）/
+    // 开 = APPROVED。置于 readonly 策略拒绝之前 → 只读会话天然放行（读面语义——fileviewer_get_view 同族口径）。
+    if (call.tool === 'knowledge_read') {
+      if (!(this.deps.knowledgeToolEnabled?.() ?? false)) {
+        this.authz.decideByRule(
+          { authorizationId: `${this.sessionId}:ro-tool:${call.tool}:${call.id}`, actor: 'user', capability: 'fs-read', resource: 'knowledge_read（知识工具开关未开）' },
+          { decision: 'DENIED', reason: 'knowledge-tool:disabled（开关未开——fail-closed）' },
+        )
+        return false
+      }
+      this.authz.decideByRule(
+        { authorizationId: `${this.sessionId}:ro-tool:${call.tool}:${call.id}`, actor: 'user', capability: 'fs-read', resource: 'knowledge_read（受管知识按需读：仅当前工作区 wiki/manifest 在册页与 memory 条目，非文件路径面）' },
+        { decision: 'APPROVED', reason: 'readonly toolface auto-approve（knowledge_read——用户已开启知识工具开关，id 白名单读取，redact 在 run 内承担）' },
       )
       return true
     }

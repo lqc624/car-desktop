@@ -23,8 +23,8 @@
  */
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { readdirSync, statSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
 import type {
   RepoWikiChangeSource,
   RepoWikiPageDTO,
@@ -385,4 +385,60 @@ export async function computeWikiStale(input: StaleComputeInput): Promise<StaleC
     ...(untrackedTruncated ? { untrackedTruncated: true as const } : {}),
   }
   return { stale: { files: staleFiles, estimated: baseline.estimated || fallback }, detail }
+}
+
+/**
+ * LX-4（随批 B）：git HEAD 廉价只读窥探——零子进程（沿父目录找 `.git`〔目录或 `gitdir:` 文件〕→ 读 `HEAD`
+ * 〔裸 sha 或 `ref: refs/...` → loose ref → packed-refs〕），任何失败返 null。
+ * 用途：状态头缓存指纹每轮要读 HEAD（`prepareTurn` 之前 sync 消费点）——子进程 git 太重；null 时调用方回退
+ * `readGitHead(root)`（真 git 命令，口径与生成 / LX-2 同源）。只读文件、零写、零副作用。
+ */
+export function peekGitHead(root: string): string | null {
+  try {
+    let dir = resolve(root)
+    let gitDir: string | null = null
+    for (let i = 0; i < 64; i++) {
+      const dot = join(dir, '.git')
+      if (existsSync(dot)) {
+        const st = statSync(dot)
+        if (st.isDirectory()) {
+          gitDir = dot
+          break
+        }
+        if (st.isFile()) {
+          // worktree / submodule：.git 是 `gitdir: <path>` 文本文件
+          const m = /^gitdir:\s*(.+)$/m.exec(readFileSync(dot, 'utf8'))
+          if (!m) return null
+          const p = m[1]!.trim()
+          gitDir = isAbsolute(p) ? p : resolve(dir, p)
+          break
+        }
+      }
+      const parent = dirname(dir)
+      if (parent === dir) break
+      dir = parent
+    }
+    if (!gitDir) return null
+    const headRaw = readFileSync(join(gitDir, 'HEAD'), 'utf8').trim()
+    if (/^[0-9a-f]{40}$/i.test(headRaw)) return headRaw.toLowerCase()
+    const rm = /^ref:\s*(.+)$/.exec(headRaw)
+    if (!rm) return null
+    const ref = rm[1]!.trim()
+    const loose = join(gitDir, ...ref.split('/'))
+    if (existsSync(loose)) {
+      const v = readFileSync(loose, 'utf8').trim()
+      return /^[0-9a-f]{40}$/i.test(v) ? v.toLowerCase() : null
+    }
+    const packed = join(gitDir, 'packed-refs')
+    if (existsSync(packed)) {
+      for (const line of readFileSync(packed, 'utf8').split('\n')) {
+        if (!line || line.startsWith('#') || line.startsWith('^')) continue
+        const [sha, name] = line.trim().split(/\s+/)
+        if (name === ref && sha && /^[0-9a-f]{40}$/i.test(sha)) return sha.toLowerCase()
+      }
+    }
+    return null
+  } catch {
+    return null
+  }
 }

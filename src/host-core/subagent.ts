@@ -108,6 +108,11 @@ export interface SubagentManagerDeps {
   makeChildModelFn: (o: ChildModelFnOpts) => HostModelFn
   /** 子会话索引登记（spawn 时落 title——列表面徽标/parent 列数据源） */
   registerChildSession: (sessionId: string, title: string) => void
+  /** LX-5（随批 B · Q-LX5 声明档）：knowledge_read 子面定义工厂（service 注入——实时读开关，开 = def / 关 = null；
+   *  缺省 = 未接线：knowledge 档 spawn fail-visible） */
+  knowledgeTool?: () => HostToolDef | null
+  /** LX-5：知识工具开关实时读（childAuthorize ⓪⁼ 直判——关 = DENIED fail-closed） */
+  knowledgeToolEnabled?: () => boolean
 }
 
 /** 子 Agent 用量（子链 usage 汇总——计量事实本体在子链 subagent/usage；此处只是汇合面上的快照） */
@@ -363,6 +368,11 @@ export class SubagentManager {
   spawn(task: string, id?: string, type?: string): { ok: true; subagentId: string; state: 'running'; note: string } {
     // 0.14.0（Z-3 / D-QD1-1）：类型声明档——缺省 readonly（现行为零变化）；未知 id fail-visible
     const spec = resolveSubagentType(type)
+    // LX-5（0.36.0 · Q-LX5 声明档）：knowledge 档依赖工作区 knowledgeToolEnabled 实时开关——工厂缺席 / 开关关
+    // 在「落任何链 / 建任何文件」之前 fail-visible（零副作用拒绝；禁静默降级成无知识工具子面，禁留孤儿声明）
+    if (spec.toolface.includes('knowledge_read') && !(this.deps.knowledgeTool?.() ?? null)) {
+      throw new Error('CAR-E-SUBAGENT-WHITELIST: 白名单条目未接线（knowledge_read）——子面工具定义缺失（或工作区知识工具开关未开）')
+    }
     const active = this.activeCount()
     if (active >= this.maxConcurrent) {
       throw new Error(`CAR-E-SUBAGENT-CONC: 并发子 Agent 超上限（${active} ≥ ${this.maxConcurrent}）——护栏 fail-visible，禁静默排队`)
@@ -435,6 +445,14 @@ export class SubagentManager {
         // B-3（D-VB3-1）：visual 判定档——受管证据读面（userData/browser-shots；父面不注册，
         // 禁自看图复判的 toolface 级 enforcement）
         specDefs.push(shotReadTool(this.deps.userDataDir))
+      } else if (name === 'knowledge_read') {
+        // LX-5（0.36.0 · Q-LX5 声明档）：knowledge 档——knowledge_read 受管知识只读面由 service 工厂按父会话
+        // workspaceId + 开关实时提供；工厂缺席 / 开关关（返回 null）= spawn fail-visible（禁静默降级成无工具子面）
+        const kt = this.deps.knowledgeTool?.() ?? null
+        if (!kt) {
+          throw new Error('CAR-E-SUBAGENT-WHITELIST: 白名单条目未接线（knowledge_read）——子面工具定义缺失（或工作区知识工具开关未开）')
+        }
+        specDefs.push(kt)
       } else {
         throw new Error(`CAR-E-SUBAGENT-WHITELIST: 白名单条目未接线（${name}）——子面工具定义缺失`)
       }
@@ -736,6 +754,22 @@ export class SubagentManager {
         )
         return true
       }
+      // ⓪⁼（LX-5 · 0.36.0 · Q-LX5 声明档）：knowledge_read——受管知识按需只读面（同主会话口径：实时读开关，
+      // 关 = DENIED fail-closed / 开 = APPROVED；无 path 轴不碰规则面；redact 在 run 内承担）。审计落子链。
+      if (call.tool === 'knowledge_read') {
+        if (!(this.deps.knowledgeToolEnabled?.() ?? false)) {
+          child.authz.decideByRule(
+            { authorizationId: `${child.sessionId}:ro-tool:${call.tool}:${call.id}`, actor: 'user', capability: 'fs-read', resource: 'knowledge_read（知识工具开关未开）' },
+            { decision: 'DENIED', reason: 'knowledge-tool:disabled（开关未开——fail-closed）' },
+          )
+          return false
+        }
+        child.authz.decideByRule(
+          { authorizationId: `${child.sessionId}:ro-tool:${call.tool}:${call.id}`, actor: 'user', capability: 'fs-read', resource: 'knowledge_read（受管知识按需读：仅当前工作区 wiki/manifest 在册页与 memory 条目，非文件路径面）' },
+          { decision: 'APPROVED', reason: 'readonly toolface auto-approve（knowledge_read——子代理声明档；用户已开启知识工具开关，id 白名单读取，redact 在 run 内承担）' },
+        )
+        return true
+      }
       const capability: AuthzRequest['capability'] = 'fs-read'
       const resource =
         typeof call.args['path'] === 'string'
@@ -872,7 +906,7 @@ export class SubagentManager {
         properties: {
           task: { type: 'string', description: '子 Agent 要完成的任务（自包含——子链独立上下文，看不到本会话历史）' },
           id: { type: 'string', description: '可选引用 id（join/kill 时定位；缺省自动生成）' },
-          type: { type: 'string', description: '可选类型声明档（0.14.0：readonly=只读扇出缺省档 / ptc=程序化工具调用持久 REPL；0.16.0：visual=视觉验收判定面〔shot_read 证据读面——判据写在 task、末条输出逐页 JSON verdict〕。未知类型 fail-visible）' },
+          type: { type: 'string', description: '可选类型声明档（0.14.0：readonly=只读扇出缺省档 / ptc=程序化工具调用持久 REPL；0.16.0：visual=视觉验收判定面〔shot_read 证据读面——判据写在 task、末条输出逐页 JSON verdict〕；0.36.0：knowledge=只读调研 + 按需知识读取档〔knowledge_read——依赖工作区知识工具开关，关时 fail-visible〕。未知类型 fail-visible）' },
         },
         required: ['task'],
       },

@@ -16,6 +16,14 @@ import { closeSync, mkdirSync, openSync, readFileSync, readSync, rmSync, statSyn
 import path from 'node:path'
 import { redact } from '@lqc123qwe/car-runtime'
 import type { HostToolDef } from './types.ts'
+import {
+  buildKnowledgeProvenanceHeader,
+  REPO_WIKI_PAGE_REF_CAP,
+  truncateHead,
+  trustTierOf,
+  type KnowledgeTrustInput,
+  type KnowledgeTrustTier,
+} from '../shared/repoWikiBackflow.ts'
 import type { FileAction, FileSecurityEngine } from './fileSecurity.ts'
 import type { BackupContext, BackupStore } from './backupStore.ts'
 import type { AskQuestion, AskQuestionOption } from '../shared/ipc-contract.ts'
@@ -481,6 +489,221 @@ export function fileviewerGetViewTool(userDataDir: string): HostToolDef {
       }
       if (typeof state['updatedAt'] === 'number') out['updatedAt'] = state['updatedAt']
       return out
+    },
+  }
+}
+
+// ── LX-5（随批 B）：knowledge_read——模型按需只读知识工具（非文件路径面） ──
+//    口径：只认 kind（'wiki' | 'memory'）+ 白名单 id，**不接受 path / dir / workspaceId 参数**（多余 args 一律忽略，
+//    绝不读任意磁盘）；工作区由宿主会话钉死（provider 闭包按 workspaceId + sessionId 装配）。run 内 redact() 承担脱敏；
+//    授权门 ⓪⁼ 直判且实时读 knowledgeToolEnabled 开关（关 = 拒绝）。预算保护 fail-visible（目录过大显式标 listTruncated）。
+
+/** 消费终止纪律句（description 与 id 命中返回文本尾同一行——单一常量同源） */
+export const KNOWLEDGE_READ_DISCIPLINE_NOTE =
+  '下一步：用上面给出的来源路径经 fs_read 回核当前代码（若列了未纳入 sources 的接口请自行搜索确认）；证据齐备即停止读取；未命中请向用户报告知识缺口，不要反复翻页或推断「没有影响」。'
+
+/** 目录清单序列化字符上限（超限 = 截断清单 + listTruncated/totalAvailable 显式标注——禁静默截断） */
+export const KNOWLEDGE_LIST_MAX_CHARS = 6000
+
+export interface KnowledgeWikiCatalogItem {
+  id: string
+  title: string
+  focus?: string
+  chars: number
+  trustTier: KnowledgeTrustTier
+  stalePageCount: number | null
+}
+
+export interface KnowledgeWikiPageData {
+  id: string
+  title: string
+  md: string
+  /** 页正文完整 sha256（与 repoWikiGet 的 pages[].sha256 同源同算） */
+  pageSha256: string
+  trust: KnowledgeTrustInput
+}
+
+export interface KnowledgeMemoryCatalogItem {
+  id: string
+  type?: string
+  description: string
+  tags: string[]
+  keywords: string[]
+}
+
+export interface KnowledgeMemoryEntryData {
+  id: string
+  text: string
+  type?: string
+  description?: string
+  tags: string[]
+  keywords: string[]
+  updatedAt: number
+}
+
+/**
+ * knowledge_read 数据面（service 闭包按 workspaceId + sessionId + memoryStore 装配——钉死当前工作区；
+ * wiki 与 @页面引用 / 00 总览同源〔loadWikiPageOf / knowledgeTrustOf / primeWikiStale〕；memory 与白盒记忆同源）。
+ */
+export interface KnowledgeReadProvider {
+  listWiki(): Promise<KnowledgeWikiCatalogItem[]>
+  readWiki(id: string): Promise<KnowledgeWikiPageData | null>
+  listMemory(): Promise<KnowledgeMemoryCatalogItem[]>
+  readMemory(id: string): Promise<KnowledgeMemoryEntryData | null>
+}
+
+/**
+ * 记忆索引行 description 口径（与内核 buildMemoryIndex 同口径：description 在位取之；缺席 fallback = 正文首行截断 ≤80 字符）。
+ */
+export function memoryEntryDescription(e: { description?: string; text: string }): string {
+  const d = typeof e.description === 'string' ? e.description.trim() : ''
+  if (d) return d
+  const first = (e.text.split('\n')[0] ?? '').trim()
+  return first.length > 80 ? first.slice(0, 80) : first
+}
+
+/** memory id 未命中候选（确定性零语义猜测：id 子串互含，或 tag/keyword（≥2 字符）与查询 id 子串互含——按传入序取前 5） */
+export function memoryIdCandidates(entries: ReadonlyArray<KnowledgeMemoryCatalogItem>, queryId: string): string[] {
+  const q = queryId.trim().toLowerCase()
+  if (!q) return []
+  const out: string[] = []
+  for (const e of entries) {
+    const id = e.id.toLowerCase()
+    let hit = id.includes(q) || (id.length >= 3 && q.includes(id))
+    if (!hit) {
+      for (const key of [...e.tags, ...e.keywords]) {
+        const k = key.trim().toLowerCase()
+        if (k.length < 2) continue
+        if (k.includes(q) || q.includes(k)) {
+          hit = true
+          break
+        }
+      }
+    }
+    if (hit) out.push(e.id)
+    if (out.length >= 5) break
+  }
+  return out
+}
+
+/** 目录清单预算保护：超限 → 前缀截断并显式 listTruncated / totalAvailable / hint（禁静默截断） */
+function boundedKnowledgeCatalog(full: { kind: 'wiki' | 'memory'; count: number; pages?: unknown[]; entries?: unknown[] }): Record<string, unknown> {
+  const key = full.kind === 'wiki' ? 'pages' : 'entries'
+  const items = (full[key] ?? []) as unknown[]
+  if (JSON.stringify(full).length <= KNOWLEDGE_LIST_MAX_CHARS) return full as unknown as Record<string, unknown>
+  const build = (n: number): Record<string, unknown> => ({
+    ...full,
+    [key]: items.slice(0, n),
+    listTruncated: true,
+    totalAvailable: items.length,
+    hint: '目录过大已截断（listTruncated）——用更具体的方向或直接给 id 查询',
+  })
+  let keep = items.length
+  while (keep > 0 && JSON.stringify(build(keep)).length > KNOWLEDGE_LIST_MAX_CHARS) keep--
+  return build(keep)
+}
+
+/**
+ * LX-5：knowledge_read——模型按需只读工作区知识（RepoWiki 文档页 / 工作区白盒记忆）。
+ * 行为契约：
+ *  - kind 非 'wiki' | 'memory' → 抛 CAR-E-DESKTOP 工具错误；
+ *  - id 缺省 = 紧凑目录清单（wiki：id/title/focus/chars/trustTier/stalePageCount；memory：id/type/description/tags/keywords）；
+ *  - id 命中 wiki = LX-4 同一 buildKnowledgeProvenanceHeader 状态头 + 正文（截断上限 REPO_WIKI_PAGE_REF_CAP）+ 尾注纪律行；
+ *  - 未命中 = 显式工具错误（fail-visible——memory 附最多 5 个确定性候选 id，不语义猜测、不静默）；
+ *  - 正文一律过内核 redact()（redactedCount>0 如实带出）。
+ */
+export function knowledgeReadTool(provider: KnowledgeReadProvider): HostToolDef {
+  return {
+    name: 'knowledge_read',
+    declaredSideEffect: 'readonly',
+    description:
+      '按需只读工作区知识（受管读面，非文件路径——工作区由宿主钉死，不接受 path/dir/workspaceId 参数）。' +
+      'kind=wiki 查 RepoWiki 仓库文档页（id 缺省返回紧凑目录清单，含每页信任级与滞后计数）；kind=memory 查工作区白盒记忆条目（id 缺省返回条目目录）。' +
+      '先看目录再按 id 取正文；正文已脱敏并带知识状态头（新鲜度/核验级）。' +
+      KNOWLEDGE_READ_DISCIPLINE_NOTE,
+    parameters: {
+      type: 'object',
+      properties: {
+        kind: { type: 'string', enum: ['wiki', 'memory'], description: 'wiki=仓库文档页；memory=工作区白盒记忆' },
+        id: { type: 'string', description: '可选：条目/页面 id。缺省时返回紧凑目录清单（先看目录再按 id 取正文）' },
+      },
+      required: ['kind'],
+    },
+    run: async (args) => {
+      // 只读 args['kind'] / args['id']——其余键（path / dir / workspaceId 等）一律忽略
+      const rawKind = args['kind']
+      if (rawKind !== 'wiki' && rawKind !== 'memory') {
+        throw new Error(`CAR-E-DESKTOP: knowledge_read kind 非法（${String(rawKind)}）——仅支持 wiki / memory`)
+      }
+      const kind: 'wiki' | 'memory' = rawKind
+      const rawId = args['id']
+      const id = typeof rawId === 'string' ? rawId.trim() : ''
+      if (!id) {
+        if (kind === 'wiki') {
+          const pages = await provider.listWiki()
+          return boundedKnowledgeCatalog({
+            kind: 'wiki',
+            count: pages.length,
+            pages: pages.map((p) => ({
+              id: p.id,
+              title: p.title,
+              ...(p.focus ? { focus: p.focus } : {}),
+              chars: p.chars,
+              trustTier: p.trustTier,
+              stalePageCount: p.stalePageCount,
+            })),
+          })
+        }
+        const entries = await provider.listMemory()
+        return boundedKnowledgeCatalog({
+          kind: 'memory',
+          count: entries.length,
+          entries: entries.map((e) => ({
+            id: e.id,
+            ...(e.type ? { type: e.type } : {}),
+            description: e.description,
+            tags: e.tags,
+            keywords: e.keywords,
+          })),
+        })
+      }
+      if (kind === 'wiki') {
+        const page = await provider.readWiki(id)
+        if (!page) throw new Error(`CAR-E-DESKTOP: knowledge_read 未命中——RepoWiki 页面不存在或未生成（${id}）`)
+        const body = truncateHead(page.md.trim(), REPO_WIKI_PAGE_REF_CAP)
+        const full = `${buildKnowledgeProvenanceHeader(page.trust)}\n\n${body.text}`
+        const red = redact(full)
+        return {
+          kind: 'wiki',
+          id: page.id,
+          title: page.title,
+          pageSha256: page.pageSha256,
+          trustTier: trustTierOf(page.trust),
+          text: `${red.redacted}\n\n${KNOWLEDGE_READ_DISCIPLINE_NOTE}`,
+          ...(body.truncated ? { truncated: true } : {}),
+          ...(red.redactedCount > 0 ? { redactedCount: red.redactedCount } : {}),
+        }
+      }
+      const entry = await provider.readMemory(id)
+      if (!entry) {
+        const all = await provider.listMemory()
+        const cands = memoryIdCandidates(all, id)
+        throw new Error(
+          `CAR-E-DESKTOP: knowledge_read 未命中——记忆条目不存在（${id}）${cands.length ? `；相近候选 id：${cands.join('、')}` : ''}`,
+        )
+      }
+      const red = redact(entry.text)
+      return {
+        kind: 'memory',
+        id: entry.id,
+        ...(entry.type ? { type: entry.type } : {}),
+        text: `${red.redacted}\n\n${KNOWLEDGE_READ_DISCIPLINE_NOTE}`,
+        tags: entry.tags,
+        keywords: entry.keywords,
+        updatedAt: entry.updatedAt,
+        trust: '用户白盒记忆',
+        ...(red.redactedCount > 0 ? { redactedCount: red.redactedCount } : {}),
+      }
     },
   }
 }

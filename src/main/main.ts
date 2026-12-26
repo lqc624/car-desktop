@@ -567,6 +567,8 @@ function registerIpc(): void {
   ipcMain.handle(IpcChannel.RepoWikiHistory, (_event, payload: unknown) => callHost(IpcChannel.RepoWikiHistory, payload))
   ipcMain.handle(IpcChannel.RepoWikiRevision, (_event, payload: unknown) => callHost(IpcChannel.RepoWikiRevision, payload))
   ipcMain.handle(IpcChannel.RepoWikiRollback, (_event, payload: unknown) => callHost(IpcChannel.RepoWikiRollback, payload))
+  // LX-4（随批 B）：人工回源核验（重读盘页 sha 对拍 → 链上 repo-wiki/verify 叙事 + manifest 页级 verified）
+  ipcMain.handle(IpcChannel.RepoWikiVerify, (_event, payload: unknown) => callHost(IpcChannel.RepoWikiVerify, payload))
   // —— T-DY：部署视图数据（main 侧 https 真拉取——appVersion 真值恒回，releases 失败单显） ——
   ipcMain.handle(IpcChannel.DeployInfo, async () => {
     try {

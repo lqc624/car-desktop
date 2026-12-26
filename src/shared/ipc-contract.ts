@@ -197,6 +197,8 @@ export const IpcChannel = {
   RepoWikiRevision: 'repoWiki:revision',
   /** LX-3：页回滚（先上链 rollback 补偿叙事 → 再 tmp+rename 原子写回；记录后被外部改动 = 拒绝覆盖） */
   RepoWikiRollback: 'repoWiki:rollback',
+  /** LX-4（随批 B）：人工回源核验（重读盘页算 sha 与 pageSha256 对拍 → 链上 repo-wiki/verify 叙事 + manifest 页级 verified） */
+  RepoWikiVerify: 'repoWiki:verify',
   // —— T-DY：部署视图数据面（main 侧能力——同 backup:open-dir 先例不入宿主 dispatch） ——
   /** 本机版本 + GitHub Releases 真拉取（拉取失败 releasesError 单显——禁假数据） */
   DeployInfo: 'deploy:info',
@@ -1088,6 +1090,19 @@ export interface RepoWikiPageDTO {
   focus?: string
   /** LX-1：来源清单（与 files 按 path 一一对应；稳定键 s1..sn 由宿主程序按路径排序赋号——非 LLM 产出） */
   sources?: WikiPageSourceRefDTO[]
+  /** LX-4：人工核验记录（manifest 页级可选键——sha 不符自动失效；链上 repo-wiki/verify 为权威源） */
+  verified?: RepoWikiPageVerifiedDTO
+  /** LX-4：repoWikiGet 派生键（当前盘页正文 sha256——UI 核验按钮入参；不落盘；页缺失 = 缺席） */
+  sha256?: string
+}
+
+/** LX-4：页级人工核验记录（绑定 pageSha256——页面任何改动致 sha 不等即自动回落「未人工核验」） */
+export interface RepoWikiPageVerifiedDTO {
+  pageSha256: string
+  /** 固化 ISO 时间（同一次核验的状态头文本恒定不变） */
+  at: string
+  /** 核验人标识（human:user——借 OKF human: 信任级前缀） */
+  by: string
 }
 
 /**
@@ -1109,6 +1124,8 @@ export interface RepoWikiSettingsDTO {
   version: number
   updatedAt: number
   backflowEnabled: boolean
+  /** LX-5：AI 按需只读知识工具开关（缺省关——与回流开关独立） */
+  knowledgeToolEnabled: boolean
 }
 
 /** T-DY：GitHub Releases 发布行（真拉取规范化——draft 不出表） */
@@ -1263,6 +1280,16 @@ export interface RepoWikiRollbackResultDTO {
   chars: number
   /** 回滚后 manifest 页标题 */
   title: string
+}
+
+/** LX-4：人工核验结果（链上 repo-wiki/verify 叙事 seq + 固化核验信息） */
+export interface RepoWikiVerifyResultDTO {
+  ok: true
+  pageId: string
+  pageSha256: string
+  by: string
+  at: string
+  seq: number
 }
 
 /** C2（RW-4）：导出结果（cancelled = 用户未选目录；失败 fail-visible 走错误通道） */
@@ -1642,6 +1669,8 @@ export interface IpcRequestMap {
   [IpcChannel.RepoWikiHistory]: { workspaceId: string; sessionId: string; pageId: string }
   [IpcChannel.RepoWikiRevision]: { workspaceId: string; sessionId: string; pageId: string; seq: number }
   [IpcChannel.RepoWikiRollback]: { workspaceId: string; sessionId: string; pageId: string; fromSeq: number }
+  /** LX-4（随批 B）：人工回源核验——pageSha256 = 调用方看到的内容 sha（TOCTOU 对拍） */
+  [IpcChannel.RepoWikiVerify]: { workspaceId: string; sessionId: string; pageId: string; pageSha256: string }
   [IpcChannel.DeployInfo]: undefined
   [IpcChannel.CapabilityList]: { workspaceId: string }
   [IpcChannel.CapabilityWrite]: { workspaceId: string; sessionId: string; entry: CapabilityEntryInput }
@@ -1650,7 +1679,7 @@ export interface IpcRequestMap {
   [IpcChannel.CapabilityRefAdd]: { workspaceId: string; sessionId: string; refId: string }
   [IpcChannel.CapabilityRefRemove]: { workspaceId: string; sessionId: string; refId: string }
   [IpcChannel.RepoWikiSettingsGet]: { workspaceId: string }
-  [IpcChannel.RepoWikiSettingsSet]: { workspaceId: string; backflowEnabled: boolean }
+  [IpcChannel.RepoWikiSettingsSet]: { workspaceId: string; backflowEnabled?: boolean; knowledgeToolEnabled?: boolean }
   [IpcChannel.WikiPageRefAdd]: { workspaceId: string; sessionId: string; pageId: string }
   [IpcChannel.WikiPageRefRemove]: { workspaceId: string; sessionId: string; pageId: string }
   [IpcChannel.CapabilityImportPick]: undefined
@@ -1807,6 +1836,8 @@ export interface CarBridge {
   repoWikiRevision(workspaceId: string, sessionId: string, pageId: string, seq: number): Promise<RepoWikiRevisionDTO>
   /** LX-3：回滚（先上链 rollback 叙事 → 再原子写回 + manifest 同步；盘页被外部改过 = 拒绝覆盖） */
   repoWikiRollback(workspaceId: string, sessionId: string, pageId: string, fromSeq: number): Promise<RepoWikiRollbackResultDTO>
+  /** LX-4（随批 B）：人工回源核验（pageSha256 与盘页实际 sha 不一致 = 拒绝并提示刷新重核） */
+  repoWikiVerify(workspaceId: string, sessionId: string, pageId: string, pageSha256: string): Promise<RepoWikiVerifyResultDTO>
   // —— C7（AD-2）：后台任务完成接回设置（自动唤醒缺省关 deny-by-default） ——
   bashWakeupGet(): Promise<BashWakeupSettingsDTO>
   bashWakeupSet(autoWakeup: boolean): Promise<BashWakeupSettingsDTO>
@@ -1827,8 +1858,8 @@ export interface CarBridge {
   // —— RW-2（v0.19 C1）：RepoWiki 知识回流开关 + @页面引用 ——
   /** 读回流开关（per-workspace；缺省关） */
   repoWikiSettingsGet(workspaceId: string): Promise<RepoWikiSettingsDTO>
-  /** 设回流开关（显式开关；改设置已开会话下一 turn 生效） */
-  repoWikiSettingsSet(workspaceId: string, backflowEnabled: boolean): Promise<RepoWikiSettingsDTO>
+  /** 设回流 / 知识工具开关（部分更新——未传键保留现值；显式开关；改设置已开会话下一 turn 生效） */
+  repoWikiSettingsSet(workspaceId: string, patch: { backflowEnabled?: boolean; knowledgeToolEnabled?: boolean }): Promise<RepoWikiSettingsDTO>
   /** 页面引用/撤销（显式引用形态——选中即落链，零自动召回） */
   wikiPageRefAdd(workspaceId: string, sessionId: string, pageId: string): Promise<void>
   wikiPageRefRemove(workspaceId: string, sessionId: string, pageId: string): Promise<void>

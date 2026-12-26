@@ -27,6 +27,7 @@ import {
   type RepoWikiManifestDTO,
   type RepoWikiRevisionDTO,
   type RepoWikiRollbackResultDTO,
+  type RepoWikiVerifyResultDTO,
   type SessionInfo,
   type SessionEventDTO,
   type SessionOpenResult,
@@ -56,7 +57,7 @@ import {
   type WikiCorpusFile,
   type WikiOutlinePage,
 } from './repoWiki.ts'
-import { computeWikiStale } from './repoWikiChangeMap.ts'
+import { computeWikiStale, peekGitHead, type StaleComputeResult } from './repoWikiChangeMap.ts'
 import {
   buildReviseEvent,
   historyRowsOf,
@@ -108,7 +109,7 @@ import { runDoctor, summarizeRecentFailures, summarizeRecentSettlements, summari
 import { collectChainDiskReconAcross } from './reconciliation.ts'
 import type { SettlementLite } from '../shared/settlement-rows.ts'
 import { createChatModelFn, loadHostRuntime, type HostRuntime } from './model.ts'
-import { builtinTools, fsReadTool } from './tools.ts'
+import { builtinTools, fsReadTool, knowledgeReadTool, memoryEntryDescription, type KnowledgeReadProvider, type KnowledgeWikiCatalogItem } from './tools.ts'
 import { createFileSecurityEngine, type FileSecurityEngine } from './fileSecurity.ts'
 import { createFileSecurityStore } from './fileSecurityStore.ts'
 import { createCommandSecurityEngine, type CommandSecurityEngine } from './commandSecurity.ts'
@@ -118,7 +119,7 @@ import { createContinuationStore } from './continuation-run.ts'
 import { createPersonalizationStore } from './personalizationStore.ts'
 import { createUserProfileStore } from './userProfileStore.ts'
 import { buildDisciplineText } from '../shared/userProfile.ts'
-import { buildOverviewInjectionText, type RepoWikiBackflowState } from '../shared/repoWikiBackflow.ts'
+import { buildOverviewInjectionText, REPO_WIKI_OVERVIEW_BUDGET, trustTierOf, type KnowledgeTrustInput, type RepoWikiBackflowState, type WikiPageContent } from '../shared/repoWikiBackflow.ts'
 import { checkReasoningLevel, reasoningLimitsOf, type ReasoningLimitsDTO } from '../shared/reasoning-limits.ts'
 import { createRepoWikiSettingsStore, type RepoWikiSettingsStore } from './repoWikiSettingsStore.ts'
 import { createBackupStore } from './backupStore.ts'
@@ -891,8 +892,139 @@ export function createHostService(opts: HostServiceOptions): HostService {
     return s
   }
 
+  // ── LX-4（随批 B · Q-LX4「直接生效不加子开关」）：注入面新鲜度/信任级状态头 + 人工回源核验 ──
+  //    状态头三行纯函数在 shared/repoWikiBackflow.ts（零 I/O 零墙钟）；本层产出 KnowledgeTrustInput。
+  //    新鲜度 = computeWikiStale（LX-2 真实变更映射）的只读快照缓存：prepareTurn 为同步消费点，进入 sync 消费前
+  //    由调用方 await primeWikiStale；缓存键 = 确定性指纹（禁 timer / 禁墙钟过期——同状态两次装配逐字节相等）。
+
+  const wikiStaleSnapshots = new Map<string, { fp: string; currentGitHead: string | null; result: StaleComputeResult }>()
+
+  /** 状态头缓存指纹：manifest 原文 + HEAD + 基线 stats（size:mtimeMs）+ scanWorkspace 清单（工作树改动也令缓存失效） */
+  function wikiStaleFingerprint(manifest: RepoWikiManifestDTO, root: string): { fp: string; head: string | null } {
+    const manifestRaw = JSON.stringify(manifest)
+    const head = peekGitHead(root) ?? readGitHead(root)
+    const statsParts: string[] = []
+    const files = manifest.baseline?.files ?? {}
+    for (const rel of Object.keys(files).sort()) {
+      try {
+        const st = statSync(join(root, rel))
+        statsParts.push(`${rel}:${st.size}:${st.mtimeMs}`)
+      } catch {
+        statsParts.push(`${rel}:-`)
+      }
+    }
+    const scanPart = scanWorkspace(root).files.join('|')
+    const fp = sha256Text(manifestRaw + '\0' + (head ?? '∅') + '\0' + statsParts.join('\0') + '\0' + scanPart)
+    return { fp, head }
+  }
+
+  /**
+   * 新鲜度快照预热（TurnSend / WikiPageRefAdd / repoWikiGet 共用）：与 UI 共用一份只读快照；
+   * 无 manifest 或无 baseline → null（旧 manifest 不报滞后——状态头走「未知」分支）；指纹命中直接复用缓存。
+   */
+  async function primeWikiStale(workspaceId: string): Promise<StaleComputeResult | null> {
+    const manifest = repoWikiGetRaw(workspaceId)
+    if (!manifest?.baseline) return null
+    let root: string
+    try {
+      root = registry.pathOf(workspaceId)
+    } catch {
+      return null
+    }
+    let fpInfo: { fp: string; head: string | null }
+    try {
+      fpInfo = wikiStaleFingerprint(manifest, root)
+    } catch {
+      return null
+    }
+    const cached = wikiStaleSnapshots.get(workspaceId)
+    if (cached && cached.fp === fpInfo.fp) return cached.result
+    const readTool = fsReadTool(root, fileSecurity)
+    const result = await computeWikiStale({
+      root,
+      manifest: { baseline: manifest.baseline, pages: manifest.pages },
+      currentGitHead: fpInfo.head,
+      readContent: async (rel) => {
+        try {
+          return ((await readTool.run({ path: rel })) as { content: string }).content
+        } catch {
+          return null // 二进制 / 被规则拒绝 / 越界 = 读不了——保留候选判定（保守报变）
+        }
+      },
+    })
+    wikiStaleSnapshots.set(workspaceId, { fp: fpInfo.fp, currentGitHead: fpInfo.head, result })
+    return result
+  }
+
+  /** 当前页正文 sha256 对应的有效核验记录：会话链 repo-wiki/verify（权威源，取最后一条）→ manifest 页级 verified（缓存镜像） */
+  function verifiedOfPage(
+    workspaceId: string,
+    sessionId: string,
+    pageId: string,
+    pageSha256Full: string,
+    manifest: RepoWikiManifestDTO | null,
+  ): { by: string; at: string } | undefined {
+    let found: { by: string; at: string } | undefined
+    if (sessionId) {
+      let events: readonly SessionEventDTO[] = []
+      try {
+        events = chainEventsOf(workspaceId, sessionId).events
+      } catch {
+        events = []
+      }
+      for (const e of events) {
+        if (e.kind !== 'system') continue
+        const p = e.payload as unknown
+        if (p == null || typeof p !== 'object') continue
+        const o = p as Record<string, unknown>
+        if (o['type'] !== 'repo-wiki/verify' || o['pageId'] !== pageId || o['pageSha256'] !== pageSha256Full) continue
+        if (typeof o['verifiedBy'] !== 'string' || typeof o['verifiedAt'] !== 'string') continue
+        found = { by: o['verifiedBy'], at: o['verifiedAt'] }
+      }
+    }
+    if (found) return found
+    const pageMeta = manifest?.pages.find((pg) => pg.id === pageId)
+    if (pageMeta?.verified && pageMeta.verified.pageSha256 === pageSha256Full) {
+      return { by: pageMeta.verified.by, at: pageMeta.verified.at }
+    }
+    return undefined
+  }
+
+  /** LX-4：状态头输入（确定性——全部离散稳定值；pageRev = 页正文 sha256 前 8 位；sha 不符核验自动失效） */
+  function knowledgeTrustOf(
+    workspaceId: string,
+    sessionId: string,
+    pageId: string,
+    md: string,
+    manifestGiven?: RepoWikiManifestDTO | null,
+  ): KnowledgeTrustInput {
+    const manifest = manifestGiven === undefined ? repoWikiGetRaw(workspaceId) : manifestGiven
+    const shaFull = sha256Text(md)
+    const baseline = manifest?.baseline
+    const pageMeta = manifest?.pages.find((pg) => pg.id === pageId)
+    const snap = wikiStaleSnapshots.get(workspaceId)
+    let stalePageCount: number | null = null
+    // 有 baseline + 页带 files（LX-1 血缘）+ 快照在位 → 精确页级计数；否则 null（未定位到页级）
+    if (baseline && Array.isArray(pageMeta?.files) && snap) {
+      const hit = snap.result.detail.affectedPages.find((x) => x.id === pageId)
+      stalePageCount = hit ? hit.changedSources.length + hit.deletedSources.length : 0
+    }
+    const repoHeadMoved = baseline?.gitHead != null && snap?.currentGitHead != null && snap.currentGitHead !== baseline.gitHead
+    const verified = verifiedOfPage(workspaceId, sessionId, pageId, shaFull, manifest)
+    const baselineLabel = baseline ? (baseline.gitHead ? baseline.gitHead.slice(0, 8) : '非git基线') : undefined
+    return {
+      pageId,
+      pageRev: shaFull.slice(0, 8),
+      ...(baselineLabel !== undefined ? { baselineLabel } : {}),
+      ...(baseline?.gitHead ? { baselineGitHead: baseline.gitHead } : {}),
+      stalePageCount,
+      repoHeadMoved,
+      ...(verified ? { verified } : {}),
+    }
+  }
+
   /** 总览注入态（provider——session-handle sendTurn 每轮对账消费）：开关关 / 页缺失 = null 零注入 */
-  function repoWikiBackflowStateOf(workspaceId: string): RepoWikiBackflowState | null {
+  function repoWikiBackflowStateOf(workspaceId: string, sessionId: string): RepoWikiBackflowState | null {
     if (!repoWikiSettingsStoreOf(workspaceId).get().backflowEnabled) return null
     const overview = join(repoWikiDir(workspaceId), 'pages', '00.md')
     if (!existsSync(overview)) return null
@@ -903,7 +1035,9 @@ export function createHostService(opts: HostServiceOptions): HostService {
       return null // 读失败 = 零注入（fail-visible 于生成面；注入面禁半截态）
     }
     if (!md.trim()) return null
-    const built = buildOverviewInjectionText(md)
+    // LX-4：状态头只在已决定注入的页上附加（trust 在场 → 头插标题后、正文前；正文截断口径不变）
+    const trust = knowledgeTrustOf(workspaceId, sessionId, '00', md)
+    const built = buildOverviewInjectionText(md, REPO_WIKI_OVERVIEW_BUDGET, trust)
     const text = built.text
     return {
       wsId: workspaceId,
@@ -912,11 +1046,12 @@ export function createHostService(opts: HostServiceOptions): HostService {
       pageSha256: createHash('sha256').update(text, 'utf8').digest('hex'),
       bytes: Buffer.byteLength(text, 'utf8'),
       truncated: built.truncated,
+      trust,
     }
   }
 
-  /** 页面读取面（@页面引用 add 校验 + 每轮 inject 装配数据源）：页缺失/非法 id = null */
-  function loadWikiPageOf(workspaceId: string): (pageId: string) => { pageId: string; title: string; md: string } | null {
+  /** 页面读取面（@页面引用 add 校验 + 每轮 inject 装配数据源 + knowledge_read 同源）：页缺失/非法 id = null */
+  function loadWikiPageOf(workspaceId: string, sessionId: string): (pageId: string) => WikiPageContent | null {
     return (pageId) => {
       // LX-1：页 id 读取面与大纲 SAFE_ID_RE 对齐（原窄正则 /^\d{2}$/ 会把大纲已接受的合法 id 判成「页面不存在」）；
       // 路径拼接只用通过安全面且在 manifest 在册的 id——「能进 manifest 的页」≡「能被 @引用 / 读取的页」
@@ -932,7 +1067,8 @@ export function createHostService(opts: HostServiceOptions): HostService {
       } catch {
         return null
       }
-      return { pageId, title: meta.title || `RepoWiki 页面 ${pageId}`, md }
+      // LX-4：页面引用装配同带状态头输入（与 00 总览同一 knowledgeTrustOf 口径）
+      return { pageId, title: meta.title || `RepoWiki 页面 ${pageId}`, md, trust: knowledgeTrustOf(workspaceId, sessionId, pageId, md, manifest) }
     }
   }
 
@@ -951,29 +1087,13 @@ export function createHostService(opts: HostServiceOptions): HostService {
     const m = repoWikiGetRaw(workspaceId)
     if (!m) return null
     const dir = repoWikiDir(workspaceId)
-    // C1（RW-5）+ LX-2：滞后对比读取时现算（不落盘不落链——确定性零 LLM；旧 manifest 无 baseline = 不带键）。
-    // LX-2 起由真实变更映射产出：git 提交间 diff + 未提交修改 + 新增文件 + sha256 两阶段对拍（内容确认走 fs_read
-    // 同管线——脱敏与生成时取指纹的口径同源）；git 不可用 / 超时 / 基线提交不可达一律回退 stats 估算口径并显式标注。
-    let stale: RepoWikiManifestDTO['stale']
-    let staleDetail: RepoWikiManifestDTO['staleDetail']
-    if (m.baseline) {
-      const root = registry.pathOf(workspaceId)
-      const readTool = fsReadTool(root, fileSecurity)
-      const report = await computeWikiStale({
-        root,
-        manifest: { baseline: m.baseline, pages: m.pages },
-        currentGitHead: readGitHead(root),
-        readContent: async (rel) => {
-          try {
-            return ((await readTool.run({ path: rel })) as { content: string }).content
-          } catch {
-            return null // 二进制 / 被规则拒绝 / 越界 = 读不了——保留候选判定（保守报变）
-          }
-        },
-      })
-      stale = report.stale
-      staleDetail = report.detail
-    }
+    // C1（RW-5）+ LX-2 + LX-4：滞后对比读取时现算并与状态头共用同一只读快照缓存（不落盘不落链——确定性零 LLM；
+    // 旧 manifest 无 baseline = 不带键）。LX-2 起由真实变更映射产出：git 提交间 diff + 未提交修改 + 新增文件 +
+    // sha256 两阶段对拍（内容确认走 fs_read 同管线——脱敏与生成时取指纹的口径同源）；git 不可用 / 超时 /
+    // 基线提交不可达一律回退 stats 估算口径并显式标注。
+    const report = m.baseline ? await primeWikiStale(workspaceId) : null
+    const stale = report?.stale
+    const staleDetail = report?.detail
     // 页面正文随取（≤6 页全量可承受——渲染层双栏直用，免二次 IPC）
     return {
       ...m,
@@ -981,7 +1101,10 @@ export function createHostService(opts: HostServiceOptions): HostService {
       ...(staleDetail ? { staleDetail } : {}),
       pages: m.pages.map((p) => {
         const pf = join(dir, 'pages', p.id + '.md')
-        return { ...p, ...(existsSync(pf) ? { md: readFileSync(pf, 'utf8') } : {}) }
+        if (!existsSync(pf)) return { ...p }
+        const md = readFileSync(pf, 'utf8')
+        // LX-4：sha256 = 当前盘页正文 sha256（UI「标记已核验」按钮入参；派生键不落盘）
+        return { ...p, md, sha256: sha256Text(md) }
       }),
     }
   }
@@ -1152,6 +1275,40 @@ export function createHostService(opts: HostServiceOptions): HostService {
     const entry = pageEntryAfterRollback(current, target, plan.target.beforePage)
     writeWikiManifestAtomic(dir, { ...manifest, pages: manifest.pages.map((x) => (x.id === pageId ? entry : x)) })
     return { ok: true, pageId, fromSeq, seq: ev.seq, chars: target.length, title: entry.title }
+  }
+
+  /**
+   * LX-4：人工回源核验（用户对照代码核验后「标记已核验」——OKF verified/human: 信任级的 CAR 实现）。
+   * TOCTOU 防护：重读盘页算 sha，必须与调用方看到的 pageSha256 一致，不一致拒绝且**不落链**。
+   * 通过后：链上追加对象叙事 repo-wiki/verify（权威源；对象 payload 不进模型）+ manifest 页级 verified（缓存镜像）。
+   * 生效条件写死：verified.pageSha256 === 当前页正文实际 sha256 才判 human-reviewed——页文任何改动即自动回落，无需清理。
+   */
+  function repoWikiVerify(workspaceId: string, sessionId: string, pageId: string, pageSha256: string): RepoWikiVerifyResultDTO {
+    const handle = requireAliveHandle(workspaceId, sessionId)
+    if (!SAFE_ID_RE.test(pageId)) throw new Error('CAR-E-DESKTOP: RepoWiki 页面 id 非法（仅允许字母数字与 . _ -）')
+    if (!/^[0-9a-fA-F]{64}$/.test(pageSha256)) throw new Error('CAR-E-DESKTOP: pageSha256 非法（须为 64 位十六进制 sha256）')
+    const dir = repoWikiDir(workspaceId)
+    const curMd = readWikiPageText(dir, pageId)
+    if (curMd == null) throw new Error(`CAR-E-DESKTOP: RepoWiki 页面不存在或未生成（${pageId}）——无法核验`)
+    const curSha = sha256Text(curMd)
+    if (curSha !== pageSha256.toLowerCase()) {
+      throw new Error(
+        `CAR-E-DESKTOP: 页面已变化，请刷新后重核（当前 ${curSha.slice(0, 8)} ≠ 提交 ${pageSha256.slice(0, 8)}）——拒绝为旧版背书`,
+      )
+    }
+    const by = 'human:user'
+    const at = new Date().toISOString()
+    // 权威源：链上对象叙事（payload.type = repo-wiki/verify；模型不可见）
+    const ev = handle.log.append('runtime', 'system', 'session', { type: 'repo-wiki/verify', pageId, pageSha256: curSha, verifiedBy: by, verifiedAt: at })
+    const manifest = repoWikiGetRaw(workspaceId)
+    const pageMeta = manifest?.pages.find((x) => x.id === pageId)
+    if (manifest && pageMeta) {
+      writeWikiManifestAtomic(dir, {
+        ...manifest,
+        pages: manifest.pages.map((x) => (x.id === pageId ? { ...x, verified: { pageSha256: curSha, at, by } } : x)),
+      })
+    }
+    return { ok: true, pageId, pageSha256: curSha, by, at, seq: ev.seq }
   }
 
   // ── C2（RW-4 · Q-R4）：导出（main 侧目录对话框选定 dir 后转发；渲染层载荷不含 dir） ──
@@ -1342,9 +1499,19 @@ export function createHostService(opts: HostServiceOptions): HostService {
         model: alive()?.sessionModel ?? '',
         durationMs: Date.now() - t0,
         // LX-1：页级来源血缘随 manifest 持久化（files / focus = 大纲过滤后原值；sources = 程序赋号 s1..sn + 生成时语料指纹）
+        // LX-4：人工核验记录跨重生成保留（verified 绑定 pageSha256——新正文 sha 不符自动失效；sha 相同则核验态自然延续）
         pages: pages.map((p) => {
           const files = outlineOf.get(p.id)?.files ?? []
-          return { id: p.id, title: p.title, chars: p.chars, files: [...files], focus: outlineOf.get(p.id)?.focus ?? '', sources: buildPageSources(files, sha256Of) }
+          const prevVerified = prevPages.find((x) => x.id === p.id)?.verified
+          return {
+            id: p.id,
+            title: p.title,
+            chars: p.chars,
+            files: [...files],
+            focus: outlineOf.get(p.id)?.focus ?? '',
+            sources: buildPageSources(files, sha256Of),
+            ...(prevVerified ? { verified: { pageSha256: prevVerified.pageSha256, at: prevVerified.at, by: prevVerified.by } } : {}),
+          }
         }),
         ...(usageSeen ? { usage: { ...usageTotal } } : {}),
         // C1（RW-5）：生成基线随 manifest 记（语料 stats + gitHead——滞后对比源）。
@@ -1356,6 +1523,8 @@ export function createHostService(opts: HostServiceOptions): HostService {
         ),
       }
       writeWikiManifestAtomic(dir, manifest)
+      // LX-4：新 manifest 落盘后指纹自然变化 → 预热下一轮状态头（失败不阻断生成结果——下一轮消费点会再 prime）
+      await primeWikiStale(workspaceId).catch(() => null)
       const h = alive()
       if (h) {
         h.appendNarrative('repo-wiki/done', {
@@ -1384,6 +1553,75 @@ export function createHostService(opts: HostServiceOptions): HostService {
     } finally {
       repoWikiInFlight.delete(workspaceId)
       repoWikiCancel.delete(workspaceId)
+    }
+  }
+
+  /**
+   * LX-5（随批 B · Q-LX5 主会话 + 子代理声明档）：knowledge_read 数据面 provider——按 workspaceId + sessionId 钉死
+   * （无 workspaceId/path 入参面）；wiki 面与 @页面引用 / 00 总览同源（repoWikiGetRaw + loadWikiPageOf +
+   * knowledgeTrustOf），memory 面与白盒记忆同源（getMemoryStore）。
+   */
+  function knowledgeReadProviderFor(workspaceId: string, sessionId: string): KnowledgeReadProvider {
+    const root = registry.pathOf(workspaceId)
+    return {
+      async listWiki() {
+        const m = repoWikiGetRaw(workspaceId)
+        if (!m) return []
+        const dir = repoWikiDir(workspaceId)
+        const out: KnowledgeWikiCatalogItem[] = []
+        for (const p of m.pages) {
+          // 盘页缺失 = 不进目录（与被 @引用时「引用页面不可得」同口径）
+          const md = readWikiPageText(dir, p.id)
+          if (md == null) continue
+          const trust = knowledgeTrustOf(workspaceId, sessionId, p.id, md, m)
+          out.push({
+            id: p.id,
+            title: p.title,
+            ...(p.focus ? { focus: p.focus } : {}),
+            chars: p.chars,
+            trustTier: trustTierOf(trust),
+            stalePageCount: trust.stalePageCount,
+          })
+        }
+        return out
+      },
+      async readWiki(id) {
+        const page = loadWikiPageOf(workspaceId, sessionId)(id)
+        if (!page) return null
+        const trust = page.trust ?? knowledgeTrustOf(workspaceId, sessionId, page.pageId, page.md)
+        return { id: page.pageId, title: page.title, md: page.md, pageSha256: sha256Text(page.md), trust }
+      },
+      async listMemory() {
+        return getMemoryStore(root).list().map((e) => ({
+          id: e.id,
+          ...(e.type ? { type: e.type } : {}),
+          description: memoryEntryDescription(e),
+          tags: Array.isArray(e.tags) ? [...e.tags] : [],
+          keywords: Array.isArray(e.keywords) ? [...e.keywords] : [],
+        }))
+      },
+      async readMemory(id) {
+        const e = getMemoryStore(root).get(id)
+        if (!e) return null
+        return {
+          id: e.id,
+          text: e.text,
+          ...(e.type ? { type: e.type } : {}),
+          ...(e.description !== undefined ? { description: e.description } : {}),
+          tags: Array.isArray(e.tags) ? [...e.tags] : [],
+          keywords: Array.isArray(e.keywords) ? [...e.keywords] : [],
+          updatedAt: e.updatedAt,
+        }
+      },
+    }
+  }
+
+  /** LX-5：按 knowledgeToolEnabled 实时挂 / 摘句柄的 knowledge_read（设置变更即时生效——6 触点之 service 联动） */
+  function attachKnowledgeToolFor(workspaceId: string, handle: SessionHandle): void {
+    if (repoWikiSettingsStoreOf(workspaceId).get().knowledgeToolEnabled) {
+      handle.syncKnowledgeTool(knowledgeReadTool(knowledgeReadProviderFor(workspaceId, handle.sessionId)))
+    } else {
+      handle.syncKnowledgeTool(null)
     }
   }
 
@@ -1441,10 +1679,12 @@ export function createHostService(opts: HostServiceOptions): HostService {
       personalization: () => personalizationStore.state(),
       // WB-2：用户级画像面（创建时快照——store.state 闭包即时读；显式开关出厂关）
       userProfile: () => userProfileStore.state(),
-      // RW-2（v0.19 C1）：RepoWiki 知识回流面（开关缺省关 = null 零注入；开启 = 00 总览页定长注入态）
-      repoWikiBackflow: () => repoWikiBackflowStateOf(workspaceId),
-      // RW-2：RepoWiki 页面读取面（@页面引用 add 校验 + 每轮 inject 装配数据源）
-      loadWikiPage: loadWikiPageOf(workspaceId),
+      // RW-2（v0.19 C1）+ LX-4：RepoWiki 知识回流面（开关缺省关 = null 零注入；开启 = 00 总览页定长注入态 + 状态头）
+      repoWikiBackflow: () => repoWikiBackflowStateOf(workspaceId, sessionId),
+      // RW-2 + LX-4：RepoWiki 页面读取面（@页面引用 add 校验 + 每轮 inject 装配数据源；带状态头输入）
+      loadWikiPage: loadWikiPageOf(workspaceId, sessionId),
+      // LX-5（随批 B）：AI 按需只读知识工具开关（实时读 store——关 = knowledge_read 不入工具面 / 授权门拒绝）
+      knowledgeToolEnabled: () => repoWikiSettingsStoreOf(workspaceId).get().knowledgeToolEnabled,
     }
   }
 
@@ -1681,6 +1921,13 @@ export function createHostService(opts: HostServiceOptions): HostService {
           }),
         // 0.23.0（S-02）：子链人审被 kill/abortAll 取消后同步终结注册表条目（迟到响应 alreadySettled）
         cancelAuthzWaiter: (requestId) => cancelAuthzWaiter(requestId),
+        // LX-5（0.36.0 · Q-LX5 声明档）：子代理 knowledge 档的 knowledge_read 定义——钉死父会话 workspaceId + 父会话链
+        // （核验记录查询源）；实时读开关（关 = null → spawn fail-visible）
+        knowledgeTool: () =>
+          repoWikiSettingsStoreOf(workspaceId).get().knowledgeToolEnabled
+            ? knowledgeReadTool(knowledgeReadProviderFor(workspaceId, handle.sessionId))
+            : null,
+        knowledgeToolEnabled: () => repoWikiSettingsStoreOf(workspaceId).get().knowledgeToolEnabled,
         makeChildModelFn,
         registerChildSession: (sessionId, title) => {
           const idx = readSessionIndex(root)
@@ -1786,6 +2033,7 @@ export function createHostService(opts: HostServiceOptions): HostService {
     attachSubagentsFor(workspaceId, root, handle, runtime)
     attachBashTasksFor(root, handle)
     attachBrowserFor(handle)
+    attachKnowledgeToolFor(workspaceId, handle) // LX-5：知识工具开关开启时挂 knowledge_read（关 = 零变化）
     handles.set(key(workspaceId, sessionId), handle)
     return handle
   }
@@ -1987,6 +2235,7 @@ export function createHostService(opts: HostServiceOptions): HostService {
         attachSubagentsFor(workspaceId, root, handle, runtime)
     attachBashTasksFor(root, handle)
     attachBrowserFor(handle)
+        attachKnowledgeToolFor(workspaceId, handle) // LX-5：知识工具开关开启时挂 knowledge_read（关 = 零变化）
         handles.set(key(workspaceId, sessionId), handle)
         const idx = readSessionIndex(root)
         idx.sessions[sessionId] = idx.sessions[sessionId] ?? {}
@@ -2172,6 +2421,11 @@ export function createHostService(opts: HostServiceOptions): HostService {
         }
         // 批 C（S-06）：回包自带权威快照（普通回合 = beginActiveTurn 之后；引导 = 入队之后）——
         // 渲染层忙态 / 队列的唯一写权是运行时快照，回包与推送不保序故两路同走新者胜
+        // LX-4：进入句柄 sync 装配（prepareTurn → repoWikiBackflow / loadWikiPage）前预热页级新鲜度快照。
+        // 仅当状态头（回流）或知识工具（knowledge_read 读页头）至少一项开启时 await——两关全关零 await，
+        // 保持 turn:send 空闲路径的同步前缀（回合收口与快速连发的入队顺序不被微任务延迟翻转——ZS-1d 实测踩坑）。
+        const rwSet = repoWikiSettingsStoreOf(workspaceId).get()
+        if (rwSet.backflowEnabled || rwSet.knowledgeToolEnabled) await primeWikiStale(workspaceId)
         const sent = handle.sendTurn(text, {
           memoryInject: p.memoryInject === true,
           ...(retryOf !== undefined ? { retryOf: retryOf as { turnId: string; seq: number } } : {}),
@@ -2495,6 +2749,14 @@ export function createHostService(opts: HostServiceOptions): HostService {
           requireString(p.pageId, 'pageId'),
           p.fromSeq,
         )
+      // ── LX-4（随批 B）：人工回源核验（TOCTOU 对拍 sha → 链上 repo-wiki/verify 对象叙事 + manifest 页级 verified） ──
+      case IpcChannel.RepoWikiVerify:
+        return repoWikiVerify(
+          requireString(p.workspaceId, 'workspaceId'),
+          requireString(p.sessionId, 'sessionId'),
+          requireString(p.pageId, 'pageId'),
+          requireString(p.pageSha256, 'pageSha256'),
+        )
       // ── T-24（D2-S1 / PRD §2）：能力库条目面（CRUD 落链承载 = 活跃会话——memory CRUD 同款链同源） ──
       case IpcChannel.CapabilityList:
         return listCapabilities(registry.pathOf(requireString(p.workspaceId, 'workspaceId')))
@@ -2533,10 +2795,26 @@ export function createHostService(opts: HostServiceOptions): HostService {
         const wid = requireString(p.workspaceId, 'workspaceId')
         return { workspaceId: wid, ...repoWikiSettingsStoreOf(wid).get() }
       }
-      case IpcChannel.RepoWikiSettingsSet:
-        return repoWikiSettingsStoreOf(requireString(p.workspaceId, 'workspaceId')).set({ backflowEnabled: p['backflowEnabled'] === true })
+      case IpcChannel.RepoWikiSettingsSet: {
+        const wid = requireString(p.workspaceId, 'workspaceId')
+        // LX-5：部分更新——仅显式 boolean 键进 patch（未传键保留 current，禁把未传键写成 false）；两键皆非 boolean = 校验错
+        const patch: { backflowEnabled?: boolean; knowledgeToolEnabled?: boolean } = {}
+        if (typeof p['backflowEnabled'] === 'boolean') patch.backflowEnabled = p['backflowEnabled']
+        if (typeof p['knowledgeToolEnabled'] === 'boolean') patch.knowledgeToolEnabled = p['knowledgeToolEnabled']
+        if (patch.backflowEnabled === undefined && patch.knowledgeToolEnabled === undefined) {
+          throw new Error('CAR-E-DESKTOP: repoWikiSettings:set 缺少可更新开关（backflowEnabled / knowledgeToolEnabled 须为 boolean）')
+        }
+        const next = repoWikiSettingsStoreOf(wid).set(patch)
+        // LX-5：知识工具开关即时生效——同工作区全部存活句柄同步工具面（开 = 挂 knowledge_read；关 = 摘除）
+        for (const h of handles.values()) {
+          if (h.workspaceId === wid) attachKnowledgeToolFor(wid, h)
+        }
+        return { workspaceId: wid, ...next }
+      }
       case IpcChannel.WikiPageRefAdd: {
         const handle = requireAliveHandle(requireString(p.workspaceId, 'workspaceId'), requireString(p.sessionId, 'sessionId'))
+        // LX-4：add 落链前预热快照（随后的 add 校验 / 下一 turn 引用注入带状态头）
+        await primeWikiStale(handle.workspaceId)
         handle.wikiPageRefAdd(requireString(p.pageId, 'pageId'))
         return { ok: true }
       }

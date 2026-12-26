@@ -232,14 +232,17 @@ test('zb57-3 存量 manifest（无 files / focus / sources、无 baseline）：r
   svc.onPush((m) => pushes.push(m))
   try {
     const m = (await svc.dispatch('repoWiki:get', { workspaceId: ws.id })) as RepoWikiManifestDTO
+    // 随批 B（0.36.0 · LX-4）：页条目新增只读派生键 sha256（供 repoWiki:verify 绑定当前页修订）——
+    // 仍不补写 files / focus / sources（LX-1 零漂移口径只针对血缘键与 manifest 落盘）。
     assert.deepEqual(
       m.pages.map((p) => Object.keys(p).sort()),
       [
-        ['chars', 'id', 'md', 'title'],
-        ['chars', 'id', 'md', 'title'],
+        ['chars', 'id', 'md', 'sha256', 'title'],
+        ['chars', 'id', 'md', 'sha256', 'title'],
       ],
-      '存量页条目键集不变（不被自动补写 files / focus / sources）',
+      '存量页条目键集 = 既有键 + 派生 sha256（不被自动补写 files / focus / sources）',
     )
+    assert.equal(m.pages[0]?.sha256, sha256(OLD_MD), 'sha256 由当前页正文派生（存量页同样可核验）')
     assert.equal('stale' in m, false, '无 baseline = 不带 stale（与 0.34.0 一致）')
     assert.equal('staleDetail' in m, false, '无 baseline = 不带 staleDetail')
     assert.equal(readFileSync(join(dir, 'manifest.json'), 'utf8'), oldManifestText, 'manifest.json 不被改写')

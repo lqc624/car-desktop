@@ -68,7 +68,7 @@ export function startMockGateway({ port = 0, chunkMs = 15, verbose = false } = {
         const autoToolResults = autoContinuation ? msgs.slice(autoAt + 1).filter((m) => m.role === 'tool').length : 0
         // TOOLFAIL 须排在 FAIL 前——'TOOLFAIL'.includes('FAIL')（批 B 实测踩坑）。
         // AGENT 只认用户首轮；自动续跑提示必须按 toolResult 进度执行，不能再次命中首轮台本。
-        const script = ['PERF:', 'MD', 'AGENT-WRAPUP', 'AGENT-PLAN', 'AGENT', 'TOOLS', 'AUTHZ', 'EXIT3', 'THINK', 'TOOLFAIL', 'FAIL', 'LONG', 'TALL', 'BGCHILD', 'BGSTREAM'].find((k) => lastText.includes(k)) ?? 'echo'
+        const script = ['PERF:', 'MD', 'KNOWLEDGE-READ', 'AGENT-WRAPUP', 'AGENT-PLAN', 'AGENT', 'TOOLS', 'AUTHZ', 'EXIT3', 'THINK', 'TOOLFAIL', 'FAIL', 'LONG', 'TALL', 'BGCHILD', 'BGSTREAM'].find((k) => lastText.includes(k)) ?? 'echo'
         if (verbose || lastText.includes('AGENT') || autoContinuation) console.log(`[mock] call #${calls} script=${script} msgs=${msgs.length} toolResults=${toolResults} auto=${autoContinuation} autoToolResults=${autoToolResults} last=${JSON.stringify(lastText).slice(0, 140)}`)
         // FAIL 的第二请求：不可重试的 4xx → 内核 error 收口（必须先于 SSE writeHead(200)）
         if (script === 'FAIL' && toolResults >= 3) {
@@ -82,6 +82,25 @@ export function startMockGateway({ port = 0, chunkMs = 15, verbose = false } = {
           send({ index: 0, delta: {}, finish_reason: reason })
           res.write('data: [DONE]\n\n')
           res.end()
+        }
+        // LiveX-Wiki 随批 B（LX-5）：knowledge_read 台本——按 toolResults 进度连调 3 次：wiki 目录 → 读 00 总览页 → memory 目录；
+        // 第 4 步收口（只有真正拿到 3 个工具结果才会出现 DONE 文本 → 行为证明 tool 全链真跑）。
+        if (script === 'KNOWLEDGE-READ') {
+          // 进度按「本回合」工具结果数算（会话前史可能有大量 role=tool，不能用全局 toolResults——首跑实测踩坑）。
+          const krProgress = msgs.slice(msgs.lastIndexOf(lastUser) + 1).filter((m) => m.role === 'tool').length
+          if (krProgress >= 3) {
+            send({ index: 0, delta: { role: 'assistant', content: 'KNOWLEDGE-READ-DONE：已按需读取 RepoWiki 目录与总览页。' }, finish_reason: null })
+            finish('stop')
+            return
+          }
+          const krCalls = [
+            { kind: 'wiki' },
+            { kind: 'wiki', id: '00' },
+            { kind: 'memory' },
+          ]
+          send({ index: 0, delta: { tool_calls: [{ index: 0, id: `call_kr_${calls}_${krProgress}`, type: 'function', function: { name: 'knowledge_read', arguments: JSON.stringify(krCalls[krProgress]) } }] }, finish_reason: null })
+          finish('tool_calls')
+          return
         }
         // LiveX-Wiki 随批 A：RepoWiki 生成台本——大纲提示词回大纲 JSON（每次大纲 = 一代，代数 +1），页面提示词回带代号的
         // 页正文（repo-wiki-batch-a 场景用：两代正文不同 → 版本历史回滚可观测）。

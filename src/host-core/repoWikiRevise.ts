@@ -18,7 +18,7 @@
  *    回滚时一并还原——避免「旧正文挂新来源指纹」的错配（LX-4 状态头将建立在其上）。
  */
 import { createHash } from 'node:crypto'
-import type { RepoWikiPageDTO, RepoWikiRevisionRowDTO, WikiPageSourceRefDTO } from '../shared/ipc-contract.ts'
+import type { RepoWikiPageDTO, RepoWikiPageVerifiedDTO, RepoWikiRevisionRowDTO, WikiPageSourceRefDTO } from '../shared/ipc-contract.ts'
 
 export const REVISE_TYPE = 'repo-wiki/revise'
 
@@ -31,6 +31,8 @@ export interface WikiPageSnapshot {
   files?: string[]
   focus?: string
   sources?: WikiPageSourceRefDTO[]
+  /** LX-4：核验记录随快照同版本还原（回滚回「已核验过的那份内容」时恢复核验态——sha 不符自然不恢复） */
+  verified?: RepoWikiPageVerifiedDTO
 }
 
 export interface WikiReviseEvent {
@@ -58,7 +60,7 @@ export function sha256Text(text: string): string {
   return createHash('sha256').update(text, 'utf8').digest('hex')
 }
 
-type SnapshotSource = Pick<RepoWikiPageDTO, 'title' | 'chars'> & Partial<Pick<RepoWikiPageDTO, 'files' | 'focus' | 'sources'>>
+type SnapshotSource = Pick<RepoWikiPageDTO, 'title' | 'chars'> & Partial<Pick<RepoWikiPageDTO, 'files' | 'focus' | 'sources' | 'verified'>>
 
 /** manifest 页条目 → 快照（未触碰的键缺席——禁带 undefined 键；含键 = 该版本有此血缘） */
 export function snapshotOfPage(page: SnapshotSource | undefined): WikiPageSnapshot | undefined {
@@ -69,6 +71,7 @@ export function snapshotOfPage(page: SnapshotSource | undefined): WikiPageSnapsh
     ...(page.files ? { files: [...page.files] } : {}),
     ...(page.focus !== undefined ? { focus: page.focus } : {}),
     ...(page.sources ? { sources: page.sources.map((s) => ({ id: s.id, path: s.path, sha256: s.sha256 })) } : {}),
+    ...(page.verified ? { verified: { pageSha256: page.verified.pageSha256, at: page.verified.at, by: page.verified.by } } : {}),
   }
 }
 
@@ -181,8 +184,14 @@ export function planRollback(revisions: ReadonlyArray<WikiRevision>, fromSeq: nu
   return { ok: true, target, targetMd: target.before, noop: false }
 }
 
-/** 回滚后的 manifest 页条目：有快照 = 标题与血缘一并还原；无快照 = 标题取正文首行、血缘缺席（不编造） */
+/**
+ * 回滚后的 manifest 页条目：有快照 = 标题与血缘一并还原；无快照 = 标题取正文首行、血缘缺席（不编造）。
+ * LX-4：核验态仅在记录绑定「回滚目标正文 sha256」时携带（快照内或当前条目里匹配到才写——sha 不符不恢复）。
+ */
 export function pageEntryAfterRollback(current: RepoWikiPageDTO, targetMd: string, snapshot: WikiPageSnapshot | undefined): RepoWikiPageDTO {
+  const targetSha = sha256Text(targetMd)
+  const verified = [snapshot?.verified, current.verified].find((v) => v != null && v.pageSha256 === targetSha)
+  const vKey = verified ? { verified: { pageSha256: verified.pageSha256, at: verified.at, by: verified.by } } : {}
   if (snapshot) {
     return {
       id: current.id,
@@ -191,7 +200,8 @@ export function pageEntryAfterRollback(current: RepoWikiPageDTO, targetMd: strin
       ...(snapshot.files ? { files: [...snapshot.files] } : {}),
       ...(snapshot.focus !== undefined ? { focus: snapshot.focus } : {}),
       ...(snapshot.sources ? { sources: snapshot.sources.map((s) => ({ id: s.id, path: s.path, sha256: s.sha256 })) } : {}),
+      ...vKey,
     }
   }
-  return { id: current.id, title: pageTitleOf(targetMd) ?? current.title, chars: targetMd.length }
+  return { id: current.id, title: pageTitleOf(targetMd) ?? current.title, chars: targetMd.length, ...vKey }
 }

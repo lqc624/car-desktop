@@ -126,7 +126,13 @@ const bridge: CarBridge = {
   capabilityRefAdd: (workspaceId, sessionId, refId) => ipcRenderer.invoke(IpcChannel.CapabilityRefAdd, { workspaceId, sessionId, refId }),
   // RW-2（v0.19 C1）：RepoWiki 知识回流开关 + @页面引用
   repoWikiSettingsGet: (workspaceId) => ipcRenderer.invoke(IpcChannel.RepoWikiSettingsGet, { workspaceId }),
-  repoWikiSettingsSet: (workspaceId, backflowEnabled) => ipcRenderer.invoke(IpcChannel.RepoWikiSettingsSet, { workspaceId, backflowEnabled }),
+  // LX-5：部分更新（双开关独立——未传键不放进对象；新键显式进对象防漏传）
+  repoWikiSettingsSet: (workspaceId, patch) =>
+    ipcRenderer.invoke(IpcChannel.RepoWikiSettingsSet, {
+      workspaceId,
+      ...(patch?.backflowEnabled !== undefined ? { backflowEnabled: patch.backflowEnabled } : {}),
+      ...(patch?.knowledgeToolEnabled !== undefined ? { knowledgeToolEnabled: patch.knowledgeToolEnabled } : {}),
+    }),
   wikiPageRefAdd: (workspaceId, sessionId, pageId) => ipcRenderer.invoke(IpcChannel.WikiPageRefAdd, { workspaceId, sessionId, pageId }),
   wikiPageRefRemove: (workspaceId, sessionId, pageId) => ipcRenderer.invoke(IpcChannel.WikiPageRefRemove, { workspaceId, sessionId, pageId }),
   capabilityRefRemove: (workspaceId, sessionId, refId) => ipcRenderer.invoke(IpcChannel.CapabilityRefRemove, { workspaceId, sessionId, refId }),
@@ -195,6 +201,8 @@ const bridge: CarBridge = {
   repoWikiHistory: (workspaceId, sessionId, pageId) => ipcRenderer.invoke(IpcChannel.RepoWikiHistory, { workspaceId, sessionId, pageId }),
   repoWikiRevision: (workspaceId, sessionId, pageId, seq) => ipcRenderer.invoke(IpcChannel.RepoWikiRevision, { workspaceId, sessionId, pageId, seq }),
   repoWikiRollback: (workspaceId, sessionId, pageId, fromSeq) => ipcRenderer.invoke(IpcChannel.RepoWikiRollback, { workspaceId, sessionId, pageId, fromSeq }),
+  // LX-4（随批 B）：人工回源核验（pageSha256 = 渲染层看到的当前页内容 sha——TOCTOU 对拍入参）
+  repoWikiVerify: (workspaceId, sessionId, pageId, pageSha256) => ipcRenderer.invoke(IpcChannel.RepoWikiVerify, { workspaceId, sessionId, pageId, pageSha256 }),
   // —— C7（AD-2）：后台任务完成接回设置（自动唤醒缺省关 deny-by-default） ——
   bashWakeupGet: () => ipcRenderer.invoke(IpcChannel.BashWakeupGet),
   bashWakeupSet: (autoWakeup) => ipcRenderer.invoke(IpcChannel.BashWakeupSet, { autoWakeup }),

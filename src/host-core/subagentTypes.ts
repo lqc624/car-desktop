@@ -33,6 +33,15 @@ export const SUBAGENT_TYPES: readonly SubagentTypeSpec[] = [
     description:
       '视觉验收判定面（B-3/§4.8——只读证据读面 shot_read；判据先行写在 task、末条输出逐页 JSON verdict，主面禁复判）',
   },
+  {
+    // 0.36.0（LX-5 · Q-LX5 用户裁决「主会话 + 子代理声明档」非推荐案）：显式 opt-in 声明档——
+    // 默认白名单 SUBAGENT_TOOL_WHITELIST 仍为 ['fs_read']（readonly 档零变化）；本档声明 knowledge_read
+    // 依赖工作区 knowledgeToolEnabled 开关（关时 spawn fail-visible），provider 钉死父会话 workspaceId。
+    id: 'knowledge',
+    toolface: ['fs_read', 'knowledge_read'],
+    description:
+      '只读调研 + 按需知识读取档（LX-5 声明档：knowledge_read 读当前工作区 RepoWiki 页 / 白盒记忆——依赖工作区知识工具开关，关时 spawn fail-visible）',
+  },
 ] as const
 
 export type SubagentTypeId = (typeof SUBAGENT_TYPES)[number]['id']

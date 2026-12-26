@@ -16,16 +16,24 @@ export interface RepoWikiSettings {
   updatedAt: number
   /** RW-2 知识回流引用开关（缺省关 = 零注入零落链） */
   backflowEnabled: boolean
+  /** LX-5（随批 B）：AI 按需只读知识工具开关（缺省关 = knowledge_read 不进模型工具面；与回流开关独立） */
+  knowledgeToolEnabled: boolean
+}
+
+/** LX-5：设置补丁 = 部分更新（未传键保留 current——禁把未传键写成 false） */
+export interface RepoWikiSettingsPatch {
+  backflowEnabled?: boolean
+  knowledgeToolEnabled?: boolean
 }
 
 export interface RepoWikiSettingsStore {
   get(): RepoWikiSettings
   /** 部分更新（白名单键合并；返回规范态） */
-  set(patch: { backflowEnabled?: boolean }): RepoWikiSettings
+  set(patch: RepoWikiSettingsPatch): RepoWikiSettings
 }
 
 function factorySettings(): RepoWikiSettings {
-  return { version: 1, updatedAt: Date.now(), backflowEnabled: false }
+  return { version: 1, updatedAt: Date.now(), backflowEnabled: false, knowledgeToolEnabled: false }
 }
 
 function validate(input: unknown): RepoWikiSettings {
@@ -35,6 +43,8 @@ function validate(input: unknown): RepoWikiSettings {
     version: 1,
     updatedAt: typeof p['updatedAt'] === 'number' ? p['updatedAt'] : Date.now(),
     backflowEnabled: p['backflowEnabled'] === true,
+    // 旧 settings.json 无此键 → false（deny-by-default——工具面零变化）
+    knowledgeToolEnabled: p['knowledgeToolEnabled'] === true,
   }
 }
 
@@ -65,6 +75,7 @@ export function createRepoWikiSettingsStore(repoWikiDir: string): RepoWikiSettin
         version: 1,
         updatedAt: Date.now(),
         backflowEnabled: typeof patch['backflowEnabled'] === 'boolean' ? patch['backflowEnabled'] : current.backflowEnabled,
+        knowledgeToolEnabled: typeof patch['knowledgeToolEnabled'] === 'boolean' ? patch['knowledgeToolEnabled'] : current.knowledgeToolEnabled,
       }
       current = persist(validate(next))
       return current
