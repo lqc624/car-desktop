@@ -39,7 +39,7 @@ import {
   type SubagentConfig,
 } from '@lqc123qwe/car-runtime'
 import { parseEventLine } from './model.ts'
-import { AUTHZ_RECHECK_TAIL } from '../shared/authzCardRules.ts'
+import { ASK_WHY, AUTHZ_RECHECK_TAIL, askWhyFileRule } from '../shared/authzCardRules.ts'
 import { fileActionOf, fsReadTool } from './tools.ts'
 import { shotReadTool } from './evidence.ts'
 import { parseVisualVerdict, type VisualVerdict } from './visual-verdict.ts'
@@ -781,6 +781,8 @@ export class SubagentManager {
       // write 侧效应的 REPL 执行面，不再沿用读取面的 fs-read 标签——确认卡与子链留痕如实反映约束档）
       const capability: AuthzRequest['capability'] = action === 'read' ? 'fs-read' : action === 'delete' ? 'fs-delete' : 'fs-write'
       const resource = hasPath ? String(call.args['path']) : JSON.stringify(call.args).slice(0, 120)
+      // 0.37.0（清单 F2 d）：确认卡「因何问我」——沿编排记下落到人审门的成因（只给规则 id 与注记，不带资源原文）
+      let askWhy: string = ASK_WHY.noRule
       // ①″ 父会话策略「只读」：非读取类调用（run_code 等）一律拒（父 ⓪ 同口径——只读拦写 / 未知类，不拦读取）
       if (this.deps.parentPolicy() === 'readonly' && action !== 'read') {
         child.authz.decideByRule(
@@ -816,6 +818,8 @@ export class SubagentManager {
           })
           return false
         }
+        if (d.tier === 'ask') askWhy = d.rule ? askWhyFileRule(d.rule.id) : ASK_WHY.noRule
+        else if (d.tier === 'fallback-inside') askWhy = ASK_WHY.fileFallbackInside
         // 'ask' | 'fallback-inside' → 落入父策略/子 grant 面/人审门
       }
       // ①′ 父会话策略「会话内放行」（后置于规则面——拒绝红线先决）；只读策略不拦读取（父 ⓪ 同口径）
@@ -855,6 +859,7 @@ export class SubagentManager {
             callId: call.id, // 0.25.0（ZS-5）：子链调用 id（父面卡互锚数据源——父链无对应工具卡时不出回链）
             capability,
             resource,
+            reason: askWhy, // 0.37.0（清单 F2 d）：因何问我（规则 id 与注记，不带资源原文）
             timeoutMs: this.deps.authzTimeoutMs,
             ts: Date.now(),
           })

@@ -10,7 +10,7 @@
  *  - PluginsAdd 工作区外策略（agent 可写区不放持久代码源）；
  *  - 0.36.1（清单 C14①）未签名告警透出：warn 档横幅进 PluginState.warning（TS-1）；服务级
  *    plugins:list 带警告、doctor「插件签名」红行、会话链留痕随句柄首次派发的 turn/dispatch 载荷
- *    （unsignedPlugins；装配期不另落叙事，TS-6）。
+ *    （unsignedPlugins；0.37.0 起装配期不另落叙事，TS-6）。
  * （sec-p1-hardening.spec 承载 P1 批证据面；本文件 = 复核 §5 具名口径的独立回归面。）
  */
 import assert from 'node:assert/strict'
@@ -115,7 +115,7 @@ test('TS-5 PluginsAdd 工作区外策略：工作区内路径拒绝 / 工作区�
   }
 })
 
-test('TS-6 未签名告警透出（0.36.1 · 清单 C14①）：plugins:list 状态带 warning + doctor「插件签名」红行 + 会话链留痕（随首次派发）', async () => {
+test('TS-6 未签名告警透出（0.36.1 · 清单 C14①）：plugins:list 状态带 warning + doctor「插件签名」红行 + 会话链留痕', async () => {
   const userData = tmpDir('ts6-ud')
   const root = tmpDir('ts6-ws')
   writeFileSync(join(root, 'car.config.ts'), "export default { llm: { baseUrl: 'http://127.0.0.1:9', model: 'test-model' } }\n", 'utf8')
@@ -142,8 +142,8 @@ test('TS-6 未签名告警透出（0.36.1 · 清单 C14①）：plugins:list 状
     assert.match(after!.detail, /1 登记插件 · 1 已装载 · 1 未签名（warn 放行）/)
     assert.match(after!.detail, /ts6-unsigned/)
     assert.ok(!after!.detail.includes(file) && !after!.detail.includes('[fp:'), '值不打印：路径与指纹不出 doctor 面')
-    // 会话链留痕（0.36.1 · 清单 C14①）：装配期不落叙事；留痕随句柄首次派发的 turn/dispatch 载荷（unsignedPlugins）
-    // ——建会话链上只有 session-start（空会话链长恒 1，未签名插件在位时也不多事件；「干净打开零追加」同保）
+    // 会话链留痕（0.37.0 改随句柄首次派发的 turn/dispatch 载荷——装配期不落叙事）：建会话链上只有
+    // session-start（空会话链长恒 1——未签名插件在位时不多事件）
     const chainFile = join(root, '.car', 'sessions', sess.sessionId + '.jsonl')
     const chain = loadSessionLog(chainFile)
     assert.equal(chain.brokenAt, null)
@@ -160,8 +160,9 @@ test('TS-6 未签名告警透出（0.36.1 · 清单 C14①）：plugins:list 状
       }
       if (!trace) await new Promise((r) => setTimeout(r, 20))
     }
-    assert.ok(trace, '首个回合的 turn/dispatch 在链（带未签名插件留痕）')
+    assert.ok(trace, '首个回合的 turn/dispatch 在链（带工具面事实）')
     assert.ok(!JSON.stringify(loadSessionLog(chainFile).log.events).includes('plugin/signature-gate'), '装配期不落 plugin/signature-gate 叙事')
+    assert.ok((trace!['face'] as string[]).includes('hello_ts'), '面快照含该插件的工具')
     const unsigned = trace!['unsignedPlugins'] as Array<{ id: string; name: string }>
     assert.equal(unsigned.length, 1)
     assert.equal(unsigned[0]!.name, 'ts6-unsigned', '留痕带 manifest 名')

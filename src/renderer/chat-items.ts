@@ -40,6 +40,11 @@ export interface ToolCard {
    * 退出码不得随即被折进组头（`bash_run` 启动即返回，成组后 6~20ms 内就会收起）。
    */
   userApproved?: true
+  /**
+   * 0.37.0（清单 F2 b）：授权拒绝的原因（链上授权留痕的 meta.reason——取紧邻其前的决策；卡上可展开）。
+   * 无原因事实（旧链 / 重放片段）或缺键 = 卡维持旧的固定文案「授权拒绝（authorization-denied）」
+   */
+  authzReason?: string
   result: string | null
   error: string | null
   /** toolCall 事件的链 seq / 所属回合 / 落链时刻（秒表起点） */

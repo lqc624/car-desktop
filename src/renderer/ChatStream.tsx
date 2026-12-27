@@ -211,6 +211,7 @@ function ToolCardBody({ card }: { card: ToolCard }): ReactElement {
   const [resultOpen, setResultOpen] = useState(false)
   const [argsOpen, setArgsOpen] = useState(false)
   const [cmdOpen, setCmdOpen] = useState(false)
+  const [whyOpen, setWhyOpen] = useState(false) // 0.37.0（清单 F2 b）：授权拒绝的原因（可展开）
   const warn = lc.phase === 'failed' || lc.phase === 'denied' || lc.phase === 'aborted' || lc.phase === 'recovered' || lc.phase === 'missing' || lc.badge === '非零退出'
   const cmdLines = summary.kind === 'command' ? summary.text.split(/\r\n|\r|\n/) : null
   return (
@@ -285,6 +286,13 @@ function ToolCardBody({ card }: { card: ToolCard }): ReactElement {
               </button>
             )}
             {argsOpen && card.args !== null && <pre className="tc-args">{JSON.stringify(card.args, null, 2)}</pre>}
+            {/* 0.37.0（清单 F2 b）：授权拒绝的原因——链上授权留痕的 meta.reason（规则 / 策略 / 用户拒绝 / 超时），可展开 */}
+            {card.authzReason !== undefined && (
+              <button className="link-btn tc-authz-toggle" data-testid="tool-authz-reason-toggle" title="这次调用为什么被拒（链上授权留痕的原因）" onClick={() => setWhyOpen(!whyOpen)}>
+                {whyOpen ? '收起原因' : '授权原因'}
+              </button>
+            )}
+            {whyOpen && card.authzReason !== undefined && <div className="tc-authz-reason" data-testid="tool-authz-reason">{card.authzReason}</div>}
           </div>
           {lc.detail !== null && <div className="tc-detail-line">{lc.detail}</div>}
           {fold !== null &&

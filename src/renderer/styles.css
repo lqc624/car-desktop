@@ -1361,6 +1361,9 @@ button.sp-reclaim:hover {
 /* ── 0.36.1（清单 C13 ②）：授权确认卡——命令安全命中规则清单（复合命令逐条列出） ── */
 .authz-rules { margin: 6px 0 0; font-size: 12px; line-height: 1.5; color: #7a4a00; }
 .authz-rules ol { margin: 2px 0 0; padding-left: 20px; }
+/* ── 0.37.0（清单 F2）：确认卡「因何问我」+ 被拒工具卡可展开的授权原因 ── */
+.authz-why { margin: 6px 0 0; font-size: 12px; line-height: 1.5; color: #4a5568; }
+.toolcard .tc-authz-reason { margin: 4px 0 0; padding: 6px 8px; background: var(--panel); border: 1px solid var(--border); border-radius: 6px; font-size: 11px; line-height: 1.5; white-space: pre-wrap; word-break: break-all; }
 
 /* ── 0.13.0 Z-1 会话内分叉（D-Z13-3）：消息行 ⎇ 入口（hover 显影） ── */
 .msg .fork-btn { display: none; }

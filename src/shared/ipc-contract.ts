@@ -499,6 +499,11 @@ export interface AuthzPendingPush {
   callId?: string
   capability: string
   resource: string
+  /**
+   * 0.37.0（清单 F2 d）：「因何问我」——落到人审门前命中的 ask 规则。**只给规则 id 与注记，不带资源
+   * 原文**（路径 / 命令 / URL / 参数不进此字段）；可选 = 加法：旧宿主的卡缺键，其余不受影响。
+   * 命令安全 ask 的卡另带 `commandRules`（逐条注记在此字段只列 id）。
+   */
   reason?: string
   /**
    * 0.36.1（清单 C13 ②）：bash_run 命令安全 ask 命中的**全部**规则（复合命令逐条列出；单条命中同样给出）。

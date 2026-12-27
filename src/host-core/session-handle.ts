@@ -17,7 +17,9 @@
  *  - 授权审计事件形态 = 内核 #commit：kind:'turnEnd' + turnId:'authz:*'（渲染层按
  *    turnId 前缀区分，不当真 turn 收口渲染）；
  *  - 人审等待后复查（0.36.1 · 清单 C14②）：批准返回后重读一次会话策略与 deny 类规则——等待期间
- *    策略 / 规则已变 = 不派发并补记（链上 APPROVED 之后追加 DENIED 复查叙事、resolved 推送带 veto、不写 grant）。
+ *    策略 / 规则已变 = 不派发并补记（链上 APPROVED 之后追加 DENIED 复查叙事、resolved 推送带 veto、不写 grant）；
+ *  - 工具面留痕（0.37.0 · 清单 F7）：`session/policy` 载荷带 hidden（只读裁掉的工具名）；运行时摘挂（子代理 /
+ *    bash / 浏览器 / 知识工具开关）各落一条对象形态 `toolface/change` 叙事（face / hidden 全量快照；只落链不上屏）。
  */
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import {
@@ -38,7 +40,7 @@ import {
 import type { AskQuestion, AuthzPendingPush, AuthzResolvedPush, QuestionPendingPush, QuestionResolvedPush, QuestionAnswerInput, RunProgressState, SessionEventDTO, SessionRuntimeState, SessionUsageResult } from '../shared/ipc-contract.ts'
 import { parseEventLine } from './model.ts'
 import type { ReasoningLimitsSource } from '../shared/reasoning-limits.ts'
-import { AUTHZ_RECHECK_TAIL } from '../shared/authzCardRules.ts'
+import { ASK_WHY, AUTHZ_RECHECK_TAIL, askWhyCommandRules, askWhyFileRule } from '../shared/authzCardRules.ts'
 import { askUserTool, builtinTools, fileActionOf } from './tools.ts'
 import { mergeToolSources, type PluginState } from './toolSources.ts'
 import type { CapabilityEntry } from './capabilities.ts'
@@ -90,7 +92,14 @@ import {
  */
 export type AuthzResponse = 'once' | 'session' | 'deny' | 'cancelled' | 'timeout'
 
-/** C14①（0.36.1）：未签名 warn 放行的插件——只出 id 与 manifest 名，不出路径与指纹 */
+/**
+ * 工具面留痕（清单 F7，0.37.0）的变更来源——**运行时**摘挂点（活句柄上真正会变的工具面）。
+ * 现仅知识工具开关一处；子代理 / bash / 浏览器 / 插件 MCP 面全是建会话与打开时的装配（见
+ * SessionHandle.armFaceTrace），不在此列。后续热插拔点在此登记。
+ */
+export type ToolFaceSource = 'knowledge-tool'
+
+/** 工具面留痕：未签名 warn 放行的插件（C14①，0.36.1）——只出 id 与 manifest 名，不出路径与指纹 */
 export interface UnsignedPluginNote {
   id: string
   name: string
@@ -321,13 +330,6 @@ export class SessionHandle {
   /** T-FV-2：后台 bash 任务面（attachBashTasks 接线——工具入注册表 + 级联 + 孤儿收割） */
   private bashTasks: BashTaskManager | null = null
   private browserTasks: BrowserTasks | null = null
-  /**
-   * C14①（0.36.1 · 清单 C14①）：未签名 warn 放行插件登记（内核签名门契约「告警放行并留痕」——面板 /
-   * doctor 之外链上留 id 与 manifest 名，不出路径）。装配期不另落叙事（既有契约「空会话链长恒 1」「干净
-   * 打开零追加」不动）；留痕随**本句柄首次派发**的 turn/dispatch 载荷（unsignedPlugins）落链，只带一次。
-   */
-  private unsignedPlugins: UnsignedPluginNote[] = []
-  private unsignedNoteDue = true
   /** T-MP 快照字段退役（WB-2P 实时跟随——每轮对账 store 渲染文本 vs 链上最后注入，见 prepareTurn） */
   /**
    * 批 C（0.23.0 / S-05）：排队意图的冻结发送选项（turnId → memoryInject）——入队时刻的发送
@@ -653,14 +655,6 @@ export class SessionHandle {
     this.log.append('runtime', 'system', 'session', { type, ...extra })
   }
 
-  /** C14①（0.36.1）：未签名 warn 放行的插件登记（service 在建会话 / 打开两条建句柄路径调用）——随本句柄
-   * 首次派发的 turn/dispatch 载荷落链；无未签名装载 = 不登记，缺席即事实。值只出 id 与 manifest 名 */
-  noteUnsignedPlugins(states: readonly PluginState[]): void {
-    this.unsignedPlugins = states
-      .filter((s) => s.status === 'loaded' && !!s.warning)
-      .map((s) => ({ id: s.id, name: s.name ?? s.id }))
-  }
-
   /**
    * 1.27.4 / 0.23.0（S-10）：重发为新回合——`turn/retry` 叙事（model_visible=0，事件归属新回合）
    * 锚定来源（retryOfTurnId/retryOfSeq）；旧 interrupted 链不改写（append-only）；不自动重跑
@@ -692,8 +686,10 @@ export class SessionHandle {
   setPolicy(policy: SessionPolicy): SessionPolicy {
     if (this.policy !== policy) {
       this.policy = policy
-      this.appendNarrative('session/policy', { policy })
       this.applyToolFaceTrim()
+      // 0.37.0（清单 F7）：裁了哪些落链——hidden = 注册表里不在模型可见面上的工具名（非只读策略 = 空数组）；
+      // 先裁剪后落链，hidden 与落链时刻的实际面一致
+      this.appendNarrative('session/policy', { policy, hidden: this.toolFaceFact().hidden })
     }
     return this.policy
   }
@@ -701,8 +697,52 @@ export class SessionHandle {
   /** C3（WB-1 · D-V171-1）：工具接线单点——allTools 恒收全量；readonly 面藏（恢复时自 allTools 重建） */
   private attachTools(defs: readonly HostToolDef[]): void {
     this.allTools.push(...defs)
-    if (this.policy === 'readonly') return
-    this.tools.push(...defs)
+    if (this.policy !== 'readonly') this.tools.push(...defs)
+  }
+
+  /**
+   * 0.37.0（清单 F7）：工具面留痕的落链纪律——**装配期静默，运行期留痕**。
+   * 建会话 / 打开时的工具面装配（子代理 / bash / 浏览器 / 知识工具 / 插件 MCP）不落叙事：既有契约
+   * 「空会话链长恒 1（session-start 独占，列表派生据此判无可读内容）」「干净打开零追加（T22-5）」
+   * 「首轮前无可压缩区间（k5-1）」都要求 session-start 与首个回合之间不多事件。初始面改记在**本句柄
+   * 首次派发回合的 turn/dispatch 载荷**（face / hidden / unsignedPlugins——建会话与每次打开各一次，
+   * 不多出事件）；此后的实际变更才落 `toolface/change`（运行时摘挂）与 `session/policy`（策略裁剪）。
+   * faceTraceArmed 由 service 在五件套装完后置位——装配期经 syncKnowledgeTool 挂上的知识工具同样静默。
+   */
+  private faceTraceArmed = false
+  private faceSnapshotDue = true
+  private unsignedPlugins: UnsignedPluginNote[] = []
+
+  /** 装配收尾（service 调用——建会话 / 打开两条建句柄路径，五件套装完后）：此后工具面的实际变更才落链 */
+  armFaceTrace(): void {
+    this.faceTraceArmed = true
+  }
+
+  /** C14①（0.36.1）：未签名 warn 放行的插件登记（内核签名门契约「告警放行并留痕」）——随本句柄首次派发
+   * 的 turn/dispatch 载荷落链；装配期不另落叙事（同上纪律）。无未签名装载 = 不登记，缺席即事实 */
+  noteUnsignedPlugins(states: readonly PluginState[]): void {
+    this.unsignedPlugins = states
+      .filter((s) => s.status === 'loaded' && !!s.warning)
+      .map((s) => ({ id: s.id, name: s.name ?? s.id }))
+  }
+
+  /** 模型可见面与被藏工具名（allTools 恒全量；tools = 面上可见——引用稳定，只读名称） */
+  private toolFaceFact(): { face: string[]; hidden: string[] } {
+    const visible = new Set(this.tools.map((t) => t.name))
+    return { face: [...visible], hidden: this.allTools.filter((t) => !visible.has(t.name)).map((t) => t.name) }
+  }
+
+  /**
+   * 0.37.0（清单 F7）：工具面留痕——运行时摘挂落一条**对象形态** system 叙事 `toolface/change`（不进模型
+   * 上下文、不上屏——只落链）。face = 变更后模型可见的工具名；hidden = 注册表里被藏的工具名（只读策略
+   * 裁掉的）。无实际增删不落（知识工具开关关且面上本无该工具 = 零变化）；只读策略下挂载的工具进注册表
+   * 但不进面——added 照记，hidden 里可见。装配期（armFaceTrace 之前）不落——初始面由首次派发承载。
+   */
+  private traceToolFaceChange(source: ToolFaceSource, added: readonly string[], removed: readonly string[]): void {
+    if (!this.faceTraceArmed) return
+    if (!added.length && !removed.length) return
+    const fact = this.toolFaceFact()
+    this.appendNarrative('toolface/change', { source, added: [...added], removed: [...removed], face: fact.face, hidden: fact.hidden })
   }
 
   /**
@@ -726,13 +766,19 @@ export class SessionHandle {
   }
 
   /**
-   * LX-5（随批 B）：knowledge_read 工具面热同步（开关开 = 挂 def；关 = 摘除）。运行时投影不落链；
+   * LX-5（随批 B）：knowledge_read 工具面热同步（开关开 = 挂 def；关 = 摘除）。
    * 不走 private attachTools（readonly 策略下 attachTools 会跳过声明面）——原位改 allTools（先删旧项再追加末尾）
    * 后原位重建 this.tools（数组引用稳定；readonly 策略只保留 readonly 声明工具——knowledge_read 本来就是 readonly）。
+   * 0.37.0（清单 F7）：挂 / 摘落 `toolface/change` 叙事（source = knowledge-tool；关且面上本无 = 零变化
+   * 不落；装配期不落——见 faceTraceArmed）。
    */
   syncKnowledgeTool(def: HostToolDef | null): void {
+    let removed = false
     for (let i = this.allTools.length - 1; i >= 0; i--) {
-      if (this.allTools[i]!.name === 'knowledge_read') this.allTools.splice(i, 1)
+      if (this.allTools[i]!.name === 'knowledge_read') {
+        this.allTools.splice(i, 1)
+        removed = true
+      }
     }
     if (def) this.allTools.push(def)
     this.tools.length = 0
@@ -740,6 +786,7 @@ export class SessionHandle {
       if (this.policy === 'readonly' && t.declaredSideEffect !== 'readonly') continue
       this.tools.push(t)
     }
+    this.traceToolFaceChange('knowledge-tool', def ? [def.name] : [], removed ? ['knowledge_read'] : [])
   }
 
   /**
@@ -1384,14 +1431,17 @@ export class SessionHandle {
     // 1.27.4 / 0.23.0（S-10 / 2026-12-04 交互复核）：调度叙事——回合被拾起执行即落 turn/dispatch
     //（model_visible=0：对象形态 system 不投影，与 settlement 同纪律；链序 = user 之后、首个请求
     // 快照之前）。内核恢复层据此区分「已派发中断」与「从未派发」（旧链无任何叙事 = unknown，不猜）。
-    // C14①（0.36.1）：未签名 warn 放行的插件随**本句柄首次派发**的 turn/dispatch 载荷落链（只带一次；无
-    // 未签名装载 = 不带该键）——装配期不另落叙事（空会话链长恒 1 / 干净打开零追加两条契约不动）。
-    const unsignedNote = this.unsignedNoteDue ? this.unsignedPlugins.map((u) => ({ ...u })) : []
-    if (this.unsignedNoteDue) this.unsignedNoteDue = false
+    // 0.37.0（清单 F7）：本句柄首次派发（建会话 / 每次打开各一次）同条叙事带工具面事实——face = 模型
+    // 可见的工具名、hidden = 注册表里被藏的（只读策略裁掉的）、unsignedPlugins = 未签名 warn 放行的插件
+    // （C14①）。装配期不另落叙事（见 faceTraceArmed）；此后的实际变更走 toolface/change / session/policy。
+    const faceFact = this.faceSnapshotDue ? this.toolFaceFact() : null
+    if (faceFact) this.faceSnapshotDue = false
     this.log.append('runtime', 'system', turnId, {
       type: 'turn/dispatch',
       turnId,
-      ...(unsignedNote.length ? { unsignedPlugins: unsignedNote } : {}),
+      ...(faceFact
+        ? { face: faceFact.face, hidden: faceFact.hidden, ...(this.unsignedPlugins.length ? { unsignedPlugins: this.unsignedPlugins.map((u) => ({ ...u })) } : {}) }
+        : {}),
     })
     const tools = new Map<string, HostToolDef>(this.allTools.map((t) => [t.name, t]))
     // CR-1：检查点间隔 = 内核单回合步数上限（缺省 32 = 内核缺省，行为不变）
@@ -2151,6 +2201,7 @@ export class SessionHandle {
    * ②会话 grant 面（按工具——平台 sessionGrants 同口径）：命中走 decideBySessionPolicy 幂等落链；
    * ③人审门（现行 S2 流程原样）：decideByUser 120s 超时默认拒绝，三档 once/session/deny。
    *   批准返回后复查一次（0.36.1 · C14②，recheckAfterHumanWait）：等待期间会话策略 / 规则已变 = 不派发并补记。
+   *   确认卡带「因何问我」（0.37.0 · F2 d）：沿编排记下落到人审门的成因——只给规则 id 与注记，不带资源原文。
    * ⓪⁴命令安全规则面（WB-5：bash_run 命令内容首中即停——deny 硬拒 / allow 直判 / ask 恒走人审门
    *   且会话策略与 grants 不短路；'session' 决议记规则 id 豁免）；
    * capability 按工具分派（K-FS-3：fs-read/fs-write/fs-delete；未知工具按最高约束 fs-write——T-22）。
@@ -2241,6 +2292,8 @@ export class SessionHandle {
       : call.tool.startsWith('mcp_')
         ? `${call.tool}（远程 MCP）`
         : describeResource(call.tool, call.args)
+    // 0.37.0（清单 F2 d）：确认卡「因何问我」——沿编排记下落到人审门的成因（只给规则 id 与注记，不带资源原文）
+    let askWhy: string = ASK_WHY.noRule
     // ⓪会话策略「只读」：写/删/未知类（MCP 工具副作用未知 = 按最高约束）一律拒；fs_read 不在此拦截；
     // browser_read 同为读取语义（C3-B1——readonly 声明，网络门在 open 时承担）不在此拦截
     if (this.policy === 'readonly' && action !== 'read' && call.tool !== 'browser_read') {
@@ -2270,6 +2323,7 @@ export class SessionHandle {
         }
         // 未命中 → ask（现行策略：MCP 工具全过人审门）——落入 grant 面 / 人审门
       }
+      askWhy = ASK_WHY.mcpNoRule
     }
     // ⓪″网络轴（C3-B1：browser_open 目标 url——Q-B3 readonly+网络轴；白名单外首次人审 +
     // 会话 grant 缓存由现行编排承接；只读策略下白名单外 = 硬拒〔提案 §4.3「只读策略硬拒」〕）
@@ -2297,6 +2351,7 @@ export class SessionHandle {
           )
           return false
         }
+        askWhy = ASK_WHY.browserDomain
         // 未命中且非只读策略 → 落 grant 面（B-2 = 域名粒度持久化）/ 人审门（首次某域人审，同域后续免审）
       }
     }
@@ -2308,6 +2363,8 @@ export class SessionHandle {
         capability,
         `browser_act 高危动作（${describeActTarget(call.args)}）`,
         `${this.sessionId}:${this.currentTurnIdValue}:browser-act-risk:${call.id}`,
+        undefined,
+        { reason: ASK_WHY.actRisk },
       )
     }
     // ⓪⁴（v0.19 / WB-5）：bash_run 命令安全规则面——命令内容首中即停（deny 硬拒 / allow 直判 /
@@ -2357,6 +2414,7 @@ export class SessionHandle {
               for (const r of askRules) this.commandGrants.add(r.id)
             },
             {
+              reason: askWhyCommandRules(askRules.map((r) => r.id)),
               commandRules: askRules.map((r) => ({
                 id: r.id,
                 ...(r.note ? { note: r.note } : {}),
@@ -2394,6 +2452,8 @@ export class SessionHandle {
         })
         return false
       }
+      if (d.tier === 'ask') askWhy = d.rule ? askWhyFileRule(d.rule.id) : ASK_WHY.noRule
+      else if (d.tier === 'fallback-inside') askWhy = ASK_WHY.fileFallbackInside
       // 'ask' | 'fallback-inside' → 落入策略「会话内放行」/ grant 面 / 人审门
     }
     // ①′会话策略「会话内放行」：规则面之后（拒绝红线先决）、grant 面之前——逐次 policy 直判落链
@@ -2447,6 +2507,8 @@ export class SessionHandle {
       capability,
       resource,
       `${this.sessionId}:${this.currentTurnIdValue}:${call.tool}:${call.id}`,
+      undefined,
+      { reason: askWhy },
     )
   }
 
@@ -2502,8 +2564,9 @@ export class SessionHandle {
     authorizationId: string,
     /** WB-5：'session' 决议的授予面覆盖（命令安全 = 规则 id 豁免——不写工具级 grant；缺省 = 既有行为） */
     grantOnSession?: () => void,
-    /** 0.36.1（清单 C13 ②）：pending 推送的加法字段（命令安全确认卡逐条列出命中规则）；缺省 = 既有形态 */
-    pendingExtra?: Pick<AuthzPendingPush, 'commandRules'>,
+    /** 0.36.1（清单 C13 ②）：pending 推送的加法字段（命令安全确认卡逐条列出命中规则）；0.37.0（清单 F2 d）增
+     *  `reason`「因何问我」（只给规则 id 与注记，不带资源原文）；缺省 = 既有形态 */
+    pendingExtra?: Pick<AuthzPendingPush, 'commandRules' | 'reason'>,
   ): Promise<boolean> {
     // 0.12.0（D-V12-3）：holder 形态——闭包 let 变量在 decideByUser await 边界的 CFA 窄化会把外层读点
     // 判成 never（属性读不受影响）；对象形态实答 = 附注随决策落链（内核 1.25.1，批准/拒绝两档皆可带）

@@ -264,9 +264,9 @@ export function createHostService(opts: HostServiceOptions): HostService {
     return { extraTools, mcpToolUrl, pluginStates: pluginLoad.states }
   }
   // C14①（0.36.1）：未签名插件 warn 放行的会话链留痕 = handle.noteUnsignedPlugins（面板 / doctor 之外链上
-  // 留 id 与 manifest 名，不出路径）。装配期（创建与打开即恢复两条建句柄路径）**不另落叙事**——既有契约
-  // 「空会话链长恒 1」「干净打开零追加」不动（未签名插件在位时旧落法会让每条新会话 2 个事件、每次打开再 +1）；
-  // 留痕随句柄首次派发的 turn/dispatch 载荷（unsignedPlugins）落链。无未签名装载 = 不登记，缺席即事实。
+  // 留 id 与 manifest 名，不出路径）。0.37.0 起随句柄**首次派发的 turn/dispatch 载荷**落链：装配期（创建
+  // 与打开即恢复两条建句柄路径）不另落叙事——既有契约「空会话链长恒 1」「干净打开零追加」不动（未签名
+  // 插件在位时旧落法会让每条新会话 2 个事件、每次打开再 +1）。无未签名装载 = 不登记，缺席即事实。
 
   // —— C1：工具源热更新（W-4 last-good 快照语义；缺省关 D-V10-2）——
   // 能力库登记：读径即热（每请求闭包重读盘，loadCapabilities 闭包即时 listCapabilities）——
@@ -2039,6 +2039,7 @@ export function createHostService(opts: HostServiceOptions): HostService {
     attachBashTasksFor(root, handle)
     attachBrowserFor(handle)
     attachKnowledgeToolFor(workspaceId, handle) // LX-5：知识工具开关开启时挂 knowledge_read（关 = 零变化）
+    handle.armFaceTrace() // 0.37.0（清单 F7）：五件套装完——装配期静默，此后工具面的实际变更才落链
     handles.set(key(workspaceId, sessionId), handle)
     return handle
   }
@@ -2244,6 +2245,7 @@ export function createHostService(opts: HostServiceOptions): HostService {
     attachBashTasksFor(root, handle)
     attachBrowserFor(handle)
         attachKnowledgeToolFor(workspaceId, handle) // LX-5：知识工具开关开启时挂 knowledge_read（关 = 零变化）
+        handle.armFaceTrace() // 0.37.0（清单 F7）：五件套装完——装配期静默，此后工具面的实际变更才落链
         handles.set(key(workspaceId, sessionId), handle)
         const idx = readSessionIndex(root)
         idx.sessions[sessionId] = idx.sessions[sessionId] ?? {}

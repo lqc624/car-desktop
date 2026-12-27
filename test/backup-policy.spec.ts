@@ -292,6 +292,12 @@ test('E2E·只读模式读保护：凭据目录询问档在只读下依然可达
   // 规则：sensitive 读=询问、写=允许（显式放宽）——只读模式下写仍被策略面拒绝（policy 先于规则）
   await env.svc.dispatch('fileSecurity:set', { rules: [{ id: 'r-s', path: sensitive + '\\', read: 'ask', write: 'allow', delete: 'allow' }] })
   await env.svc.dispatch('session:set-policy', { workspaceId: env.ws.id, sessionId: env.sess.sessionId, policy: 'readonly' })
+  // 0.37.0（清单 F7）：策略切换留痕带 hidden——只读裁掉的恰是写类三件（读取类与子代理编排面不裁）
+  {
+    const ev = eventsOf(env).find((e) => e.kind === 'system' && (e.payload as Record<string, unknown>)['type'] === 'session/policy')
+    assert.equal((ev!.payload as Record<string, unknown>)['policy'], 'readonly')
+    assert.deepEqual([...((ev!.payload as Record<string, unknown>)['hidden'] as string[])].sort(), ['bash_run', 'fs_delete', 'fs_write'], 'F7：session/policy 载荷带被裁工具名')
+  }
   // 读取：ask 档 → 人审门（只读不绕过规则面的询问）→ 批准后执行
   const t0 = await sendTurn(env, env.sess.sessionId, 'T0')
   const pending = await waitForPending(env)
@@ -325,6 +331,7 @@ test('E2E·会话内放行（policy=session）：规则面之后自动放行（�
   const policyEvent = eventsOf(env).find((e) => e.kind === 'system' && (e.payload as Record<string, unknown>)['type'] === 'session/policy')
   assert.ok(policyEvent, '策略切换未落链')
   assert.equal((policyEvent!.payload as Record<string, unknown>)['policy'], 'session')
+  assert.deepEqual((policyEvent!.payload as Record<string, unknown>)['hidden'], [], '0.37.0（清单 F7）：会话内放行不裁面——hidden 为空数组')
   // 切回默认：人审门恢复
   await env.svc.dispatch('session:set-policy', { workspaceId: env.ws.id, sessionId: env.sess.sessionId, policy: 'default' })
   const t2 = await sendTurn(env, env.sess.sessionId, 'T2')

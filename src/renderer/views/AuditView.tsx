@@ -1,14 +1,18 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { AuditExportResult, AuditReport, SessionInfo, WorkspaceInfo } from '../../shared/ipc-contract'
+import { auditAuthzRowText, auditInjectionRowText } from '../../shared/auditRows'
 
 /**
  * S3-S4 审计流水页（渲染薄皮）：数据源 = audit:report（内核载入面——链校验单一权威），
  * 断链定位 brokenAt 可视化 + 授权审计行高亮 + 取证包导出（断链即锁定）。
  * 错误呈现纪律：fail-visible 红条全文展示。
+ * 0.37.0（清单 F2 c / F5a）：授权留痕行显示原因（决策 · 判定人 · 附注 · 原因——此前只出载荷前 96 字符，
+ * 看不出「凭什么拒」）；注入行显示注入类型与关键 meta（此前只出注入正文的前 96 字符）。文案取纯函数 auditRows。
  */
 
 const ts = (n: number): string => new Date(n).toLocaleTimeString('sv-SE')
 const preview = (v: unknown): string => JSON.stringify(v ?? null).slice(0, 96)
+const metaOf = (e: { meta?: Record<string, unknown> | null }): Record<string, unknown> | null | undefined => e.meta
 
 export function AuditView({ selected, sessions, focusSid, onFocused }: { selected: WorkspaceInfo | null; sessions: SessionInfo[]; focusSid?: string | null; onFocused?: () => void }) {
   const [sid, setSid] = useState<string | null>(null)
@@ -125,20 +129,33 @@ export function AuditView({ selected, sessions, focusSid, onFocused }: { selecte
                     const isMemory = e.kind === 'memory'
                     const memType = isMemory ? String((e.payload as Record<string, unknown> | null)?.['type'] ?? '?') : null
                     const memId = isMemory ? String((e.payload as Record<string, unknown> | null)?.['id'] ?? '?') : null
+                    // 0.37.0（清单 F5a）：注入行——meta.injection 在场即按类型 + 关键 meta 呈现（非注入行维持载荷预览）
+                    const injectionText = e.kind === 'system' ? auditInjectionRowText(metaOf(e)) : null
                     // v0.9.0（D-SD5）：thinking 多块行徽标（内核 1.22 meta.blockIndex——多块链行级留痕；单块行原样）
                     const kindLabel =
                       e.kind === 'thinking' && typeof (e.meta as Record<string, unknown> | null | undefined)?.['blockIndex'] === 'number'
                         ? `thinking·块${(e.meta as Record<string, unknown>)['blockIndex']}`
                         : isMemory
                           ? `memory·${memType}`
-                          : e.kind
+                          : injectionText !== null
+                            ? `system·注入`
+                            : e.kind
                     return (
                       <tr key={e.seq} className={isAuthz ? 'hl-authz' : isMemory ? 'hl-memory' : ''}>
                         <td>{e.seq}</td>
                         <td className="mono">{ts(e.ts)}</td>
                         <td>{kindLabel}</td>
                         <td className="mono">{isAuthz ? 'authz:*' : e.turnId}</td>
-                        <td className="mono dim2">{isMemory ? `${memId} · ${preview(e.payload)}` : preview(e.payload)}</td>
+                        <td className="mono dim2">
+                          {/* 0.37.0（清单 F2 c）：授权行 = 决策 · 判定人 · 附注 · 原因（meta.reason） */}
+                          {isAuthz
+                            ? auditAuthzRowText((e.payload ?? {}) as Record<string, unknown>, metaOf(e))
+                            : isMemory
+                              ? `${memId} · ${preview(e.payload)}`
+                              : injectionText !== null
+                                ? injectionText
+                                : preview(e.payload)}
+                        </td>
                       </tr>
                     )
                   })}

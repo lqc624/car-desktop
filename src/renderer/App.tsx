@@ -33,6 +33,7 @@ import { settlementRow, type SettlementLite } from '../shared/settlement-rows'
 import { browserRow } from '../shared/browser-rows'
 import { blockedHint, isReasoningLevelAllowed, type ReasoningLimitsDTO } from '../shared/reasoning-limits'
 import { formatCommandRule, formatCommandRulesHeading } from '../shared/authzCardRules'
+import { authzDecisionLineText, newAuthzDecisionCursor, noteAuthzDecision, takeAuthzDenialReason } from './authz-reason'
 import { activeTurnOf, addPendingCard, optimisticRunningTurn, runtimeIsNewer, settleOpenRuntime, type RuntimeFlightEntry, type RuntimeVersion } from './session-runtime'
 import { alignProjection, createProjectionStore, type ProjectionStore } from './session-projection'
 import { createOpenLifecycle, type OpenLifecycle } from './session-open-lifecycle'
@@ -386,6 +387,8 @@ function buildChatItems(events: SessionEventDTO[], runningTurnId: string | undef
   const thinkRowByFirstSeq = new Map(thinkingRowsForDisplay(events, showThinking).map((r) => [r.firstSeq, r]))
   // 0.25.0（ZS-5）：bash 后台任务 → 启动它的工具卡（bash/exit 叙事后到——退出事实回填到卡上，主面不出行）
   const cardsByTask = new Map<string, ToolCard[]>()
+  // 0.37.0（清单 F2 a / b）：授权留痕 → 决策行原因 / 被拒工具卡的原因（最近一条决策，授权中间结果到达时消费）
+  const authzCursor = newAuthzDecisionCursor()
   for (const [i, e] of events.entries()) {
     const payload = e.payload
     const p = (payload ?? {}) as Record<string, unknown>
@@ -464,8 +467,13 @@ function buildChatItems(events: SessionEventDTO[], runningTurnId: string | undef
       if (p['error'] === 'authorization-denied' && p['granted'] !== undefined) {
         // 内核授权决策留痕（先落日志后放行）——执行结果另有 toolResult
         card.authz = p['granted'] === true ? 'granted' : 'denied'
+        // 0.37.0（清单 F2 b）：授权拒绝的原因——取紧邻其前的授权留痕（批准放行不出原因；无决策不猜）
+        const why = takeAuthzDenialReason(authzCursor, p['granted'])
+        if (why !== undefined) card.authzReason = why
         if (p['granted'] !== true) card.error = '授权拒绝（authorization-denied）'
       } else if (p['error'] === 'authorization-denied') {
+        const why = takeAuthzDenialReason(authzCursor, false)
+        if (why !== undefined) card.authzReason = why
         card.error = '授权拒绝（authorization-denied）'
       } else if (typeof p['error'] === 'string') {
         card.error = p['error']
@@ -502,13 +510,17 @@ function buildChatItems(events: SessionEventDTO[], runningTurnId: string | undef
       // （默认安全策略下逐卡一条，不并入则分组在真实会话里零触发）；人工 / 超时 / 拒绝的决策行留在外面照常可见
       const decision = String(p['decision'] ?? '')
       const by = String(p['decidedBy'] ?? '')
+      // 0.37.0（清单 F2 a / b）：决策事实——DENIED / EXPIRED 的决策行附原因；同时留给紧随其后的授权中间结果
+      const decisionMeta = (e.meta ?? {}) as Record<string, unknown>
+      const fact = { decision, decidedBy: by, reason: typeof decisionMeta['reason'] === 'string' ? decisionMeta['reason'] : null, note: typeof p['note'] === 'string' && p['note'] ? p['note'] : null }
+      noteAuthzDecision(authzCursor, fact)
       // 0.25.0（2026-12-13 裁决）：人工批准回写到对应工具卡——含它的工具段保持展开到回合结束
       // （决策行本身仍留在段外照常可见；按 decision / decidedBy 事实判，不靠文案）
       if (decision === 'APPROVED' && by === 'user') {
         const approved = cards.get(callIdOfAuthzId(e.turnId) ?? '')
         if (approved) approved.userApproved = true
       }
-      items.push({ seq: e.seq, kind: 'line', tone: decision === 'APPROVED' ? 'ok' : 'warn', text: `授权决策 ${decision}（${by}）· ${e.turnId.slice(6, 26)}`, ...(decision === 'APPROVED' && by === 'policy' ? { autoAuthz: true } : {}) })
+      items.push({ seq: e.seq, kind: 'line', tone: decision === 'APPROVED' ? 'ok' : 'warn', text: authzDecisionLineText(decision, by, e.turnId.slice(6, 26), fact), ...(decision === 'APPROVED' && by === 'policy' ? { autoAuthz: true } : {}) })
     } else if (e.kind === 'turnEnd') {
       // CR-2（R4 断点改判）：Run 中间轮的 error/max-steps 紧随同源续轮预约 = 检查点边界，不出失败行
       // （成因与用量由检查点行承接；退避等待 / 被让位 / 止损 / 旧版预约 / 其后夹着别的回合 = 保持失败块）
@@ -4979,6 +4991,13 @@ export function App() {
                       </button>
                     )}
                   </div>
+                  {/* 0.37.0（清单 F2 d）：因何问我——落到人审门前命中的 ask 规则（只给规则 id 与注记，不带资源原文）；
+                      命令安全 ask 的卡由下方规则清单逐条承载，不重复出这一行 */}
+                  {p.reason !== undefined && p.reason.length > 0 && !(p.commandRules !== undefined && p.commandRules.length > 0) && (
+                    <div className="authz-why" data-testid="authz-why">
+                      因何问我：{p.reason}
+                    </div>
+                  )}
                   {/* 0.36.1（清单 C13 ②）：命令安全 ask 命中的全部规则——复合命令逐条列出（旧卡只显示命令本身，
                       首中规则之外的命中被遮蔽）；已豁免的规则标明，仍列出 */}
                   {p.commandRules !== undefined && p.commandRules.length > 0 && (
