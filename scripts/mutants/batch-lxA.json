@@ -905,8 +905,8 @@
   {
     "id": "lxA-R17 pageEntryAfterRollback 无快照时沿用现标题",
     "file": "src/host-core/repoWikiRevise.ts",
-    "find": "  return { id: current.id, title: pageTitleOf(targetMd) ?? current.title, chars: targetMd.length }",
-    "replace": "  return { id: current.id, title: current.title, chars: targetMd.length }",
+    "find": "  return { id: current.id, title: pageTitleOf(targetMd) ?? current.title, chars: targetMd.length, ...vKey }",
+    "replace": "  return { id: current.id, title: current.title, chars: targetMd.length, ...vKey }",
     "count": 1,
     "specs": [
       "zb59-lx3-revise-rollback.spec.ts"
@@ -1445,8 +1445,8 @@
   {
     "id": "lxA-S02 repoWikiGet 不计 stale（无 stale / staleDetail）",
     "file": "src/host-core/service.ts",
-    "find": "    if (m.baseline) {",
-    "replace": "    if (false) {",
+    "find": "    const report = m.baseline ? await primeWikiStale(workspaceId) : null",
+    "replace": "    const report = m.baseline ? null : null",
     "count": 1,
     "specs": [
       "zb58-lx2-change-map.spec.ts"
@@ -1679,8 +1679,8 @@
   {
     "id": "lxA-S15 生成 manifest 页条目不写 sources",
     "file": "src/host-core/service.ts",
-    "find": "          return { id: p.id, title: p.title, chars: p.chars, files: [...files], focus: outlineOf.get(p.id)?.focus ?? '', sources: buildPageSources(files, sha256Of) }",
-    "replace": "          return { id: p.id, title: p.title, chars: p.chars, files: [...files], focus: outlineOf.get(p.id)?.focus ?? '' }",
+    "find": "            sources: buildPageSources(files, sha256Of),",
+    "replace": "            // lxA-S15: sources dropped",
     "count": 1,
     "specs": [
       "zb57-lx1-sources.spec.ts"
