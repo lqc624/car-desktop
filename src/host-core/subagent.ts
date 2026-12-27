@@ -39,7 +39,8 @@ import {
   type SubagentConfig,
 } from '@lqc123qwe/car-runtime'
 import { parseEventLine } from './model.ts'
-import { fsReadTool } from './tools.ts'
+import { AUTHZ_RECHECK_TAIL } from '../shared/authzCardRules.ts'
+import { fileActionOf, fsReadTool } from './tools.ts'
 import { shotReadTool } from './evidence.ts'
 import { parseVisualVerdict, type VisualVerdict } from './visual-verdict.ts'
 import { assertSafeId } from './sessions.ts'
@@ -770,13 +771,26 @@ export class SubagentManager {
         )
         return true
       }
-      const capability: AuthzRequest['capability'] = 'fs-read'
-      const resource =
-        typeof call.args['path'] === 'string'
-          ? String(call.args['path'])
-          : JSON.stringify(call.args).slice(0, 120)
-      // ① 规则面（读轴——与父 fs_read 同口径；deny/fallback-outside 直判落子链）
-      if (this.deps.fileSecurity) {
+      // 0.36.1（清单 C12）：规则面只管文件——「有 path 参数」或「文件类工具」（fileActionOf 判定，fs_read 等）
+      // 才过 fileSecurity 读轴。无 path 且非文件类的调用（ptc 档 run_code = code + description，无 path 语义）
+      // 此前被规则面以「缺 path」判拒、到不了人审门（PTC 型子代理实际不可用）——现跳过规则面，落到
+      // 父策略 / grant / 人审门（弹卡在父、决策落子链——D-QD1-5「走宿主门」自此成立）。
+      const action = fileActionOf(call.tool)
+      const hasPath = typeof call.args['path'] === 'string'
+      // capability 按工具分派（父 authorize 同口径——K-FS-3 / T-22：未知工具按最高约束 fs-write；run_code 是
+      // write 侧效应的 REPL 执行面，不再沿用读取面的 fs-read 标签——确认卡与子链留痕如实反映约束档）
+      const capability: AuthzRequest['capability'] = action === 'read' ? 'fs-read' : action === 'delete' ? 'fs-delete' : 'fs-write'
+      const resource = hasPath ? String(call.args['path']) : JSON.stringify(call.args).slice(0, 120)
+      // ①″ 父会话策略「只读」：非读取类调用（run_code 等）一律拒（父 ⓪ 同口径——只读拦写 / 未知类，不拦读取）
+      if (this.deps.parentPolicy() === 'readonly' && action !== 'read') {
+        child.authz.decideByRule(
+          { authorizationId: `${child.sessionId}:policy-ro:${call.tool}:${call.id}`, actor: 'user', capability, resource },
+          { decision: 'DENIED', reason: `session-policy:readonly deny ${call.tool}` },
+        )
+        return false
+      }
+      // ① 规则面（读轴——与父 fs_read 同口径；deny/fallback-outside 直判落子链；仅文件类调用进入）
+      if (this.deps.fileSecurity && (action !== null || hasPath)) {
         const d = this.deps.fileSecurity.decide('read', call.args['path'], this.deps.workspaceRoot)
         const ruleReq = {
           authorizationId: `${child.sessionId}:rule:${call.tool}:${call.id}`,
@@ -868,9 +882,18 @@ export class SubagentManager {
           }
         },
       )
+      // 0.36.1（清单 C14②）：批准返回后复查父会话策略与读轴规则（父 humanGate 同口径）——等待期间
+      // 父切成 readonly / 规则改 deny = 不派发并补记（子链 APPROVED 之后追加 DENIED 复查叙事）；不写 grant
+      const veto = decision.decision === 'APPROVED' ? this.childRecheckAfterHumanWait(call, action, hasPath) : null
+      if (veto) {
+        child.authz.decideByRule(
+          { authorizationId: `${child.sessionId}:recheck:${call.tool}:${call.id}`, actor: 'user', capability, resource },
+          { decision: 'DENIED', reason: veto },
+        )
+      }
       // 0.23.0（S-02）：grant 与链上 APPROVED 单向绑定（镜像超时 settle 'timeout' / cancel 竞速
       // 'cancelled' 实答必非 session，或 decision 非 APPROVED——双保险）
-      if (decision.decision === 'APPROVED' && answered.v?.response === 'session') child.grants.add(call.tool)
+      if (!veto && decision.decision === 'APPROVED' && answered.v?.response === 'session') child.grants.add(call.tool)
       const outcome: AuthzResolvedPush['outcome'] =
         answered.v?.response === 'once' || answered.v?.response === 'session'
           ? 'approved'
@@ -886,9 +909,28 @@ export class SubagentManager {
         requestId: authorizationId,
         outcome,
         decidedBy: outcome === 'approved' ? 'user' : outcome === 'cancelled' ? 'host' : 'timeout',
+        ...(veto ? { veto } : {}),
       })
-      return decision.decision === 'APPROVED'
+      return decision.decision === 'APPROVED' && !veto
     }
+  }
+
+  /**
+   * 0.36.1（清单 C14②）：子链人审等待后复查——父 humanGate.recheckAfterHumanWait 同口径的子链面
+   *（父会话策略 readonly / 读轴规则 deny 与工作区外；子链无命令与网络轴）。返回否决原因（null = 通过）。
+   */
+  private childRecheckAfterHumanWait(call: { tool: string; args: Record<string, unknown> }, action: ReturnType<typeof fileActionOf>, hasPath: boolean): string | null {
+    if (this.deps.parentPolicy() === 'readonly' && action !== 'read') {
+      return `session-policy:readonly deny ${call.tool}${AUTHZ_RECHECK_TAIL}`
+    }
+    if (this.deps.fileSecurity && (action !== null || hasPath)) {
+      const d = this.deps.fileSecurity.decide('read', call.args['path'], this.deps.workspaceRoot)
+      if (d.tier === 'deny') {
+        return `${d.rule ? `file-rule:${d.rule.id} deny read` : 'file-arg:missing-path deny read'}${AUTHZ_RECHECK_TAIL}`
+      }
+      if (d.tier === 'fallback-outside') return `file-fallback:outside-workspace deny read${AUTHZ_RECHECK_TAIL}`
+    }
+    return null
   }
 
   // ── 编排三工具定义（HostToolDef；declaredSideEffect='readonly'——编排动作自身不改

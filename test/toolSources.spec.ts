@@ -7,7 +7,10 @@
  *  - 指纹变化拒绝：已登记插件文件被改写 → 装载拒绝（agent 改写面收口）；
  *  - M-13 TOFU：曾签名（登记锚 sidecar 在场性）→ sidecar 消失 = 硬拒；
  *  - 存量无指纹登记 fail-visible（要求经新登记面重钉）；
- *  - PluginsAdd 工作区外策略（agent 可写区不放持久代码源）。
+ *  - PluginsAdd 工作区外策略（agent 可写区不放持久代码源）；
+ *  - 0.36.1（清单 C14①）未签名告警透出：warn 档横幅进 PluginState.warning（TS-1）；服务级
+ *    plugins:list 带警告、doctor「插件签名」红行、会话链留痕随句柄首次派发的 turn/dispatch 载荷
+ *    （unsignedPlugins；装配期不另落叙事，TS-6）。
  * （sec-p1-hardening.spec 承载 P1 批证据面；本文件 = 复核 §5 具名口径的独立回归面。）
  */
 import assert from 'node:assert/strict'
@@ -15,6 +18,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { loadSessionLog } from '@lqc123qwe/car-runtime'
 import { pluginRegistryStore, loadPlugins, pluginFileFingerprint } from '../src/host-core/toolSources.ts'
 import { createHostService } from '../src/host-core/service.ts'
 import type { WorkspaceInfo } from '../src/shared/ipc-contract.ts'
@@ -34,12 +38,19 @@ test('TS-1 未验签 enforce 硬拒：CAR_SIG_ENFORCE=1 下 unsigned 插件拒�
   // warn 档（缺省）：unsigned = 横幅放行（指纹一致）
   const warn = await loadPlugins(registry.get())
   assert.equal(warn.states[0]!.status, 'loaded', `warn 档应放行（${warn.states[0]!.error ?? ''}）`)
+  // 0.36.1（清单 C14①）：warn 档横幅随状态透出（内核契约「告警放行并留痕」——此前桌面丢弃 warning、静默装载）
+  assert.match(String(warn.states[0]!.warning), /^CAR-W-SIG: unsigned plugin/, 'warn 档横幅原文在场')
+  assert.ok(
+    String(warn.states[0]!.warning).endsWith(`[fp:${pluginFileFingerprint(file).slice(0, 12)}]`),
+    '横幅带入口文件指纹前缀（与登记指纹同源）',
+  )
   // enforce 档：unsigned = 硬拒（§5「未验签」判据）
   process.env['CAR_SIG_ENFORCE'] = '1'
   try {
     const enforce = await loadPlugins(registry.get())
     assert.equal(enforce.states[0]!.status, 'failed', 'enforce 档 unsigned 必须拒绝')
     assert.match(String(enforce.states[0]!.error), /CAR-E-SIG|签名门/, '拒绝原因 = 签名门')
+    assert.equal(enforce.states[0]!.warning, undefined, '硬拒态无横幅字段（error 承载）')
   } finally {
     delete process.env['CAR_SIG_ENFORCE']
   }
@@ -99,6 +110,64 @@ test('TS-5 PluginsAdd 工作区外策略：工作区内路径拒绝 / 工作区�
       registrations: Array<{ sha256?: string }>
     }
     assert.equal(r.registrations[0]!.sha256, pluginFileFingerprint(outside), '登记即钉指纹')
+  } finally {
+    svc.dispose()
+  }
+})
+
+test('TS-6 未签名告警透出（0.36.1 · 清单 C14①）：plugins:list 状态带 warning + doctor「插件签名」红行 + 会话链留痕（随首次派发）', async () => {
+  const userData = tmpDir('ts6-ud')
+  const root = tmpDir('ts6-ws')
+  writeFileSync(join(root, 'car.config.ts'), "export default { llm: { baseUrl: 'http://127.0.0.1:9', model: 'test-model' } }\n", 'utf8')
+  const svc = createHostService({ userDataDir: userData, modelFnOverride: () => async () => ({ stopReason: 'stop', text: 'x', secretsRedacted: 0 as const }) })
+  const sigRow = (rows: Array<{ label: string; ok: boolean; detail: string }>) => rows.find((r) => r.label === '插件签名')
+  try {
+    const ws = (await svc.dispatch('workspace:register', { path: root })) as WorkspaceInfo
+    // 未装载：绿行陈述缺席事实（非缺陷）
+    const before = sigRow(((await svc.dispatch('doctor:run', { workspaceId: ws.id })) as { rows: Array<{ label: string; ok: boolean; detail: string }> }).rows)
+    assert.ok(before && before.ok === true, '未装载 = 绿行')
+    const file = join(tmpDir('ts6-out'), 'plugin.js')
+    writeFileSync(file, PLUGIN_SRC, 'utf8')
+    await svc.dispatch('plugins:add', { file, manifest: { name: 'ts6-unsigned', version: '1.0.0' } })
+    const sess = (await svc.dispatch('session:create', { workspaceId: ws.id })) as { sessionId: string }
+    // 状态面：warning 透出到 DTO（渲染层插件面板的数据源）
+    const list = (await svc.dispatch('plugins:list')) as { states: Array<{ warning?: string; status: string }> }
+    assert.equal(list.states.length, 1)
+    assert.equal(list.states[0]!.status, 'loaded')
+    assert.match(String(list.states[0]!.warning), /^CAR-W-SIG: unsigned plugin/, 'warn 档横幅随 plugins:list 透出')
+    assert.ok(String(list.states[0]!.warning).endsWith(`[fp:${pluginFileFingerprint(file).slice(0, 12)}]`))
+    // doctor 面：红行如实陈述（计数 + manifest 名；不出路径与指纹）
+    const after = sigRow(((await svc.dispatch('doctor:run', { workspaceId: ws.id })) as { rows: Array<{ label: string; ok: boolean; detail: string }> }).rows)
+    assert.ok(after && after.ok === false, `未签名装载 = doctor 红行（实际 ${JSON.stringify(after)}）`)
+    assert.match(after!.detail, /1 登记插件 · 1 已装载 · 1 未签名（warn 放行）/)
+    assert.match(after!.detail, /ts6-unsigned/)
+    assert.ok(!after!.detail.includes(file) && !after!.detail.includes('[fp:'), '值不打印：路径与指纹不出 doctor 面')
+    // 会话链留痕（0.36.1 · 清单 C14①）：装配期不落叙事；留痕随句柄首次派发的 turn/dispatch 载荷（unsignedPlugins）
+    // ——建会话链上只有 session-start（空会话链长恒 1，未签名插件在位时也不多事件；「干净打开零追加」同保）
+    const chainFile = join(root, '.car', 'sessions', sess.sessionId + '.jsonl')
+    const chain = loadSessionLog(chainFile)
+    assert.equal(chain.brokenAt, null)
+    assert.deepEqual(chain.log.events.map((e) => e.kind), ['system'], '建会话只落 session-start')
+    assert.equal((chain.log.events[0]!.payload as Record<string, unknown>)['type'], 'session-start')
+    // 首个回合派发：turn/dispatch 带 unsignedPlugins（内核签名门契约「告警放行并留痕」）
+    const sent = (await svc.dispatch('turn:send', { workspaceId: ws.id, sessionId: sess.sessionId, text: '跑一轮' })) as { turnId: string }
+    let trace: Record<string, unknown> | undefined
+    for (let i = 0; i < 200 && !trace; i++) {
+      const events = loadSessionLog(chainFile).log.events
+      if (events.some((e) => e.kind === 'turnEnd' && e.turnId === sent.turnId)) {
+        trace = events.find((e) => e.kind === 'system' && e.turnId === sent.turnId && (e.payload as Record<string, unknown>)['type'] === 'turn/dispatch')
+          ?.payload as Record<string, unknown> | undefined
+      }
+      if (!trace) await new Promise((r) => setTimeout(r, 20))
+    }
+    assert.ok(trace, '首个回合的 turn/dispatch 在链（带未签名插件留痕）')
+    assert.ok(!JSON.stringify(loadSessionLog(chainFile).log.events).includes('plugin/signature-gate'), '装配期不落 plugin/signature-gate 叙事')
+    const unsigned = trace!['unsignedPlugins'] as Array<{ id: string; name: string }>
+    assert.equal(unsigned.length, 1)
+    assert.equal(unsigned[0]!.name, 'ts6-unsigned', '留痕带 manifest 名')
+    assert.equal(typeof unsigned[0]!.id, 'string')
+    assert.deepEqual(Object.keys(unsigned[0]!).sort(), ['id', 'name'], '留痕载荷只有 id 与名')
+    assert.ok(!JSON.stringify(trace).includes(file), '留痕不出插件路径')
   } finally {
     svc.dispose()
   }

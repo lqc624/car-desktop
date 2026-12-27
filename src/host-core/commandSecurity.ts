@@ -22,11 +22,17 @@
  *  - fail-closed（H-5）：引号不闭合等无法解析输入 → 判定 ask（合成规则，禁静默放行）；
  *  - 未命中 = null（命令轴无 fallback 语义——直落既有授权编排：策略 session / grant / 人审门，
  *    现行 M3 行为不变，未命中零额外开销）；
- *  - 出厂清单（D-V19-7 + H-5 补充）：deny 6 条不可逆破坏面 + ask 16 条双方言高危面
- *    （原 14 条 + `-enc/-EncodedCommand` / `iex/Invoke-Expression` 编码执行面）；熔断层不复刻
+ *  - 出厂清单（D-V19-7 + H-5 补充 + 0.36.1 C13 补充）：deny 6 条不可逆破坏面 + ask 18 条高危面
+ *    （原 14 条 + `-enc/-EncodedCommand` / `iex/Invoke-Expression` 编码执行面 + git / npm 全局选项面）；熔断层不复刻
  *    （G8/G9 内核已反超——机制版在前，规则面只做清单与门）；
  *  - 预编译缓存：rules 引key（序列化）恒等 = 缓存命中；regex 编译失败 = 规则 inert 跳过
  *    （设置面入口 validate 已拒绝非法 regex，此处为盘上手改兜底）。
+ *  - 0.36.1（清单 C13，2026-12-27）两处漏问收口：① 新增 preset——`git` / `npm` 带全局选项即 ask
+ *    （命令名后插全局选项可绕开 `git push --force` / `git reset --hard` / `git clean -fd` / `npm publish`
+ *    四条 ask；`-C` / `--git-dir=` / `--work-tree` / `npm --prefix` 还会把操作指向别的目录。旧 preset 的
+ *    pattern 有锚定、只增不改）；② `decide()` 在 ask 判定上附带**全部**命中的 ask 规则（`askRules`——
+ *    复合命令遮蔽：旧形态只回首中规则，`rm -rf a && git reset --hard` 在 rm-rf 豁免后整条放行；调用方
+ *    须全部有豁免才放行，确认卡逐条列出）。首中即停的 tier 语义不变。
  */
 
 export type CommandTier = 'allow' | 'ask' | 'deny'
@@ -74,9 +80,15 @@ export function isRedosSuspicious(pattern: string): boolean {
 export interface CommandDecision {
   tier: CommandTier
   rule: CommandRule
+  /**
+   * 0.36.1（清单 C13 ②）：tier='ask' 时命中的**全部** ask 规则（按规则序，首条 = rule）。首中规则之前的
+   * 规则必不命中（首中即停语义不变），其后仍命中的 ask 规则一并给出——调用方须全部有会话级豁免才放行
+   * （复合命令遮蔽：`rm -rf a && git reset --hard` 只豁免 rm-rf 不得整条放行），确认卡逐条列出。
+   */
+  askRules?: CommandRule[]
 }
 
-// ── 出厂预设（D-V19-7：deny 6 + ask 14；双侧方言 win cmd / posix sh——spawn 基底按平台二选一） ──
+// ── 出厂预设（D-V19-7：deny 6 + ask 14；H-5 补 -enc/iex；0.36.1 C13 补 git/npm 全局选项——双侧方言 win cmd / posix sh，spawn 基底按平台二选一） ──
 
 export function factoryCommandSecuritySettings(): CommandSecuritySettings {
   const rules: CommandRule[] = [
@@ -106,6 +118,12 @@ export function factoryCommandSecuritySettings(): CommandSecuritySettings {
     // 锚定——`iex-template` 等标识符不误伤）
     { id: 'preset-ask-pwsh-encoded', pattern: '(?:^|\\s)(-enc|-encodedcommand)\\b', kind: 'regex', tier: 'ask', note: 'PowerShell 编码命令', preset: true },
     { id: 'preset-ask-iex', pattern: '(?:^|\\s)(iex|invoke-expression)(?=\\s|\\(|$)', kind: 'regex', tier: 'ask', note: '表达式动态执行', preset: true },
+    // 0.36.1（清单 C13 ①）：git / npm 带全局选项即 ask——命令名后紧跟 `-` 起头的 token 即全局选项位
+    //（子命令是无 `-` 的词，其选项在子命令之后）。旧 ask 规则要求 `git push` / `git reset --hard` 相邻，
+    // 插入 `-C` / `-c` / `--git-dir=` 即可绕开；`-C` / `--git-dir` / `--work-tree` / `npm --prefix` 还会把
+    // 操作指向别的目录。边界 = 段首 / 空白 / 引号（`cmd /c "git -C x …"` 的原始段可测）。
+    { id: 'preset-ask-git-global-opts', pattern: '(?:^|[\\s"\'])git(?:\\.exe)?\\s+-', kind: 'regex', tier: 'ask', note: 'git 带全局选项（可切换仓库目录 / 改写配置——先确认目标）', preset: true },
+    { id: 'preset-ask-npm-global-opts', pattern: '(?:^|[\\s"\'])npm(?:\\.cmd)?\\s+-', kind: 'regex', tier: 'ask', note: 'npm 带全局选项（可切换项目目录 / 注册源——先确认目标）', preset: true },
   ]
   return { version: 1, updatedAt: Date.now(), rules }
 }
@@ -229,21 +247,24 @@ const FAIL_CLOSED_RULE: CommandRule = {
   note: '命令解析失败（引号不闭合）——fail-closed 人审',
 }
 
-/** 首中即停：prefix = 各段候选集（裸段+剥壳）前缀；regex = 全命令 + 各段双测（段保留原始形态） */
-function firstMatch(rules: readonly CommandRule[], compiled: readonly (RegExp | null)[], haystack: string, segments: string[]): CommandRule | null {
+/** 全量匹配：按规则序返回**全部**命中的规则——首条决定 tier（首中即停语义不变）；其后仍命中的 ask 规则供
+ *  0.36.1（清单 C13 ②）「复合命令全部豁免才放行 + 确认卡逐条列出」使用。prefix = 各段候选集（裸段+剥壳）前缀；
+ *  regex = 全命令 + 各段双测（段保留原始形态）。规则上限 100、命令上限 2000 字符——全量扫描零可感开销 */
+function matchAll(rules: readonly CommandRule[], compiled: readonly (RegExp | null)[], haystack: string, segments: string[]): CommandRule[] {
   const candidates = segments.map(prefixCandidates)
+  const hits: CommandRule[] = []
   for (let i = 0; i < rules.length; i++) {
     const rule = rules[i]!
     if (rule.kind === 'prefix') {
       const pat = rule.pattern.toLowerCase()
-      if (candidates.some((list) => list.some((c) => c.startsWith(pat)))) return rule
+      if (candidates.some((list) => list.some((c) => c.startsWith(pat)))) hits.push(rule)
       continue
     }
     const re = compiled[i]
     if (!re) continue // 编译失败 = inert（validate 已拒非法 regex——盘上手改兜底，禁抛到授权路径）
-    if (re.test(haystack) || segments.some((seg) => re.test(seg))) return rule
+    if (re.test(haystack) || segments.some((seg) => re.test(seg))) hits.push(rule)
   }
-  return null
+  return hits
 }
 
 // ── 引擎（store 闭包；规则缓存键 = settings 序列化——set/reset 后自动失效） ──
@@ -286,13 +307,18 @@ export function createCommandSecurityEngine(store: CommandSecurityStoreLike): Co
   const decide = (command: string): CommandDecision | null => {
     if (typeof command !== 'string' || command.trim().length === 0) return null
     const { segments: rawSegments, unparseable } = splitCommandSegments(command)
-    if (unparseable) return { tier: 'ask', rule: FAIL_CLOSED_RULE } // H-5：无法解析 = fail-closed 人审
+    if (unparseable) return { tier: 'ask', rule: FAIL_CLOSED_RULE, askRules: [FAIL_CLOSED_RULE] } // H-5：无法解析 = fail-closed 人审
     const haystack = normalizeCommand(command)
     if (!haystack) return null
     const segments = rawSegments.map(normalizeCommand).filter((s) => s.length > 0)
     if (segments.length === 0) return null
-    const hit = firstMatch(rulesNow(), cachedCompiled, haystack, segments)
-    return hit ? { tier: hit.tier, rule: hit } : null
+    const hits = matchAll(rulesNow(), cachedCompiled, haystack, segments)
+    const hit = hits[0]
+    if (!hit) return null
+    // 0.36.1（清单 C13 ②）：ask 判定附带全部命中的 ask 规则（只收 ask 档——首中之后仍命中的用户 allow /
+    // deny 规则不改 tier，也不进确认卡）
+    if (hit.tier === 'ask') return { tier: 'ask', rule: hit, askRules: hits.filter((r) => r.tier === 'ask') }
+    return { tier: hit.tier, rule: hit }
   }
   return {
     decide,

@@ -10,6 +10,9 @@
  *    ask = 确认卡（once 放行 / 'session' 记规则豁免——同规则第二命令零卡，不写工具级 grant）/
  *    deny 决议拒 / 超时默认拒绝；执行侧 re-check 直调兜底；
  *  - 回归：未命中零开销（BT-1~BT-6 同款良性命令既有测试不改全绿）。
+ *  - 0.36.1（清单 C13，2026-12-27）两处漏问收口（W5-9a~f）：① git / npm 带全局选项即 ask（ZS-22 反向用例——
+ *    命令名后插全局选项可绕开四条 ask 的形态全部收口；常规形态与旧规则首中不变）；② 复合命令 askRules——
+ *    命中的 ask 规则全部有会话级豁免才放行，否则确认卡逐条列出（已豁免的标明）；'session' 决议一次授全。
  */
 import assert from 'node:assert/strict'
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
@@ -21,10 +24,12 @@ import { createHostService, type HostService, type PushMessage } from '../src/ho
 import { BashTaskManager } from '../src/host-core/bashTasks.ts'
 import {
   createCommandSecurityEngine,
+  enforceProtectedCommandPresets,
   factoryCommandSecuritySettings,
   validateCommandSecuritySettings,
 } from '../src/host-core/commandSecurity.ts'
 import { createCommandSecurityStore } from '../src/host-core/commandSecurityStore.ts'
+import { formatCommandRule, formatCommandRulesHeading } from '../src/shared/authzCardRules.ts'
 import type { CommandSecuritySettings } from '../src/host-core/commandSecurity.ts'
 import type { WorkspaceInfo } from '../src/shared/ipc-contract.ts'
 import type { SessionHandle } from '../src/host-core/session-handle.ts'
@@ -42,11 +47,19 @@ interface Env {
   pushes: PushMessage[]
 }
 
-/** 授权应答器（可按 pending 资源分流决策） */
-function respondAuthz(svc: HostService, decide: (p: { requestId: string; resource: string; tool: string }) => 'once' | 'session' | 'deny' | undefined): void {
+/** 确认卡载荷（0.36.1 C13 ②：commandRules = 命中的全部命令规则） */
+interface PendingCard {
+  requestId: string
+  resource: string
+  tool: string
+  commandRules?: Array<{ id: string; note?: string; granted?: boolean }>
+}
+
+/** 授权应答器（可按 pending 载荷分流决策） */
+function respondAuthz(svc: HostService, decide: (p: PendingCard) => 'once' | 'session' | 'deny' | undefined): void {
   svc.onPush((m) => {
     if (m.topic === 'push:authz-pending') {
-      const p = m.payload as { requestId: string; resource: string; tool: string }
+      const p = m.payload as PendingCard
       const d = decide(p)
       if (!d) return
       setTimeout(() => {
@@ -88,14 +101,18 @@ function scriptedParentModel(
   }
 }
 
-async function makeEnv(steps: Parameters<typeof scriptedParentModel>[0], opts: { authzTimeoutMs?: number } = {}): Promise<Env> {
+async function makeEnv(
+  steps: Parameters<typeof scriptedParentModel>[0],
+  opts: { authzTimeoutMs?: number; respond?: (p: PendingCard) => 'once' | 'session' | 'deny' | undefined } = {},
+): Promise<Env> {
   const userData = tmpDir('ud')
   const root = tmpDir('ws')
   writeFileSync(join(root, 'car.config.ts'), "export default { llm: { baseUrl: 'http://127.0.0.1:9', model: 'test-model' } }\n", 'utf8')
-  const svc = createHostService({ userDataDir: userData, modelFnOverride: scriptedParentModel(steps), ...opts })
+  const svc = createHostService({ userDataDir: userData, modelFnOverride: scriptedParentModel(steps), authzTimeoutMs: opts.authzTimeoutMs })
   const pushes: PushMessage[] = []
   svc.onPush((m) => pushes.push(m))
-  autoAuthz(svc)
+  if (opts.respond) respondAuthz(svc, opts.respond)
+  else autoAuthz(svc)
   const ws = (await svc.dispatch('workspace:register', { path: root })) as WorkspaceInfo
   const sess = (await svc.dispatch('session:create', { workspaceId: ws.id })) as { sessionId: string }
   return { svc, ws, sess, root, pushes }
@@ -229,13 +246,16 @@ test('W5-1d validate：非法 regex / 非法 tier / 缺 pattern 当场拒绝（f
 test('W5-2 store：roundtrip / preset 红线保护（M-7）/ corrupt 回退出厂（不 fail-open）/ reset', () => {
   const ud = tmpDir('store')
   const store = createCommandSecurityStore(ud)
-  assert.equal(store.get().rules.length, 22, '出厂 = deny 6 + ask 16（H-5 补 -enc/iex）')
+  assert.equal(store.get().rules.length, 24, '出厂 = deny 6 + ask 18（H-5 补 -enc/iex；0.36.1 C13 补 git/npm 全局选项）')
   // set 持久化（新实例可读）；M-7：preset 不可删——deny 红线前置 + 缺席 ask preset 尾部恢复
   store.set({ version: 1, rules: [{ id: 'u-1', pattern: 'git push --force', kind: 'prefix', tier: 'ask' }] })
   const store2 = createCommandSecurityStore(ud)
-  assert.equal(store2.get().rules.length, 23, '用户 1 条 + deny 6 前置 + ask 16 尾部恢复')
+  assert.equal(store2.get().rules.length, 25, '用户 1 条 + deny 6 前置 + ask 18 尾部恢复')
   assert.equal(store2.get().rules[0]!.id, 'preset-deny-format', 'deny 红线恒前置（不可被用户规则遮蔽）')
   assert.ok(store2.get().rules.some((r) => r.id === 'u-1'), '用户规则保留')
+  // 0.36.1（C13 ①）：存量设置文件（无新 preset id）打开即自动恢复两条全局选项规则——旧用户免配置获得收口
+  assert.ok(store2.get().rules.some((r) => r.id === 'preset-ask-git-global-opts' && r.tier === 'ask'), 'git 全局选项 preset 尾部恢复')
+  assert.ok(store2.get().rules.some((r) => r.id === 'preset-ask-npm-global-opts' && r.tier === 'ask'), 'npm 全局选项 preset 尾部恢复')
   // 数组形态兼容
   store2.set([{ id: 'u-2', pattern: 'mkfs', kind: 'prefix', tier: 'deny' }] as never)
   assert.ok(store2.get().rules.some((r) => r.id === 'u-2'))
@@ -243,13 +263,13 @@ test('W5-2 store：roundtrip / preset 红线保护（M-7）/ corrupt 回退出�
   // 损坏回退
   writeFileSync(join(ud, 'command-security.json'), '{ broken!!', 'utf8')
   const store3 = createCommandSecurityStore(ud)
-  assert.equal(store3.get().rules.length, 22, '损坏 = 回退出厂（禁 fail-open）')
+  assert.equal(store3.get().rules.length, 24, '损坏 = 回退出厂（禁 fail-open）')
   assert.ok(existsSync(join(ud, 'command-security.json')), '回退态写回')
   // reset
   store3.set({ version: 1, rules: [] })
-  assert.equal(store3.get().rules.length, 22, 'set 空表 = preset 全量恢复（M-7 抹除攻击面收口）')
+  assert.equal(store3.get().rules.length, 24, 'set 空表 = preset 全量恢复（M-7 抹除攻击面收口）')
   const r = store3.reset()
-  assert.equal(r.rules.length, 22)
+  assert.equal(r.rules.length, 24)
   // 非法 regex 拒绝（fail-visible，盘面不变）
   assert.throws(() => store3.set({ version: 1, rules: [{ id: 'x', pattern: 'rm ([-rf', kind: 'regex', tier: 'ask' }] }), /regex 编译失败/)
 })
@@ -357,12 +377,12 @@ test('W5-8 设置通道：get 出厂 / set 校验 fail-visible / reset', async (
   const env = await makeEnv([{ text: '无需任务' }])
   try {
     const st0 = (await env.svc.dispatch('commandSecurity:get', {})) as CommandSecuritySettings
-    assert.equal(st0.rules.length, 22, '出厂清单 22 条（deny 6 + ask 16）')
+    assert.equal(st0.rules.length, 24, '出厂清单 24 条（deny 6 + ask 18）')
     const st1 = (await env.svc.dispatch('commandSecurity:set', {
       version: 1,
       rules: [{ id: 'u-a', pattern: 'git push --force', kind: 'prefix', tier: 'ask' }],
     })) as CommandSecuritySettings
-    assert.equal(st1.rules.length, 23, 'M-7：用户 1 条 + preset 恢复（deny 6 前置 + ask 16 尾部）')
+    assert.equal(st1.rules.length, 25, 'M-7：用户 1 条 + preset 恢复（deny 6 前置 + ask 18 尾部）')
     assert.equal(st1.rules[0]!.id, 'preset-deny-format')
     await assert.rejects(
       () => env.svc.dispatch('commandSecurity:set', { version: 1, rules: [{ id: 'x', pattern: 'rm ([-rf', kind: 'regex', tier: 'ask' }] }),
@@ -370,8 +390,184 @@ test('W5-8 设置通道：get 出厂 / set 校验 fail-visible / reset', async (
       '非法 regex fail-visible',
     )
     const st2 = (await env.svc.dispatch('commandSecurity:reset', {})) as CommandSecuritySettings
-    assert.equal(st2.rules.length, 22)
+    assert.equal(st2.rules.length, 24)
   } finally {
     env.svc.closeAll?.()
   }
+})
+
+// ── 0.36.1（清单 C13）：两处漏问收口 ──
+
+test('W5-9a git / npm 带全局选项即 ask（C13 ① · ZS-22 反向用例）——「命令名后插全局选项」绕过收口，常规形态不误伤', () => {
+  const eng = createCommandSecurityEngine({ get: factoryCommandSecuritySettings })
+  // 绕过形态（修前全部不命中任何规则——四条 ask 都能用「命令名后插全局选项」逃开）
+  assert.equal(eng.decide('git -c k=v reset --hard')?.rule.id, 'preset-ask-git-global-opts')
+  assert.equal(eng.decide('git -C .. push --force')?.rule.id, 'preset-ask-git-global-opts')
+  assert.equal(eng.decide('git --git-dir=.git/../x reset --hard')?.rule.id, 'preset-ask-git-global-opts')
+  assert.equal(eng.decide('npm --prefix .. publish')?.rule.id, 'preset-ask-npm-global-opts')
+  for (const c of ['git -c k=v reset --hard', 'git -C .. push --force', 'git --git-dir=.git/../x reset --hard', 'npm --prefix .. publish']) {
+    assert.equal(eng.decide(c)?.tier, 'ask', `${c} = ask`)
+  }
+  // 壳层 / 复合 / 引号 / 大小写 / 可执行后缀形态
+  assert.equal(eng.decide('cmd /c "git -C .. reset --hard"')?.rule.id, 'preset-ask-git-global-opts', '引号内原始段可测')
+  assert.equal(eng.decide('cd .. && git -C x clean -fd')?.rule.id, 'preset-ask-git-global-opts', '复合后段')
+  assert.equal(eng.decide('start "" git -c a=b push --force')?.rule.id, 'preset-ask-git-global-opts', 'start 剥壳前的原始段')
+  assert.equal(eng.decide('GIT -C .. status')?.rule.id, 'preset-ask-git-global-opts', '小写归一后命中')
+  assert.equal(eng.decide('git.exe -C .. log')?.rule.id, 'preset-ask-git-global-opts')
+  assert.equal(eng.decide('npm.cmd --registry https://x.example install')?.rule.id, 'preset-ask-npm-global-opts')
+  // 不误伤：全局选项位无 `-` 的常规形态照旧（未命中 / 旧规则首中不变）
+  assert.equal(eng.decide('git status'), null)
+  assert.equal(eng.decide('git log --oneline'), null)
+  assert.equal(eng.decide('git commit -m "x"'), null)
+  assert.equal(eng.decide('git push origin main'), null)
+  assert.equal(eng.decide('git push --force origin main')?.rule.id, 'preset-ask-git-push-force', '旧规则首中不变')
+  assert.equal(eng.decide('git reset --hard')?.rule.id, 'preset-ask-git-reset-hard')
+  assert.equal(eng.decide('git clean -fd')?.rule.id, 'preset-ask-git-clean-fd')
+  assert.equal(eng.decide('npm publish')?.rule.id, 'preset-ask-npm-publish')
+  assert.equal(eng.decide('npm install -g pnpm'), null, '子命令之后的选项不在全局选项位')
+  assert.equal(eng.decide('npm run build -- --watch'), null)
+  assert.equal(eng.decide('npx tsc --noEmit'), null, 'npx 不在本规则面（裁决只点 git / npm）')
+  // 边界类 (?:^|[\s"'])：词内 git / npm 不误伤（去掉边界的变异体由此杀）
+  assert.equal(eng.decide('legit -c 1'), null, '词内 git 不误伤')
+  assert.equal(eng.decide('xnpm --version'), null, '词内 npm 不误伤')
+  // 出厂清单：新增两条 preset 在册、受锚定保护（只增不改——旧 22 条 pattern/kind 不变）
+  const factory = factoryCommandSecuritySettings().rules
+  assert.equal(factory.length, 24, 'deny 6 + ask 18')
+  assert.deepEqual(factory.filter((r) => r.id.endsWith('-global-opts')).map((r) => [r.id, r.kind, r.tier, r.preset]), [
+    ['preset-ask-git-global-opts', 'regex', 'ask', true],
+    ['preset-ask-npm-global-opts', 'regex', 'ask', true],
+  ])
+  assert.throws(
+    () => enforceProtectedCommandPresets(factory.map((r) => (r.id === 'preset-ask-git-global-opts' ? { ...r, pattern: 'git\\s+-' } : r))),
+    /锚定校验失败（preset-ask-git-global-opts/,
+    '新 preset 的 pattern 同受锚定（M-7 不可改）',
+  )
+  assert.throws(
+    () => enforceProtectedCommandPresets(factory.map((r) => (r.id === 'preset-ask-npm-global-opts' ? { ...r, tier: 'allow' as const } : r))),
+    /放宽被拒（preset-ask-npm-global-opts/,
+    '新 preset 只能收紧',
+  )
+})
+
+test('W5-9b askRules（C13 ②）：复合命令命中全部 ask 规则（按规则序；首中定 tier；非 ask 档不进）', () => {
+  const eng = createCommandSecurityEngine({ get: factoryCommandSecuritySettings })
+  const d1 = eng.decide('rm -rf a && git reset --hard')
+  assert.equal(d1?.tier, 'ask')
+  assert.equal(d1?.rule.id, 'preset-ask-rm-rf', '首中规则仍是 rule（authorizationId 口径不变）')
+  assert.deepEqual(d1?.askRules?.map((r) => r.id), ['preset-ask-rm-rf', 'preset-ask-git-reset-hard'], '两段命中两条 ask')
+  // 三段三条——按规则序（非命令序）；`git -C ..` 的强推落在全局选项规则上
+  const d2 = eng.decide('npm publish && rm -rf b && git -C .. push --force')
+  assert.equal(d2?.rule.id, 'preset-ask-rm-rf')
+  assert.deepEqual(d2?.askRules?.map((r) => r.id), ['preset-ask-rm-rf', 'preset-ask-npm-publish', 'preset-ask-git-global-opts'])
+  // 单条命中同样给出（确认卡逐条列出的数据源恒在）
+  assert.deepEqual(eng.decide('git reset --hard')?.askRules?.map((r) => r.id), ['preset-ask-git-reset-hard'])
+  // allow / deny 判定不带 askRules；前置 allow 抑制后置 ask 的既有语义不变
+  assert.equal(eng.decide('format c:')?.askRules, undefined)
+  const settings = factoryCommandSecuritySettings()
+  settings.rules = [{ id: 'u-allow-git', pattern: 'git push', kind: 'prefix', tier: 'allow' }, ...settings.rules]
+  const suppressed = createCommandSecurityEngine({ get: () => settings }).decide('git push --force')
+  assert.equal(suppressed?.tier, 'allow')
+  assert.equal(suppressed?.askRules, undefined, 'allow 抑制 ask——规则序判据不变')
+  // 首中之后仍命中的用户 deny / allow 不进 askRules（不改 tier——首中即停既有语义；不上卡）
+  const s2 = factoryCommandSecuritySettings()
+  s2.rules = [...s2.rules, { id: 'u-deny-zzz', pattern: 'echo zzz', kind: 'prefix', tier: 'deny' }, { id: 'u-allow-q', pattern: 'echo q', kind: 'prefix', tier: 'allow' }]
+  const d3 = createCommandSecurityEngine({ get: () => s2 }).decide('rm -rf a && echo zzz && echo q')
+  assert.equal(d3?.tier, 'ask')
+  assert.deepEqual(d3?.askRules?.map((r) => r.id), ['preset-ask-rm-rf'], '只收 ask 档')
+  // fail-closed 合成规则同形态
+  assert.deepEqual(eng.decide('echo "unclosed')?.askRules?.map((r) => r.id), ['failclosed-unparsed'])
+})
+
+test('W5-9c E2E 复合命令遮蔽收口（C13 ②）：部分豁免仍弹卡（卡上逐条列出、标明已豁免）', async () => {
+  const cards: PendingCard[] = []
+  const env = await makeEnv(
+    [
+      { tool: 'bash_run', args: { command: 'rm -rf .car/tmp/a' } }, { text: '一轮收口' },
+      { tool: 'bash_run', args: { command: 'rm -rf .car/tmp/b && git reset --hard' } }, { text: '二轮收口' },
+    ],
+    {
+      // 单条命令卡 = session（记 rm-rf 规则豁免）；复合命令卡 = deny
+      respond: (p) => {
+        cards.push(p)
+        return p.resource.includes('&&') ? 'deny' : 'session'
+      },
+    },
+  )
+  try {
+    await sendTurn(env, '清临时目录 a')
+    await waitFor(() => sysPayloads(env, 'bash/exit').length >= 1, '第一任务退出')
+    await sendTurn(env, '清 b 并重置')
+    await waitForTurnEnd(env)
+    // 旧缺陷形态 = rm-rf 已豁免 → 整条复合命令放行（git reset --hard 借道逃审）；现 = 仍弹卡
+    assert.equal(cards.length, 2, '两轮各一张卡（部分豁免不放行）')
+    const card = cards[1]!
+    assert.ok(card.resource.includes('git reset --hard'))
+    assert.ok(card.requestId.includes(':command-rule:preset-ask-rm-rf:'), '卡 id 仍带首中规则 id（审计口径不变）')
+    assert.deepEqual(card.commandRules, [
+      { id: 'preset-ask-rm-rf', note: '递归强删', granted: true },
+      { id: 'preset-ask-git-reset-hard', note: '丢弃本地改动' },
+    ], '卡上逐条列出全部命中规则（已豁免的标明）')
+    assert.ok(toolErrorsOf(env).some((e) => e === 'authorization-denied'), 'deny 决议 = authorization-denied')
+    assert.equal(sysPayloads(env, 'bash/start').length, 1, '复合命令零启动（只启动了第一轮）')
+    assert.equal(
+      authzEventsOf(env).filter((e) => String(e.payload['authorizationId']).includes(':command-grant:')).length,
+      0,
+      '复合命令没有走 command-grant 放行（旧缺陷形态下这里会多出一条豁免放行审计行）',
+    )
+  } finally {
+    env.svc.closeAll?.()
+  }
+})
+
+test('W5-9d E2E 全部豁免才免卡（C13 ②）：两条规则各自豁免后，复合命令零卡直放行', async () => {
+  const env = await makeEnv([
+    { tool: 'bash_run', args: { command: 'rm -rf .car/tmp/a' } }, { text: '一轮收口' },
+    { tool: 'bash_run', args: { command: 'git reset --hard' } }, { text: '二轮收口' },
+    { tool: 'bash_run', args: { command: 'rm -rf .car/tmp/b && git reset --hard' } }, { text: '三轮收口' },
+  ])
+  try {
+    await sendTurn(env, '清临时目录 a')
+    await waitFor(() => sysPayloads(env, 'bash/exit').length >= 1, '第一任务退出')
+    await sendTurn(env, '重置')
+    await waitFor(() => sysPayloads(env, 'bash/exit').length >= 2, '第二任务退出')
+    await sendTurn(env, '清 b 并重置')
+    await waitFor(() => sysPayloads(env, 'bash/exit').length >= 3, '第三任务退出')
+    const cards = pendingPushes(env)
+    assert.equal(cards.length, 2, '前两轮各一张卡（两条规则各自记豁免）；第三轮复合命令零卡')
+    assert.equal(cards.some((c) => c.resource.includes('&&')), false, '复合命令免卡')
+    assert.equal(sysPayloads(env, 'bash/start').length, 3, '三轮均放行')
+    const grants = authzEventsOf(env).filter((e) => String(e.payload['authorizationId']).includes(':command-grant:preset-ask-rm-rf:'))
+    assert.equal(grants.length, 1, '第三轮豁免放行落 decideBySessionPolicy 审计行（authorizationId 带首中规则 id）')
+  } finally {
+    env.svc.closeAll?.()
+  }
+})
+
+test('W5-9e E2E 复合卡的 session 决议一次授全（C13 ②）：卡上列出的规则后续单独出现零卡', async () => {
+  const env = await makeEnv([
+    { tool: 'bash_run', args: { command: 'rm -rf .car/tmp/a && git reset --hard' } }, { text: '一轮收口' },
+    { tool: 'bash_run', args: { command: 'git reset --hard' } }, { text: '二轮收口' },
+  ])
+  try {
+    await sendTurn(env, '清 a 并重置')
+    await waitFor(() => sysPayloads(env, 'bash/exit').length >= 1, '第一任务退出')
+    await sendTurn(env, '再重置')
+    await waitFor(() => sysPayloads(env, 'bash/exit').length >= 2, '第二任务退出')
+    assert.equal(pendingPushes(env).length, 1, '只有复合命令那张卡；后段规则单独出现零卡（一次授全）')
+    assert.equal(sysPayloads(env, 'bash/start').length, 2)
+    assert.ok(
+      authzEventsOf(env).some((e) => String(e.payload['authorizationId']).includes(':command-grant:preset-ask-git-reset-hard:')),
+      '第二轮走 git-reset-hard 的豁免放行审计行',
+    )
+  } finally {
+    env.svc.closeAll?.()
+  }
+})
+
+test('W5-9f 卡面文案（纯函数）：规则条目 / 已豁免标注 / 单条与多条标题', () => {
+  assert.equal(formatCommandRule({ id: 'preset-ask-rm-rf', note: '递归强删' }), 'preset-ask-rm-rf（递归强删）')
+  assert.equal(formatCommandRule({ id: 'preset-ask-rm-rf', note: '递归强删', granted: true }), 'preset-ask-rm-rf（递归强删）——本会话已豁免')
+  assert.equal(formatCommandRule({ id: 'u-1' }), 'u-1', '无 note 只出 id')
+  assert.equal(formatCommandRulesHeading([{ id: 'a' }]), '命中命令规则')
+  assert.equal(formatCommandRulesHeading([{ id: 'a' }, { id: 'b' }]), '命中命令规则（2 条——复合命令逐条对质，须全部有豁免才免卡）')
 })

@@ -451,6 +451,13 @@ export function SecurityView() {
           <span className="dim">「会话内放行」仅可在会话内切换（chat 工具栏策略菜单），不作为出厂默认。</span>
         </div>
       )}
+      {/* 0.36.1（清单 D6）：已知局限声明——fs 规则（含 .car 拒绝红线）只管 fs_* 工具，shell 与 PTC worker 不经规则面 */}
+      <p className="dim" data-testid="d6-bash-boundary-note">
+        已知局限（D6）：「会话内放行」或单次批准后的 <code>bash_run</code> 没有文件系统边界——文件规则
+        （含 <code>.car\</code> 拒绝红线）只约束 fs_* 工具，shell 可以直接改写工作区外的文件，以及
+        <code>.car\memory</code> 与 <code>.car\sessions</code>（审计链本体）；命令安全规则只按命令内容判
+        deny / ask，不是沙盒。PTC 子代理的 <code>run_code</code> 同理（worker 内有完整 Node）。
+      </p>
 
       {/* C9（G-1 · D-V17-2）：bash env 继承声明（单用户桌面默认信任模型——行为零改动，仅文案） */}
       <p className="dim">

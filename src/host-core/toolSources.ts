@@ -10,6 +10,9 @@
  *    落盘（plugin-paths.json 同档持久），装载时重算比对——**指纹不一致 = 拒绝装载**（agent
  *    改写已登记插件再 import 的持久执行原语面收口；存量无指纹登记 = fail-visible 要求重登记）；
  *    登记路径须在工作区外（service PluginsAdd 承担——agent 可写区不放持久代码源）；
+ *  - **C14①（0.36.1）· 未签名告警透出**：内核 verifyPluginFile 契约 =「warning 非空时调用方必须
+ *    告警放行并留痕」（verifier.ts）——warn 档未签名放行的横幅进 PluginState.warning（插件面板 /
+ *    doctor「插件签名」行呈现，会话链落 plugin/signature-gate 叙事留痕），不再静默装载；
  *  - MCP 装载源 = 工作区 car.config `mcp.servers`（K-3 schema 已有）→ McpGateway.register
  *    （stdio/HTTP 双传输，逐 server 隔离 try/catch——单 server 失败不阻塞其余装载，R-2）；
  *  - **T-22 缺省 write**：ToolReg/McpToolDefinition 未声明按最高约束（内核侧已收敛，桥面二次兜底）；
@@ -102,6 +105,9 @@ export interface PluginState {
   status: 'loaded' | 'failed'
   tools: string[]
   error?: string
+  /** C14①（0.36.1）：签名门 warn 档放行的横幅原文（内核 CAR-W-SIG + 指纹前缀）——在场 = 该插件
+   *  未验签装载（桌面无信任根配置面：缺省下带 sidecar 的插件同按 unsigned 处理）；已验签 = 缺省 */
+  warning?: string
 }
 
 export interface PluginLoadResult {
@@ -133,6 +139,8 @@ export async function loadPlugins(entries: readonly PluginRegistration[]): Promi
       if (!gate.allowed) {
         throw new Error(gate.error ?? 'CAR-E-DESKTOP: 插件签名门拒绝（H-3）')
       }
+      // C14①：warn 档放行的未签名横幅随状态透出（面板 / doctor / 会话链留痕）——内核契约「告警放行并留痕」
+      const gateWarning = gate.warning
       const currentFp = gate.manifestHash ?? pluginFileFingerprint(entry.file)
       if (currentFp !== entry.sha256) {
         throw new Error(`CAR-E-DESKTOP: 插件文件指纹变化（已登记 ${entry.sha256.slice(0, 12)} / 当前 ${currentFp.slice(0, 12)}）——文件已被修改，拒绝装载（H-3 指纹钉；确属本人更新请先移除登记再重新登记）`)
@@ -143,7 +151,14 @@ export async function loadPlugins(entries: readonly PluginRegistration[]): Promi
         registerTool: (t: { name: string; run: (args: Record<string, unknown>) => Promise<unknown>; description?: string; parameters?: unknown; declaredSideEffect?: 'readonly' | 'write' }) => collected.push(t),
         getRegisteredTools: () => collected,
       })
-      const state: PluginState = { id: entry.id, name: plugin.manifest.name, version: plugin.manifest.version, status: 'loaded', tools: [] }
+      const state: PluginState = {
+        id: entry.id,
+        name: plugin.manifest.name,
+        version: plugin.manifest.version,
+        status: 'loaded',
+        tools: [],
+        ...(gateWarning ? { warning: gateWarning } : {}),
+      }
       for (const t of collected) {
         if (names.has(t.name)) throw new Error(`CAR-E-DESKTOP: 跨源工具同名冲突（${t.name}）——禁静默覆盖`)
         names.add(t.name)

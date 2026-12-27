@@ -178,7 +178,7 @@ test('M-7 commandSecurity：抹除全量恢复 + 放宽拒绝 + 锚定校验', (
   const ud = tmpDir('m7-cmd')
   const store = createCommandSecurityStore(ud)
   const wiped = store.set({ version: 1, rules: [] }) as CommandSecuritySettings
-  assert.equal(wiped.rules.length, 22, 'deny 6 + ask 16 全量恢复')
+  assert.equal(wiped.rules.length, 24, 'deny 6 + ask 18 全量恢复（0.36.1 C13 补 git/npm 全局选项两条）')
   assert.equal(wiped.rules[0]!.id, 'preset-deny-format', 'deny 红线恒前置')
   assert.equal(wiped.rules[5]!.id, 'preset-deny-vssadmin-delete', 'deny 块保持工厂序')
   // 放宽拒绝（deny → ask = 复核攻击面「deny 退化为授权流程」）

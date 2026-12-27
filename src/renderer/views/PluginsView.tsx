@@ -3,9 +3,18 @@ import type { PluginStateDTO, ToolSourceHotStateDTO, WorkspaceInfo } from '../..
 
 /**
  * S4-S1 插件装载面（只读呈现——立项书 F-D4）：登记管理（userData/plugin-paths.json）+
- * 装载状态（mountPlugin 真实结果组合呈现——verify/topo 标注 SKIPPED，K-S4-1 候选登记）+
+ * 装载状态（mountPlugin 真实结果组合呈现——topo 标注 SKIPPED，K-S4-1 候选登记）+
  * 工具清单（T-22 缺省 write——工具调用过 M3 授权门留痕）。
+ * 0.36.1（清单 C14①）：签名门 warn 档的未签名横幅随装载状态透出（内核契约「告警放行并留痕」——
+ * 此前只读 allowed / error，缺省 warn 下未签名插件静默装载）。
  */
+
+/** 装载报告 verify 阶段标记（签名门先于一切 import——未签名 warn 放行 / 门拒 / 通过） */
+function verifyMarkOf(s: PluginStateDTO): string {
+  if (s.warning) return '⚠ 未签名（warn 放行）'
+  if (s.status === 'failed' && /CAR-E-SIG|签名门/.test(s.error ?? '')) return '✕'
+  return '✓'
+}
 
 export function PluginsView({ selected }: { selected: WorkspaceInfo | null }) {
   const [registrations, setRegistrations] = useState<Array<{ id: string; file: string; manifest: unknown; sha256?: string }>>([])
@@ -90,7 +99,8 @@ export function PluginsView({ selected }: { selected: WorkspaceInfo | null }) {
       <h2>插件</h2>
       <p className="dim">
         装载走内核 mountPlugin 全纪律（manifest 校验 / erasable-only 门 / ApiImpl 收集）· 工具调用一律过
-        M3 授权门留痕（T-22：未声明 sideEffect 按最高约束）· 签名门完整报告面随内核候选 K-S4-1。
+        M3 授权门留痕（T-22：未声明 sideEffect 按最高约束）· 签名门先于一切 import（CAR_SIG_ENFORCE=1
+        硬拒 / 缺省 warn——未签名横幅在下方装载状态透出，并落 doctor「插件签名」行）· topo 阶段报告随内核候选 K-S4-1。
       </p>
       {error && (
         <div className="error" role="alert">
@@ -140,12 +150,18 @@ export function PluginsView({ selected }: { selected: WorkspaceInfo | null }) {
       {states === null && <p className="dim">尚未装载（创建会话时发生）。</p>}
       {states?.length === 0 && <p className="dim">无登记插件。</p>}
       {states?.map((s) => (
-        <div key={s.id} className={`banner ${s.status === 'loaded' ? 'ok' : 'err'}`}>
+        <div key={s.id} className={`banner ${s.status === 'loaded' ? (s.warning ? 'warn' : 'ok') : 'err'}`} data-testid="plugin-state">
           <b>{s.name ?? s.id}</b>
           {s.version && <small> @{s.version}</small>} · <span className="tag">{s.status === 'loaded' ? '已装载' : '装载失败'}</span>
           {s.status === 'loaded' && <div className="dim">工具：{s.tools.length ? s.tools.map((t) => <code key={t}>{t}</code>) : '（无工具注册）'}</div>}
           {s.error && <div className="dim">{s.error}</div>}
-          <div className="dim">阶段：discover ✓ · parse ✓ · validate {s.status === 'loaded' ? '✓' : '✕'} · register {s.status === 'loaded' ? '✓' : 'SKIPPED'} · verify/topo SKIPPED（K-S4-1）</div>
+          {/* C14①：未签名横幅——warn 档放行只有指纹钉兜底，来源与完整性未经签名验证 */}
+          {s.warning && (
+            <div role="alert" data-testid="plugin-unsigned-warning">
+              ⚠ 未签名装载：{s.warning}
+            </div>
+          )}
+          <div className="dim">阶段：discover ✓ · parse ✓ · validate {s.status === 'loaded' ? '✓' : '✕'} · register {s.status === 'loaded' ? '✓' : 'SKIPPED'} · verify {verifyMarkOf(s)} · topo SKIPPED（K-S4-1）</div>
         </div>
       ))}
 

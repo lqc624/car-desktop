@@ -100,7 +100,7 @@ test('L-5 ReDoS 启发式：嵌套量词 validate 拒绝 + 引擎 inert + 出厂
   assert.equal(isRedosSuspicious('(?:\\w+)+\\s'), true)
   // 出厂 preset 全通过（启发式不误伤既有清单）
   const factory = validateCommandSecuritySettings(factoryCommandSecuritySettings())
-  assert.equal(factory.rules.length, 22)
+  assert.equal(factory.rules.length, 24, 'deny 6 + ask 18（0.36.1 C13 补 git/npm 全局选项两条）')
   // 盘上手改兜底：引擎对 ReDoS 形态规则 inert（不抛到授权路径）
   const eng = createCommandSecurityEngine({
     get: () => ({ version: 1, updatedAt: 0, rules: [{ id: 'x-redos', pattern: '(a+)+$', kind: 'regex', tier: 'deny' }] }),

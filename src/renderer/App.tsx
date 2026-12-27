@@ -32,6 +32,7 @@ import { COMPACTION_THRESHOLD_PCT } from '../shared/compaction-policy'
 import { settlementRow, type SettlementLite } from '../shared/settlement-rows'
 import { browserRow } from '../shared/browser-rows'
 import { blockedHint, isReasoningLevelAllowed, type ReasoningLimitsDTO } from '../shared/reasoning-limits'
+import { formatCommandRule, formatCommandRulesHeading } from '../shared/authzCardRules'
 import { activeTurnOf, addPendingCard, optimisticRunningTurn, runtimeIsNewer, settleOpenRuntime, type RuntimeFlightEntry, type RuntimeVersion } from './session-runtime'
 import { alignProjection, createProjectionStore, type ProjectionStore } from './session-projection'
 import { createOpenLifecycle, type OpenLifecycle } from './session-open-lifecycle'
@@ -1811,6 +1812,8 @@ export function App() {
         if (p.outcome === 'timeout') setStatus('授权超时——内核默认拒绝（timeout-default-deny）')
         // 0.23.0（S-01）：cancelled = 停止终结等待卡或会话收口（0.23 前仅会话关闭一形）
         if (p.outcome === 'cancelled') setStatus('授权请求已取消（回合停止或会话关闭）')
+        // 0.36.1（清单 C14②）：批准返回后复查否决——等待期间策略 / 规则已变，本次未执行（否决事实已落链）
+        if (p.veto) setStatus(`已批准但未执行——${p.veto}`)
         return prev.filter((x) => x.requestId !== p.requestId)
       })
     })
@@ -2082,9 +2085,13 @@ export function App() {
       setContextWindow(r.contextWindow ?? null)
       // 思考档位护栏（2026-12-20）：随打开响应落地（缺席 = 旧宿主/假模型桥 → 全放行）
       setReasoningLimits(r.reasoningLimits ?? null)
-      // 会话策略 = 链上最近一次 session/policy，无则回退安全中心默认值
+      // 0.36.1（清单 C14②）：会话策略以宿主实际执行值为准——open 响应 policy = 句柄现值（重启后
+      // 句柄按安全中心默认值重建，链上旧的 session/policy 不代表当前执行策略）。无句柄（只读回放 /
+      // 旧宿主）才回退链上最近一次 session/policy，再无则安全中心默认值
       const polEvent = [...mergedEvents].reverse().find((e) => e.kind === 'system' && (e.payload as Record<string, unknown>)['type'] === 'session/policy')
-      if (polEvent) {
+      if (r.policy) {
+        setPolicy(r.policy)
+      } else if (polEvent) {
         setPolicy((polEvent.payload as Record<string, unknown>)['policy'] as SessionPolicyDTO)
       } else {
         window.car
@@ -4579,7 +4586,7 @@ export function App() {
                     {(
                       [
                         ['default', '默认安全', '规则外操作弹审批门 · 120s 超时默认拒绝'],
-                        ['session', '会话内放行', '工具调用自动批准（拒绝红线仍先决）· 逐次 policy 落链'],
+                        ['session', '会话内放行', '工具调用自动批准（拒绝红线仍先决）· 逐次 policy 落链 · 已知局限：bash_run 无文件系统边界（shell 可改工作区外与 .car，含 memory / sessions）'],
                         ['readonly', '只读模式', '写/删一律拒绝留痕 · 查询类照常（凭据目录询问档不削弱）'],
                       ] as const
                     ).map(([p, label, desc]) => (
@@ -4972,6 +4979,18 @@ export function App() {
                       </button>
                     )}
                   </div>
+                  {/* 0.36.1（清单 C13 ②）：命令安全 ask 命中的全部规则——复合命令逐条列出（旧卡只显示命令本身，
+                      首中规则之外的命中被遮蔽）；已豁免的规则标明，仍列出 */}
+                  {p.commandRules !== undefined && p.commandRules.length > 0 && (
+                    <div className="authz-rules" data-testid="authz-command-rules">
+                      <div>{formatCommandRulesHeading(p.commandRules)}</div>
+                      <ol>
+                        {p.commandRules.map((r) => (
+                          <li key={r.id}>{formatCommandRule(r)}</li>
+                        ))}
+                      </ol>
+                    </div>
+                  )}
                   <input
                     className="authz-note"
                     placeholder="附注（可选，≤500 字符——批准/拒绝理由随决策落审计链）"

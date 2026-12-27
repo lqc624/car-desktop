@@ -15,7 +15,9 @@
  *  - 推送（D-S2-1）：sink 序 = store.append(fsync) 先、emit 后——推送失败不破坏落链
  *    （emit 永不 throw；内核 sink throw = fail-fast 语义仅留给盘面失败）；
  *  - 授权审计事件形态 = 内核 #commit：kind:'turnEnd' + turnId:'authz:*'（渲染层按
- *    turnId 前缀区分，不当真 turn 收口渲染）。
+ *    turnId 前缀区分，不当真 turn 收口渲染）；
+ *  - 人审等待后复查（0.36.1 · 清单 C14②）：批准返回后重读一次会话策略与 deny 类规则——等待期间
+ *    策略 / 规则已变 = 不派发并补记（链上 APPROVED 之后追加 DENIED 复查叙事、resolved 推送带 veto、不写 grant）。
  */
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import {
@@ -36,8 +38,9 @@ import {
 import type { AskQuestion, AuthzPendingPush, AuthzResolvedPush, QuestionPendingPush, QuestionResolvedPush, QuestionAnswerInput, RunProgressState, SessionEventDTO, SessionRuntimeState, SessionUsageResult } from '../shared/ipc-contract.ts'
 import { parseEventLine } from './model.ts'
 import type { ReasoningLimitsSource } from '../shared/reasoning-limits.ts'
+import { AUTHZ_RECHECK_TAIL } from '../shared/authzCardRules.ts'
 import { askUserTool, builtinTools, fileActionOf } from './tools.ts'
-import { mergeToolSources } from './toolSources.ts'
+import { mergeToolSources, type PluginState } from './toolSources.ts'
 import type { CapabilityEntry } from './capabilities.ts'
 import type { FileSecurityEngine } from './fileSecurity.ts'
 import type { CommandSecurityEngine } from './commandSecurity.ts'
@@ -86,6 +89,12 @@ import {
  * decideByUser 同源 timeoutMs）原子终结等待器的解析取值；'cancelled' = 停止/会话收口。
  */
 export type AuthzResponse = 'once' | 'session' | 'deny' | 'cancelled' | 'timeout'
+
+/** C14①（0.36.1）：未签名 warn 放行的插件——只出 id 与 manifest 名，不出路径与指纹 */
+export interface UnsignedPluginNote {
+  id: string
+  name: string
+}
 
 // ── T-25（PRD C-3）：附件双形态分类（文本全文 ≤200KB / 路径登记） ──
 
@@ -312,6 +321,13 @@ export class SessionHandle {
   /** T-FV-2：后台 bash 任务面（attachBashTasks 接线——工具入注册表 + 级联 + 孤儿收割） */
   private bashTasks: BashTaskManager | null = null
   private browserTasks: BrowserTasks | null = null
+  /**
+   * C14①（0.36.1 · 清单 C14①）：未签名 warn 放行插件登记（内核签名门契约「告警放行并留痕」——面板 /
+   * doctor 之外链上留 id 与 manifest 名，不出路径）。装配期不另落叙事（既有契约「空会话链长恒 1」「干净
+   * 打开零追加」不动）；留痕随**本句柄首次派发**的 turn/dispatch 载荷（unsignedPlugins）落链，只带一次。
+   */
+  private unsignedPlugins: UnsignedPluginNote[] = []
+  private unsignedNoteDue = true
   /** T-MP 快照字段退役（WB-2P 实时跟随——每轮对账 store 渲染文本 vs 链上最后注入，见 prepareTurn） */
   /**
    * 批 C（0.23.0 / S-05）：排队意图的冻结发送选项（turnId → memoryInject）——入队时刻的发送
@@ -635,6 +651,14 @@ export class SessionHandle {
   /** 链上留痕（model/set、session/rename、session/delete——resumable 才可落；索引面为标题/删除态权威） */
   appendNarrative(type: string, extra: Record<string, unknown> = {}): void {
     this.log.append('runtime', 'system', 'session', { type, ...extra })
+  }
+
+  /** C14①（0.36.1）：未签名 warn 放行的插件登记（service 在建会话 / 打开两条建句柄路径调用）——随本句柄
+   * 首次派发的 turn/dispatch 载荷落链；无未签名装载 = 不登记，缺席即事实。值只出 id 与 manifest 名 */
+  noteUnsignedPlugins(states: readonly PluginState[]): void {
+    this.unsignedPlugins = states
+      .filter((s) => s.status === 'loaded' && !!s.warning)
+      .map((s) => ({ id: s.id, name: s.name ?? s.id }))
   }
 
   /**
@@ -1360,7 +1384,15 @@ export class SessionHandle {
     // 1.27.4 / 0.23.0（S-10 / 2026-12-04 交互复核）：调度叙事——回合被拾起执行即落 turn/dispatch
     //（model_visible=0：对象形态 system 不投影，与 settlement 同纪律；链序 = user 之后、首个请求
     // 快照之前）。内核恢复层据此区分「已派发中断」与「从未派发」（旧链无任何叙事 = unknown，不猜）。
-    this.log.append('runtime', 'system', turnId, { type: 'turn/dispatch', turnId })
+    // C14①（0.36.1）：未签名 warn 放行的插件随**本句柄首次派发**的 turn/dispatch 载荷落链（只带一次；无
+    // 未签名装载 = 不带该键）——装配期不另落叙事（空会话链长恒 1 / 干净打开零追加两条契约不动）。
+    const unsignedNote = this.unsignedNoteDue ? this.unsignedPlugins.map((u) => ({ ...u })) : []
+    if (this.unsignedNoteDue) this.unsignedNoteDue = false
+    this.log.append('runtime', 'system', turnId, {
+      type: 'turn/dispatch',
+      turnId,
+      ...(unsignedNote.length ? { unsignedPlugins: unsignedNote } : {}),
+    })
     const tools = new Map<string, HostToolDef>(this.allTools.map((t) => [t.name, t]))
     // CR-1：检查点间隔 = 内核单回合步数上限（缺省 32 = 内核缺省，行为不变）
     const settings = this.continuationSettings()
@@ -2118,6 +2150,7 @@ export class SessionHandle {
    * ①′会话策略「会话内放行」后置于规则面（拒绝红线仍先决）——逐次 decideBySessionPolicy 落链；
    * ②会话 grant 面（按工具——平台 sessionGrants 同口径）：命中走 decideBySessionPolicy 幂等落链；
    * ③人审门（现行 S2 流程原样）：decideByUser 120s 超时默认拒绝，三档 once/session/deny。
+   *   批准返回后复查一次（0.36.1 · C14②，recheckAfterHumanWait）：等待期间会话策略 / 规则已变 = 不派发并补记。
    * ⓪⁴命令安全规则面（WB-5：bash_run 命令内容首中即停——deny 硬拒 / allow 直判 / ask 恒走人审门
    *   且会话策略与 grants 不短路；'session' 决议记规则 id 豁免）；
    * capability 按工具分派（K-FS-3：fs-read/fs-write/fs-delete；未知工具按最高约束 fs-write——T-22）。
@@ -2301,8 +2334,12 @@ export class SessionHandle {
             )
             return true
           }
-          // ask：会话级规则豁免命中 → decideBySessionPolicy 幂等落链放行；否则恒走人审门
-          if (this.commandGrants.has(ruleId)) {
+          // ask（0.36.1 · 清单 C13——复合命令遮蔽收口）：命中的 ask 规则**全部**有会话级豁免才放行
+          //（旧形态只看首中规则：`rm -rf a && git reset --hard` 在 rm-rf 豁免后整条放行，后段借道逃审）；
+          // 否则恒走人审门，确认卡逐条列出全部命中规则（已豁免的也列出并标明）；'session' 决议 =
+          // 对卡上列出的全部规则记会话级豁免（不写工具级 grant——防一豁免放行全部命令）
+          const askRules = cd.askRules ?? [cd.rule]
+          if (askRules.every((r) => this.commandGrants.has(r.id))) {
             this.authz.decideBySessionPolicy({
               authorizationId: `${this.sessionId}:command-grant:${ruleId}:${call.id}`,
               actor: 'user',
@@ -2316,7 +2353,16 @@ export class SessionHandle {
             capability,
             command,
             `${this.sessionId}:${this.currentTurnIdValue}:command-rule:${ruleId}:${call.id}`,
-            () => this.commandGrants.add(ruleId),
+            () => {
+              for (const r of askRules) this.commandGrants.add(r.id)
+            },
+            {
+              commandRules: askRules.map((r) => ({
+                id: r.id,
+                ...(r.note ? { note: r.note } : {}),
+                ...(this.commandGrants.has(r.id) ? { granted: true } : {}),
+              })),
+            },
           )
         }
       }
@@ -2405,6 +2451,46 @@ export class SessionHandle {
   }
 
   /**
+   * 0.36.1（清单 C14②）：人审等待后复查——策略 / 规则 / grant 的检查都在 `await decideByUser`
+   * 之前，确认卡挂着期间把会话策略切到 readonly（或把规则改成 deny），批准返回后原先照样派发。
+   * 批准返回后按同一批判定面重读一次：仍被**只读策略或 deny 类规则**拒绝 = 不派发并补记
+   *（链上本次 APPROVED/user 之后追加一条 DENIED 的复查叙事——审计可答「批准了为什么没执行」），
+   * 本次不写 grant。只复查 deny 类（readonly / 文件规则 deny 与工作区外 / 命令规则 deny / 网络轴
+   * 非放行）——ask 已由本次人审兑现、allow 无碍。返回否决原因（null = 复查通过）。
+   */
+  private recheckAfterHumanWait(call: { id: string; tool: string; args: Record<string, unknown> }): string | null {
+    const action = fileActionOf(call.tool)
+    if (this.policy === 'readonly' && action !== 'read' && call.tool !== 'browser_read') {
+      return `session-policy:readonly deny ${action ?? call.tool}${AUTHZ_RECHECK_TAIL}`
+    }
+    if (action && this.fileSecurity) {
+      const d = this.fileSecurity.decide(action, call.args['path'], this.workspaceRoot)
+      if (d.tier === 'deny') {
+        return `${d.rule ? `file-rule:${d.rule.id} deny ${action}` : `file-arg:missing-path deny ${action}`}${AUTHZ_RECHECK_TAIL}`
+      }
+      if (d.tier === 'fallback-outside') return `file-fallback:outside-workspace deny ${action}${AUTHZ_RECHECK_TAIL}`
+    }
+    if (call.tool === 'bash_run' && this.commandSecurity) {
+      const command = typeof call.args['command'] === 'string' ? String(call.args['command']) : ''
+      const cd = command.trim() ? this.commandSecurity.decide(command) : null
+      if (cd?.tier === 'deny') return `command-rule:${cd.rule.id} deny（${cd.rule.note ?? cd.rule.pattern}）${AUTHZ_RECHECK_TAIL}`
+    }
+    if (this.fileSecurity) {
+      const url =
+        call.tool.startsWith('mcp_')
+          ? (this.mcpToolUrl?.get(call.tool) ?? null)
+          : call.tool === 'browser_open' && typeof call.args['url'] === 'string'
+            ? call.args['url']
+            : null
+      if (url) {
+        const nd = this.fileSecurity.decideNetwork(url)
+        if (nd && nd.tier !== 'allow') return `net-rule:${nd.rule.id} ${nd.tier} ${nd.rule.pattern}${AUTHZ_RECHECK_TAIL}`
+      }
+    }
+    return null
+  }
+
+  /**
    * ③人审门（B-2 从 authorize 编排提取共用——正常门与高危门同源）：内核 decideByUser 120s
    * 超时默认拒绝；三档响应。session 档授予面：browser_open = 域名粒度持久化（§4.7——写失败
    * 不阻断本次已批准授权，下次派发重查自然缺失 = 再次人审）；其余工具 = 工具粒度内存 grant。
@@ -2416,6 +2502,8 @@ export class SessionHandle {
     authorizationId: string,
     /** WB-5：'session' 决议的授予面覆盖（命令安全 = 规则 id 豁免——不写工具级 grant；缺省 = 既有行为） */
     grantOnSession?: () => void,
+    /** 0.36.1（清单 C13 ②）：pending 推送的加法字段（命令安全确认卡逐条列出命中规则）；缺省 = 既有形态 */
+    pendingExtra?: Pick<AuthzPendingPush, 'commandRules'>,
   ): Promise<boolean> {
     // 0.12.0（D-V12-3）：holder 形态——闭包 let 变量在 decideByUser await 边界的 CFA 窄化会把外层读点
     // 判成 never（属性读不受影响）；对象形态实答 = 附注随决策落链（内核 1.25.1，批准/拒绝两档皆可带）
@@ -2432,6 +2520,7 @@ export class SessionHandle {
           callId: call.id, // 0.25.0（ZS-5）：与聊天流工具卡互锚
           capability,
           resource,
+          ...(pendingExtra ?? {}),
           timeoutMs: this.deps.authzTimeoutMs,
           ts: Date.now(),
         })
@@ -2452,9 +2541,19 @@ export class SessionHandle {
         }
       },
     )
+    // 0.36.1（清单 C14②）：批准返回后复查一次会话策略与规则——等待期间切成 readonly / 规则改 deny
+    // = 不派发并补记（链上本次 APPROVED 之后追加一条 DENIED 复查叙事；resolved 推送带 veto）
+    const veto = decision.decision === 'APPROVED' ? this.recheckAfterHumanWait(call) : null
+    if (veto) {
+      this.authz.decideByRule(
+        { authorizationId: `${this.sessionId}:recheck:${call.tool}:${call.id}`, actor: 'user', capability, resource },
+        { decision: 'DENIED', reason: veto },
+      )
+    }
     // 0.23.0（S-02）：grant 写出 = 仅内核裁决 APPROVED 且本次实答 'session'（与链上决策单向绑定；
-    // 竞态窗口闭合——内核 EXPIRED 落链后迟到的 session 实答到此必为 answered.v 命中但 decision 非 APPROVED）
-    if (decision.decision === 'APPROVED' && answered.v?.response === 'session') {
+    // 竞态窗口闭合——内核 EXPIRED 落链后迟到的 session 实答到此必为 answered.v 命中但 decision 非 APPROVED）。
+    // 0.36.1（C14②）：复查否决同样不写 grant（批准的那次执行没有发生——策略恢复后再问一次）
+    if (!veto && decision.decision === 'APPROVED' && answered.v?.response === 'session') {
       if (grantOnSession) {
         grantOnSession()
       } else if (call.tool === 'browser_open') {
@@ -2490,8 +2589,9 @@ export class SessionHandle {
       requestId: authorizationId,
       outcome,
       decidedBy: outcome === 'approved' ? 'user' : outcome === 'cancelled' ? 'host' : 'timeout',
+      ...(veto ? { veto } : {}),
     })
-    return decision.decision === 'APPROVED'
+    return decision.decision === 'APPROVED' && !veto
   }
 
   /** 渲染层 authz:respond 入口（未知 requestId = 已超时/已决——fail-visible） */

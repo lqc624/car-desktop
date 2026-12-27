@@ -210,7 +210,7 @@ export const IpcChannel = {
   /** 重置为出厂预设 */
   FileSecurityReset: 'fileSecurity:reset',
   // —— WB-5（v0.19 C2）：命令安全规则面（bash_run 命令内容三档清单） ——
-  /** 读当前命令规则表（出厂 deny 6 + ask 14 / 用户规则） */
+  /** 读当前命令规则表（出厂 deny 6 + ask 18 / 用户规则） */
   CommandSecurityGet: 'commandSecurity:get',
   /** 全量规则表替换（宿主校验 fail-visible；regex 编译失败当场拒绝） */
   CommandSecuritySet: 'commandSecurity:set',
@@ -500,6 +500,12 @@ export interface AuthzPendingPush {
   capability: string
   resource: string
   reason?: string
+  /**
+   * 0.36.1（清单 C13 ②）：bash_run 命令安全 ask 命中的**全部**规则（复合命令逐条列出；单条命中同样给出）。
+   * granted = 本会话已有该规则的会话级豁免（卡上标明；仍列出——放行须全部有豁免）。可选 = 加法：
+   * 旧宿主 / 非 bash_run 的卡缺键，其余不受影响。
+   */
+  commandRules?: Array<{ id: string; note?: string; granted?: boolean }>
   /** 与内核 AuthzService timeoutMs 同值（展示口径） */
   timeoutMs: number
   ts: number
@@ -513,6 +519,11 @@ export interface AuthzResolvedPush {
   /** approved = 用户批准；denied = 用户拒绝；timeout = 内核 120s 默认拒绝；cancelled = 会话关闭 */
   outcome: 'approved' | 'denied' | 'timeout' | 'cancelled'
   decidedBy: 'user' | 'policy' | 'timeout' | 'host'
+  /**
+   * 0.36.1（清单 C14②）：复查否决原因——在场 = 用户批准返回后会话策略 / 规则已变（等待期间切成
+   * readonly 或规则改 deny），宿主复查后未派发（outcome 仍是用户实答；否决事实另落链）。
+   */
+  veto?: string
 }
 
 // —— v0.20.0 提问窗口（ask_user——ZCode AskUserQuestion 全量形借鉴，2026-11-28 三裁决：
@@ -755,6 +766,12 @@ export interface SessionOpenResult {
    * 无运行时面 = 缺省，渲染层按空闲零卡处理。
    */
   runtime?: SessionRuntimeState
+  /**
+   * 0.36.1（清单 C14②）：宿主当前实际执行的会话策略（活句柄 / 打开即恢复句柄的现值）——渲染层
+   * 以此为准；重启后句柄按安全中心默认值重建，链上旧的 session/policy 不代表当前执行策略。
+   * 只读回放 / 旧宿主 = 缺省（渲染层回退链上最近一次 session/policy）。
+   */
+  policy?: SessionPolicyDTO
 }
 
 /** 1.27.4/0.23.0（S-10）：恢复报告的未执行输入行（重发为新回合的数据源；turn/dispatch 叙事分类） */
@@ -1467,6 +1484,8 @@ export interface PluginStateDTO {
   status: 'loaded' | 'failed'
   tools: string[]
   error?: string
+  /** C14①（0.36.1）：签名门 warn 档放行的未签名横幅（在场 = 未验签装载——面板与 doctor 透出） */
+  warning?: string
 }
 export interface McpServerStateDTO {
   serverId: string

@@ -22,7 +22,7 @@ export interface CommandSecurityStore {
   get(): CommandSecuritySettings
   /** 全量规则表替换（校验 fail-visible；返回规范态） */
   set(rules: unknown): CommandSecuritySettings
-  /** 重置为出厂预设（deny 6 + ask 16，D-V19-7 拍板清单 + H-5 补充） */
+  /** 重置为出厂预设（deny 6 + ask 18，D-V19-7 拍板清单 + H-5 补充 + 0.36.1 C13 git/npm 全局选项） */
   reset(): CommandSecuritySettings
 }
 

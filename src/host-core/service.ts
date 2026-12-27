@@ -105,7 +105,7 @@ import { retractDoctorRow } from './turnRetract.ts'
 import { inTurnDoctorRow } from './turnCompact.ts'
 import type { CheckpointRequest } from './turnCheckpoint.ts'
 import { MODEL_META, resolveModelMeta } from './modelMeta.ts'
-import { runDoctor, summarizeRecentFailures, summarizeRecentSettlements, summarizeChainDiskRecon, type TurnEndLite, type DoctorRow } from './doctor.ts'
+import { runDoctor, summarizeRecentFailures, summarizeRecentSettlements, summarizeChainDiskRecon, summarizePluginSignatures, type TurnEndLite, type DoctorRow } from './doctor.ts'
 import { collectChainDiskReconAcross } from './reconciliation.ts'
 import type { SettlementLite } from '../shared/settlement-rows.ts'
 import { createChatModelFn, loadHostRuntime, type HostRuntime } from './model.ts'
@@ -263,6 +263,10 @@ export function createHostService(opts: HostServiceOptions): HostService {
     }
     return { extraTools, mcpToolUrl, pluginStates: pluginLoad.states }
   }
+  // C14①（0.36.1）：未签名插件 warn 放行的会话链留痕 = handle.noteUnsignedPlugins（面板 / doctor 之外链上
+  // 留 id 与 manifest 名，不出路径）。装配期（创建与打开即恢复两条建句柄路径）**不另落叙事**——既有契约
+  // 「空会话链长恒 1」「干净打开零追加」不动（未签名插件在位时旧落法会让每条新会话 2 个事件、每次打开再 +1）；
+  // 留痕随句柄首次派发的 turn/dispatch 载荷（unsignedPlugins）落链。无未签名装载 = 不登记，缺席即事实。
 
   // —— C1：工具源热更新（W-4 last-good 快照语义；缺省关 D-V10-2）——
   // 能力库登记：读径即热（每请求闭包重读盘，loadCapabilities 闭包即时 listCapabilities）——
@@ -2015,7 +2019,7 @@ export function createHostService(opts: HostServiceOptions): HostService {
       throw new Error(`CAR-E-DESKTOP: 会话哈希链断裂（brokenAt seq=${loaded.brokenAt}）——拒绝续写（先修审计面）`)
     }
     const { runtime, modelError, contextWindow, routingSink } = await loadRuntimeFor(root)
-    const { extraTools, mcpToolUrl } = await loadExtraTools(workspaceId, root)
+    const { extraTools, mcpToolUrl, pluginStates } = await loadExtraTools(workspaceId, root)
     const handle = SessionHandle.resume(
       {
         sessionId,
@@ -2028,6 +2032,7 @@ export function createHostService(opts: HostServiceOptions): HostService {
       loaded.log,
     )
     handle.title = title
+    handle.noteUnsignedPlugins(pluginStates)
     wireRoutingSink(routingSink, handle)
     attachRuntimeModel(handle, runtime, root, extraTools)
     attachSubagentsFor(workspaceId, root, handle, runtime)
@@ -2171,6 +2176,8 @@ export function createHostService(opts: HostServiceOptions): HostService {
           retractDoctorRow(),
           // 0.26.0 CR-5b/c：回合内压缩在位性——钉旧内核（< 1.29）= 红行如实陈述（步前检查不生效、超窗仍以 error 收口）
           inTurnDoctorRow(),
+          // 0.36.1（清单 C14①）：插件签名行——warn 档未签名放行 / 装载失败 = 红行（应用级登记，与工作区无关）
+          summarizePluginSignatures(lastPluginLoad),
         ]
         return { rows }
       }
@@ -2220,7 +2227,7 @@ export function createHostService(opts: HostServiceOptions): HostService {
         mkdirSync(plan.primary, { recursive: true })
         const { runtime, modelError, contextWindow, routingSink } = await loadRuntimeFor(root)
         // S4-S1：工具源装载（builtin + 插件 + MCP）——跨源同名显式报错（mergeToolSources）
-        const { extraTools, mcpToolUrl } = await loadExtraTools(workspaceId, root)
+        const { extraTools, mcpToolUrl, pluginStates } = await loadExtraTools(workspaceId, root)
         const handle = SessionHandle.createFresh({
           sessionId,
           workspaceId,
@@ -2229,6 +2236,7 @@ export function createHostService(opts: HostServiceOptions): HostService {
           modelError,
           deps: { ...depsFor(workspaceId, sessionId, root, contextWindow), extraTools, mcpToolUrl, compactionCfg: runtime?.compaction, checkpointRequest: checkpointRequestFor(workspaceId, sessionId, runtime) },
         })
+        handle.noteUnsignedPlugins(pluginStates)
         // S5（D-S5-1）：routing/decide 落链出口回填（先于任何请求——未回填期无决策丢失面）
         wireRoutingSink(routingSink, handle)
         attachRuntimeModel(handle, runtime, root, extraTools)
@@ -2286,6 +2294,7 @@ export function createHostService(opts: HostServiceOptions): HostService {
             // 刷新/切会话再回来不丢作答入口；同步取在返回点，无 await 间隙）
             runtime: alive.runtimeState(++runtimeRev),
             ...reasoningLimitsOfHandle(alive),
+            policy: alive.policy, // 0.36.1（清单 C14②）：界面策略以宿主实际执行值为准
           } satisfies SessionOpenResult
         }
         // 0.32.0 翻案⑧：子链实时视图——子代理仍在运行时子链句柄不在 handles 表；若走下方「打开即恢复」，
@@ -2369,6 +2378,7 @@ export function createHostService(opts: HostServiceOptions): HostService {
             // 未执行引导在 queue 逐条可见（恢复不自动重跑——与 recovery.pendingAfterRecovery 同源）
             runtime: handle.runtimeState(++runtimeRev),
             ...reasoningLimitsOfHandle(handle),
+            policy: handle.policy, // 0.36.1（清单 C14②）：新句柄按安全中心默认值重建——链上旧 session/policy 不代表当前执行策略
           } satisfies SessionOpenResult
         }
         // 只读回放（D-S2-6 保留面）：文件必须存在，无句柄无追加。

@@ -13,6 +13,7 @@ import { credentialPresence } from './model.ts'
 import { ABORTED_AT_LABEL, FAILURE_KIND_LABEL } from '../shared/failure-kinds.ts'
 import type { SettlementLite } from '../shared/settlement-rows.ts'
 import type { ChainDiskReconRow } from './reconciliation.ts'
+import type { PluginState } from './toolSources.ts'
 
 export interface DoctorRow {
   label: string
@@ -154,6 +155,27 @@ export function summarizeChainDiskRecon(
     }
   }
   return { label: '链盘对账', ok: true, detail: `${parts.join(' · ')}（${blind}）${warnPart}` }
+}
+
+/**
+ * ⑧ C14①（0.36.1）：插件签名行——内核签名门契约「warning 非空时调用方必须告警放行并留痕」的
+ * doctor 呈现位。warn 档未签名放行 / 装载失败 = 红行如实陈述（fail-visible；E1 延期期间缺省仍是
+ * warn，桌面无信任根配置面 → 带侧车签名的插件同按未签名处理）。未装载 / 无登记 = 绿行陈述缺席
+ * 事实（非缺陷）。值不打印：只出计数与 manifest 名，不出路径与指纹。
+ */
+export function summarizePluginSignatures(states: readonly PluginState[] | null): DoctorRow {
+  if (states === null) return { label: '插件签名', ok: true, detail: '尚未装载（创建会话时发生）' }
+  if (!states.length) return { label: '插件签名', ok: true, detail: '无登记插件' }
+  const unsigned = states.filter((s) => s.status === 'loaded' && !!s.warning)
+  const failed = states.filter((s) => s.status === 'failed').length
+  const loaded = states.length - failed
+  const parts = [`${states.length} 登记插件 · ${loaded} 已装载 · ${unsigned.length} 未签名（warn 放行）`]
+  if (failed) parts.push(`${failed} 装载失败`)
+  if (!unsigned.length && !failed) return { label: '插件签名', ok: true, detail: `${parts.join(' · ')}（已装载插件均过验签）` }
+  const notes: string[] = []
+  if (unsigned.length) notes.push(`${unsigned.map((s) => s.name ?? s.id).join('、')}：未签名装载只有指纹钉兜底——来源与完整性未经签名验证`)
+  if (failed) notes.push('装载失败原因见插件面板')
+  return { label: '插件签名', ok: false, detail: `${parts.join(' · ')} · ${notes.join('；')}` }
 }
 
 export async function runDoctor(input: DoctorInput): Promise<{ rows: DoctorRow[] }> {

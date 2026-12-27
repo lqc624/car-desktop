@@ -1358,6 +1358,9 @@ button.sp-reclaim:hover {
 .authz-note:focus { outline: none; border-color: #2f6fd6; }
 .authz-sel { display: inline-flex; align-items: center; gap: 7px; cursor: pointer; }
 .authz-sel input[type='checkbox'] { accent-color: #2f6fd6; }
+/* ── 0.36.1（清单 C13 ②）：授权确认卡——命令安全命中规则清单（复合命令逐条列出） ── */
+.authz-rules { margin: 6px 0 0; font-size: 12px; line-height: 1.5; color: #7a4a00; }
+.authz-rules ol { margin: 2px 0 0; padding-left: 20px; }
 
 /* ── 0.13.0 Z-1 会话内分叉（D-Z13-3）：消息行 ⎇ 入口（hover 显影） ── */
 .msg .fork-btn { display: none; }
