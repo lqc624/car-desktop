@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import type { AuditExportResult, AuditReport, SessionInfo, WorkspaceInfo } from '../../shared/ipc-contract'
+import type { AuditExportResult, AuditReport, HarnessSurfaceDTO, SessionInfo, WorkspaceInfo } from '../../shared/ipc-contract'
 import { auditAuthzRowText, auditInjectionRowText } from '../../shared/auditRows'
 
 /**
@@ -71,6 +71,18 @@ export function AuditView({ selected, sessions, focusSid, onFocused }: { selecte
   }, [selected, sid])
 
   const intact = report?.chain.intact ?? false
+
+  // 0.38.0（清单 C 组 · Harness² H2-2）：harness 现态只读投影（内核 dumpHarnessSurface 单一权威；只读、指纹、redact）
+  const [harness, setHarness] = useState<HarnessSurfaceDTO | null>(null)
+  const loadHarness = useCallback(async () => {
+    if (!selected || !sid) return
+    setError(null)
+    try {
+      setHarness(await window.car.governanceHarness(selected.id, sid))
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    }
+  }, [selected, sid])
 
   return (
     <section className="card viewcard">
@@ -171,6 +183,33 @@ export function AuditView({ selected, sessions, focusSid, onFocused }: { selecte
               <div className="dim">
                 文件：{exported.files.join(' · ')} · 事件数 {exported.eventCount} · 链校验 {exported.chainIntact ? 'PASS' : 'FAIL'}
               </div>
+            </div>
+          )}
+
+          {/* 0.38.0（清单 C 组 · Harness² H2-2）：harness 现态只读投影面板 */}
+          <div className="row">
+            <button className="btn" disabled={!sid} onClick={() => void loadHarness()} data-testid="harness-load">
+              载入 harness 现态投影
+            </button>
+          </div>
+          {harness && (
+            <div className="card inner" data-testid="harness-surface">
+              <b>harness 现态（只读投影 · 指纹 = 规范化 JSON sha256）</b>
+              {harness.prompt && (
+                <div className="dim">提示来源：<code>{harness.prompt.source}</code> · 指纹 <code>{harness.prompt.fingerprint.slice(0, 12)}…</code></div>
+              )}
+              {harness.tools && (
+                <div className="dim">工具面（{harness.tools.length}）：{harness.tools.map((t) => `${t.name}[${t.sideEffect}]`).join(' · ')}</div>
+              )}
+              {harness.authz && <div className="dim">授权能力：{harness.authz.capabilities.join(' / ')} · 指纹 <code>{harness.authz.fingerprint.slice(0, 12)}…</code></div>}
+              {harness.memory && <div className="dim">记忆：条目 {harness.memory.entryCount} · 预算 {harness.memory.budgetChars} 字符 · 索引漂移 {harness.memory.indexDrift}</div>}
+              {harness.subagents && <div className="dim">子代理类型：{harness.subagents.types.join(' / ')}</div>}
+              {harness.policy && (
+                <div className="dim">
+                  策略指纹：压缩 <code>{harness.policy.compactionFingerprint?.slice(0, 12) ?? '—'}…</code> · 续轮 <code>{harness.policy.continuationFingerprint?.slice(0, 12) ?? '—'}…</code>
+                </div>
+              )}
+              {harness.redactedCount !== undefined && <div className="dim">脱敏命中：{harness.redactedCount}</div>}
             </div>
           )}
         </>

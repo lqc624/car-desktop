@@ -243,6 +243,8 @@ export const IpcChannel = {
   AuditReport: 'audit:report',
   /** 取证包导出：断链即中止 + 落盘 userData/exports + 读回重验 */
   AuditExport: 'audit:export',
+  /** H2-2（清单 C 组 · Harness²）：harness 现态只读投影（内核 dumpHarnessSurface 单一权威；只读、指纹、redact） */
+  GovernanceHarness: 'governance:harness',
   // —— S3-S5：计量聚合（usage 事实本体在会话 JSONL——禁估算；R-D5 价目两模式） ——
   /** 工作区计量汇总（四卡/7 日柱/按模型/turn 明细；价目未同步金额 = null 禁 0） */
   MeteringSummary: 'metrics:summary',
@@ -1572,6 +1574,21 @@ export interface AuditExportResult {
   chainIntact: boolean
 }
 
+/** H2-2：harness 现态只读投影 DTO（结构镜像内核 HarnessSurface；shared 零内核依赖）。
+ *  装配快照三键恒在；六组 harness 面按需出现（缺席而非 null）；指纹 = 规范化 JSON sha256。 */
+export interface HarnessSurfaceDTO {
+  plugins: { name: string; inject: string[]; state: string; effects: number; effectLabels: string[]; provides: string[] }[]
+  services: { name: string; provider: string }[]
+  pending: string[]
+  prompt?: { source: string; fingerprint: string; redactedCount: number }
+  tools?: { name: string; sideEffect: string; fingerprint: string; redactedCount: number }[]
+  authz?: { capabilities: string[]; fingerprint: string }
+  memory?: { budgetChars: number; entryCount: number; indexDrift: number }
+  subagents?: { types: string[] }
+  policy?: { compactionFingerprint: string | null; continuationFingerprint: string | null }
+  redactedCount?: number
+}
+
 // ── 计量聚合（S3-S5；计量设计 §4.6 口径——金额未同步 = null 禁 0 禁估算） ──────────
 
 export interface MeteringDayBar {
@@ -1746,6 +1763,7 @@ export interface IpcRequestMap {
   [IpcChannel.OpenExternalUrl]: { url: string }
   [IpcChannel.AuditReport]: { workspaceId: string; sessionId: string }
   [IpcChannel.AuditExport]: { workspaceId: string; sessionId: string }
+  [IpcChannel.GovernanceHarness]: { workspaceId: string; sessionId: string }
   [IpcChannel.MeteringSummary]: { workspaceId: string }
   [IpcChannel.PluginsList]: undefined
   [IpcChannel.PluginsPick]: undefined
@@ -1981,6 +1999,8 @@ export interface CarBridge {
   // —— S3-S4：审计报告 / 取证导出（审计页） ——
   auditReport(workspaceId: string, sessionId: string): Promise<AuditReport>
   auditExport(workspaceId: string, sessionId: string): Promise<AuditExportResult>
+  /** H2-2：harness 现态只读投影（审计页 harness 面） */
+  governanceHarness(workspaceId: string, sessionId: string): Promise<HarnessSurfaceDTO>
   // —— S3-S5：计量汇总（仪表盘计量区） ——
   meteringSummary(workspaceId: string): Promise<MeteringSummary>
   // —— 推送订阅（返回退订函数；preload 内持 ipcRenderer，渲染层零逃逸） ——

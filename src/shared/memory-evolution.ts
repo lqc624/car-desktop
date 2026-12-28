@@ -34,6 +34,10 @@ export interface EvolutionCandidate {
   text: string
   tags?: string[]
   reason: string
+  /** H2-1（清单 C 组 · Harness²）：执行证据回指（准入维度）。声明了即须能在当前会话链上解析到
+   *  对应 seq / shotId，解析不到即剔除（fail-visible）。结构镜像内核 MemoryEvidence（shared 零内核依赖）。
+   *  不进召回匹配键面、不进注入预算口径。 */
+  evidence?: { seqs?: number[]; shotIds?: string[]; kind: 'tool-result' | 'screenshot' | 'turn-end' }
 }
 
 export interface MemoryPressure {

@@ -41,6 +41,8 @@ import { IMAGE_PREVIEW_MAX_BYTES, classifyPreviewFile, imageMimeOf } from '../sh
 import { COMPACTION_THRESHOLD_PCT, COMPACTION_THRESHOLD_RATIO, defaultCompactionThreshold, effectiveThresholdRatio } from '../shared/compaction-policy.ts'
 import { memoryPressureOf, EVOLVE_AUTO_PCT, EVOLVE_REVIEW_TIMEOUT_MS, type EvolutionCandidate } from '../shared/memory-evolution.ts'
 import { buildEvolvePrompt, parseEvolveResponse } from './memoryEvolve.ts'
+import { harnessSurfaceOf } from './harnessSurface.ts'
+import { SUBAGENT_TYPES } from './subagentTypes.ts'
 import {
   buildBaseline,
   buildOutlinePrompt,
@@ -730,7 +732,7 @@ export function createHostService(opts: HostServiceOptions): HostService {
       if (step.stopReason !== 'stop' || !step.text || !step.text.trim()) {
         throw new Error(`CAR-E-DESKTOP: 进化运行未返回有效文本（stopReason=${step.stopReason}）`)
       }
-      const parsed = parseEvolveResponse(step.text, new Set(entries.map((e) => e.id)))
+      const parsed = parseEvolveResponse(step.text, new Set(entries.map((e) => e.id)), handle.log.events as unknown as readonly SessionEventDTO[])
       if (parsed.candidates.length === 0) {
         throw new Error(`CAR-E-DESKTOP: 进化候选解析为空（剔除 ${parsed.dropped} 条不合规）——模型输出不合规`)
       }
@@ -3017,6 +3019,22 @@ export function createHostService(opts: HostServiceOptions): HostService {
           requireString(p.sessionId, 'sessionId'),
           opts.userDataDir,
           sessionPlanFor(workspaceId, registry.pathOf(workspaceId)),
+        )
+      }
+      // —— H2-2（清单 C 组 · Harness²）：harness 现态只读投影（内核 dumpHarnessSurface 单一权威；只读、指纹、redact） ——
+      case IpcChannel.GovernanceHarness: {
+        const workspaceId = requireString(p.workspaceId, 'workspaceId')
+        const handle = requireAliveHandle(workspaceId, requireString(p.sessionId, 'sessionId'))
+        const entries = getMemoryStore(registry.pathOf(workspaceId)).list()
+        return harnessSurfaceOf(
+          {
+            tools: handle.tools.map((t) => ({ name: t.name, declaredSideEffect: t.declaredSideEffect, description: t.description })),
+            continuation: continuationStore.get(),
+            promptSource: 'session-system-prompt',
+          },
+          { entryCount: entries.length, budgetChars: 8000 },
+          SUBAGENT_TYPES.map((t) => t.id),
+          ['fs-read', 'fs-write', 'fs-delete'],
         )
       }
       // —— S3-S5：计量聚合（usage 事实遍历全部会话 JSONL——含已删除，删除仅索引态；scanDirs 聚合） ——

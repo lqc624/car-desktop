@@ -11,6 +11,7 @@
  */
 import { redact } from '@lqc123qwe/car-runtime'
 import { type EvolutionCandidate, type EvolutionOp } from '../shared/memory-evolution.ts'
+import type { SessionEventDTO } from '../shared/ipc-contract.ts'
 
 export const EVOLVE_MAX_CANDIDATES = 10
 export const EVOLVE_TEXT_MAX_CHARS = 2000
@@ -55,6 +56,25 @@ function extractJsonArray(text: string): string | null {
 }
 
 const OPS: ReadonlyArray<EvolutionOp> = ['add', 'update', 'delete']
+const EVIDENCE_KINDS: ReadonlyArray<string> = ['tool-result', 'screenshot', 'turn-end']
+
+/**
+ * H2-1：执行证据链上可解析性判定（纯函数、只读链上事实）。声明了 evidence 的候选必须能解析到
+ * 对应 seq / shotId——seqs 逐个须在链 seq 集、shotIds 逐个须在链上 shotId 集（payload.shotId）；
+ * 至少一个有效回指；无链（events 缺席）而声明了 evidence = 不可解析 = 剔除（fail-visible，禁静默半应用）。
+ */
+export function evidenceResolves(evidence: unknown, events: readonly SessionEventDTO[] | undefined): boolean {
+  if (!evidence || typeof evidence !== 'object') return false
+  const ev = evidence as Record<string, unknown>
+  if (typeof ev['kind'] !== 'string' || !EVIDENCE_KINDS.includes(ev['kind'])) return false
+  const seqs = Array.isArray(ev['seqs']) ? (ev['seqs'] as unknown[]).filter((n): n is number => typeof n === 'number') : []
+  const shotIds = Array.isArray(ev['shotIds']) ? (ev['shotIds'] as unknown[]).filter((s): s is string => typeof s === 'string') : []
+  if (seqs.length === 0 && shotIds.length === 0) return false
+  const evs = events ?? []
+  const seqSet = new Set(evs.map((e) => e.seq))
+  const shotSet = new Set(evs.map((e) => (e.payload as Record<string, unknown> | null)?.['shotId']).filter((s): s is string => typeof s === 'string'))
+  return seqs.every((s) => seqSet.has(s)) && shotIds.every((s) => shotSet.has(s))
+}
 
 export interface EvolveParseResult {
   candidates: EvolutionCandidate[]
@@ -62,7 +82,7 @@ export interface EvolveParseResult {
   dropped: number
 }
 
-export function parseEvolveResponse(text: string, knownIds: ReadonlySet<string>): EvolveParseResult {
+export function parseEvolveResponse(text: string, knownIds: ReadonlySet<string>, events?: readonly SessionEventDTO[]): EvolveParseResult {
   const json = extractJsonArray(text)
   if (!json) throw new Error('CAR-E-DESKTOP: 进化响应不含 JSON 数组（模型输出不合规）')
   let arr: unknown
@@ -85,11 +105,15 @@ export function parseEvolveResponse(text: string, knownIds: ReadonlySet<string>)
     const targetId = typeof o?.['targetId'] === 'string' ? o['targetId'] : undefined
     const reasonRaw = typeof o?.['reason'] === 'string' ? o['reason'].trim() : ''
     const tags = Array.isArray(o?.['tags']) ? (o['tags'] as unknown[]).filter((t): t is string => typeof t === 'string').slice(0, 10) : undefined
+    // H2-1：evidence 准入——声明了即须链上可解析（解析不到剔除）；未声明 = 缺席（空态零漂移）
+    const evidenceRaw = o?.['evidence']
+    const evidence = evidenceRaw && typeof evidenceRaw === 'object' ? (evidenceRaw as EvolutionCandidate['evidence']) : undefined
     const okOp = OPS.includes(op as EvolutionOp) ? (op as EvolutionOp) : null
     const valid =
       okOp !== null &&
       (okOp === 'delete' || (text2.length > 0 && text2.length <= EVOLVE_TEXT_MAX_CHARS)) &&
-      (okOp === 'add' || (targetId !== undefined && knownIds.has(targetId)))
+      (okOp === 'add' || (targetId !== undefined && knownIds.has(targetId))) &&
+      (evidence === undefined || evidenceResolves(evidence, events))
     if (!valid) {
       dropped++
       continue
@@ -103,6 +127,7 @@ export function parseEvolveResponse(text: string, knownIds: ReadonlySet<string>)
       text: r.redacted,
       ...(tags && tags.length > 0 ? { tags } : {}),
       reason: rr.redacted.slice(0, EVOLVE_REASON_MAX_CHARS),
+      ...(evidence ? { evidence } : {}),
     })
   }
   return { candidates, dropped }

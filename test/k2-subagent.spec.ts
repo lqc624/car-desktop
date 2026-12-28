@@ -559,8 +559,8 @@ test('K2/K3: seam 门禁——1.16.0 运行时符号面无 subagent 加法（版
   // 熔断按工具加参数判重）零符号加法、计数 54 不变。0.36.1：1.30.2（F1 授权留痕 reason 落链前
   // 脱敏）零符号加法、计数 54 不变 → 十态。版本号在发版提交 bump 前仍读旧版（本地待发版构建 /
   // 覆盖态）——十态皆合法，bump 后随 dep 升钉收敛。
-  assert.match(probe.seamVersion, /^1\.(27\.[34567]|28\.0|29\.0|30\.[012])$/, `seam 版本应为 1.27.3/1.27.4/1.27.5/1.27.6/1.27.7/1.28.0/1.29.0/1.30.0/1.30.1/1.30.2（十态），实际 ${probe.seamVersion}`)
-  assert.equal(probe.symbolCount, 54, '运行时符号计数与基线一致（1.27.4 +pairToolCalls、1.27.6 +retractQueuedTurn、1.29.0 +pruneToolResults/+planCompaction、1.30.0 +liveSummaries——seam 只增不删；发布内核 1.29.0 上为 53：dep 钉 1.30.0 后转绿）')
+  assert.match(probe.seamVersion, /^1\.(27\.[34567]|28\.0|29\.0|30\.[012]|31\.0)$/, `seam 版本应为 1.27.3/1.27.4/1.27.5/1.27.6/1.27.7/1.28.0/1.29.0/1.30.0/1.30.1/1.30.2/1.31.0（十一态），实际 ${probe.seamVersion}`)
+  assert.equal(probe.symbolCount, 55, '运行时符号计数与基线一致（1.27.4 +pairToolCalls、1.27.6 +retractQueuedTurn、1.29.0 +pruneToolResults/+planCompaction、1.30.0 +liveSummaries、1.31.0 +dumpHarnessSurface——seam 只增不删；发布内核 1.30.2 上为 54：dep 钉 1.31.0 后转绿）')
   assert.ok(
     !probe.symbols.some((s) => /subagent/i.test(s)),
     'seam 无 subagent* 运行时符号（编排 = 宿主侧组合；若此处红 = 内核加了法但未走发布纪律）',

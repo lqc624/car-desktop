@@ -85,6 +85,7 @@ const bridge: CarBridge = {
   openExternalUrl: (url) => ipcRenderer.invoke(IpcChannel.OpenExternalUrl, { url }),
   auditReport: (workspaceId, sessionId) => ipcRenderer.invoke(IpcChannel.AuditReport, { workspaceId, sessionId }),
   auditExport: (workspaceId, sessionId) => ipcRenderer.invoke(IpcChannel.AuditExport, { workspaceId, sessionId }),
+  governanceHarness: (workspaceId, sessionId) => ipcRenderer.invoke(IpcChannel.GovernanceHarness, { workspaceId, sessionId }),
   meteringSummary: (workspaceId) => ipcRenderer.invoke(IpcChannel.MeteringSummary, { workspaceId }),
   pluginsList: () => ipcRenderer.invoke(IpcChannel.PluginsList),
   // H-3：插件文件选择器（main 侧 dialog——路径源收口为用户显式选取）
