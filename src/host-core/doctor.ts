@@ -13,6 +13,8 @@ import { credentialPresence } from './model.ts'
 import { ABORTED_AT_LABEL, FAILURE_KIND_LABEL } from '../shared/failure-kinds.ts'
 import type { SettlementLite } from '../shared/settlement-rows.ts'
 import type { ChainDiskReconRow } from './reconciliation.ts'
+import type { GitEvidenceDTO } from '../shared/ipc-contract.ts'
+import { GIT_FILES_MAX } from '../shared/git-evidence.ts'
 import type { PluginState } from './toolSources.ts'
 
 export interface DoctorRow {
@@ -209,4 +211,23 @@ export async function runDoctor(input: DoctorInput): Promise<{ rows: DoctorRow[]
     })
   }
   return { rows }
+}
+
+/**
+ * ⑨ OR-B3（清单 H16 · Q-OR-7）：git 证据面行——只读 `git status`（基线 HEAD）陈述工作树相对 HEAD 的未提交改动。
+ * ⑦ 链盘对账只盖 fs_write / fs_delete（盲区常驻脚注），bash / 浏览器 / 进程外写的改动在这里才可见——两面并存各述
+ * 盲区，证据面只陈述不判责（对账同口径；verdict 仍属 healthAfterChange）。非 git 工作区 = **不出行**（零 git 调用，
+ * 医生面与现状逐字节一致——空态零漂移）；git 失败 / 超时 / 未安装 = 红行带 git 原话（fail-visible，禁静默空面）。
+ * 值不打印：只出短 sha 与计数，路径与 diff 不进行医面（diff 见会话变更面板「git 面」）。
+ */
+export function summarizeGitEvidence(result: GitEvidenceDTO): DoctorRow | null {
+  const tail = '基线 HEAD · 含 bash / 外部进程的改动——只陈述不判责；diff 见会话变更面板「git 面」'
+  if (result.state === 'not-git') return null
+  if (result.state === 'unavailable') return { label: 'git 证据面', ok: false, detail: `git 证据面不可用：${result.reason}` }
+  const tracked = result.files.filter((f) => f.kind !== 'untracked').length
+  const untracked = result.files.length - tracked
+  const head = result.unborn ? 'HEAD 未生（仓库无提交，无基线可比——不出 diff）' : `HEAD ${result.head}`
+  const state = result.files.length === 0 ? '工作区无未提交改动' : `${tracked} 已跟踪改动 · ${untracked} 未跟踪`
+  const caps = [result.filesTruncated ? `清单超 ${GIT_FILES_MAX} 条截断` : '', result.diffTruncated ? 'diff 截断' : ''].filter(Boolean).join(' · ')
+  return { label: 'git 证据面', ok: true, detail: `${head} · ${state}${caps ? ` · ${caps}` : ''}（${tail}）` }
 }

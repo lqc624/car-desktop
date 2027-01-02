@@ -62,7 +62,7 @@ const OPENABLE_EXTS = new Set([
  *    盘符相对形态（`C:x.md`）同拒；
  *  - 协议串：`ms-settings:privacy` 等非盘符 scheme——shell.openPath 的误用面。
  */
-function isDangerousPathShape(target: string): boolean {
+export function isDangerousPathShape(target: string): boolean {
   if (/[.\s]+$/u.test(target)) return true // 尾部点/空白（Win32 规范化剥离 = 后缀花招载体）
   if (/^(\\\\|\/\/)/u.test(target)) return true // UNC / 设备路径（\\?\ 与 \\.\\ 同被 \\ 前缀覆盖）
   const drive = /^[a-za-z]:(?![\\/])/iu.exec(target) // 盘符相对形态（C:x.md——冒号后无分隔符）

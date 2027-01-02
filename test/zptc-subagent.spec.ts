@@ -145,13 +145,14 @@ async function waitForTurnEnd(env: Env, turnId: string, timeoutMs = 8000): Promi
   }
 }
 
-test('ZPTC-1 类型注册表：readonly 缺省档（toolface 恰 fs_read）+ ptc 档（fs_read+run_code）+ visual 档（shot_read，0.16.0）+ knowledge 档（0.36.0 LX-5 声明档）+ 未知 fail-visible', () => {
-  assert.deepEqual([...SUBAGENT_TYPES.map((t) => t.id)], ['readonly', 'ptc', 'visual', 'knowledge'])
+test('ZPTC-1 类型注册表：readonly 缺省档（toolface 恰 fs_read）+ ptc 档（fs_read+run_code）+ visual 档（shot_read，0.16.0）+ knowledge 档（0.36.0 LX-5 声明档）+ verifier 档（VB 批 fs_read+shot_read，VB2 批二 + verify_read）+ 未知 fail-visible', () => {
+  assert.deepEqual([...SUBAGENT_TYPES.map((t) => t.id)], ['readonly', 'ptc', 'visual', 'knowledge', 'verifier'])
   assert.equal(resolveSubagentType().id, 'readonly', '缺省 = readonly（现行为零变化）')
   assert.deepEqual([...resolveSubagentType('readonly').toolface], ['fs_read'])
   assert.deepEqual([...resolveSubagentType('ptc').toolface], ['fs_read', 'run_code'])
   assert.deepEqual([...resolveSubagentType('visual').toolface], ['shot_read'], 'visual 判定档恰 shot_read（B-3/D-VB3-1）')
   assert.deepEqual([...resolveSubagentType('knowledge').toolface], ['fs_read', 'knowledge_read'], 'knowledge 声明档（0.36.0 LX-5——显式 opt-in，默认白名单仍 fs_read）')
+  assert.deepEqual([...resolveSubagentType('verifier').toolface], ['fs_read', 'shot_read', 'verify_read'], 'verifier 声明档（VB 批 Q-VB-2 案 A——只读核验，结构性无写 / 无 shell / 无 run_code；VB2 批二 + verify_read 受管证据读面）')
   assert.throws(() => resolveSubagentType('explorer'), /CAR-E-SUBAGENT-TYPE/, '未知类型 fail-visible')
 })
 

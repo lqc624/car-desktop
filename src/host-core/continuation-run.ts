@@ -54,6 +54,25 @@ export interface ContinuationSettings {
   maxRetries: number
   /** CR-3 收尾轮（§6.8）：有原因码的自动止损之后追加一轮收尾说明；缺省开（2026-12-19 用户裁决 Q-CR5） */
   wrapup: boolean
+  /**
+   * VB 批验收器（Q-VB-4 / Q-VB-6）：**缺省关**（deny-by-default——花 token 的自动行为显式开关）。开启且有可冻结
+   * 验收契约的 Run 才进入验收路径；未开启 Run 的检查点裁决与链形态和 0.38.0 一致（除 PG-1 / PG-2 前置小修）。
+   * retriesMax = 验收 fail 的反馈续轮上限（缺省 2，硬顶 3，计入 Run 总预算）；holdMaxMs = 边界 hold 兜底上限（缺省 10 分钟）。
+   */
+  acceptance: AcceptanceSettings
+}
+
+export interface AcceptanceSettings {
+  enabled: boolean
+  retriesMax: number
+  holdMaxMs: number
+}
+
+export const ACCEPTANCE_RETRIES_HARD_CAP = 3
+export const ACCEPTANCE_HOLD_MAX_MS = 10 * 60_000
+
+export function factoryAcceptanceSettings(): AcceptanceSettings {
+  return { enabled: false, retriesMax: 2, holdMaxMs: ACCEPTANCE_HOLD_MAX_MS }
 }
 
 export function factoryContinuationSettings(): ContinuationSettings {
@@ -64,6 +83,7 @@ export function factoryContinuationSettings(): ContinuationSettings {
     denyBudget: 5,
     maxRetries: 2,
     wrapup: true,
+    acceptance: factoryAcceptanceSettings(),
   }
 }
 
@@ -76,6 +96,7 @@ export function sanitizeContinuationSettings(raw: unknown): ContinuationSettings
   if (!raw || typeof raw !== 'object') return d
   const r = raw as Record<string, unknown>
   const b = (r['budget'] && typeof r['budget'] === 'object' ? r['budget'] : {}) as Record<string, unknown>
+  const a = (r['acceptance'] && typeof r['acceptance'] === 'object' ? r['acceptance'] : {}) as Record<string, unknown>
   return {
     mode: r['mode'] === 'off' ? 'off' : 'auto',
     budget: {
@@ -89,13 +110,18 @@ export function sanitizeContinuationSettings(raw: unknown): ContinuationSettings
     denyBudget: positiveInt(r['denyBudget'], d.denyBudget),
     maxRetries: positiveInt(r['maxRetries'], d.maxRetries, 3),
     wrapup: typeof r['wrapup'] === 'boolean' ? r['wrapup'] : d.wrapup,
+    acceptance: {
+      enabled: a['enabled'] === true,
+      retriesMax: positiveInt(a['retriesMax'], d.acceptance.retriesMax, ACCEPTANCE_RETRIES_HARD_CAP),
+      holdMaxMs: positiveInt(a['holdMaxMs'], d.acceptance.holdMaxMs, ACCEPTANCE_HOLD_MAX_MS),
+    },
   }
 }
 
 /** 设置存储：`<userData>/continuation.json`（端侧元数据不落链——Q-ZS4 口径）；原子写，损坏回退出厂值 */
 export interface ContinuationStore {
   get(): ContinuationSettings
-  set(patch: { mode?: 'auto' | 'off'; budget?: Partial<RunBudget>; stallCheckpoints?: number; denyBudget?: number; maxRetries?: number; wrapup?: boolean }): ContinuationSettings
+  set(patch: { mode?: 'auto' | 'off'; budget?: Partial<RunBudget>; stallCheckpoints?: number; denyBudget?: number; maxRetries?: number; wrapup?: boolean; acceptance?: Partial<AcceptanceSettings> }): ContinuationSettings
 }
 
 export function createContinuationStore(userDataDir: string): ContinuationStore {
@@ -120,7 +146,7 @@ export function createContinuationStore(userDataDir: string): ContinuationStore 
   return {
     get: () => state,
     set(patch) {
-      state = sanitizeContinuationSettings({ ...state, ...patch, budget: { ...state.budget, ...patch.budget } })
+      state = sanitizeContinuationSettings({ ...state, ...patch, budget: { ...state.budget, ...patch.budget }, acceptance: { ...state.acceptance, ...patch.acceptance } })
       persist(state)
       return state
     },
@@ -139,10 +165,13 @@ export type StopCode =
   | 'budget-rounds' | 'budget-steps' | 'budget-wall-clock' | 'budget-requests'
   | 'no-progress' | 'deny-budget' | 'retry-exhausted'
   | 'user-stopped' | 'continuation-off'
+  // VB 批（Q-VB-4）：验收 fail 的反馈续轮用尽 / 验收 fail-closed 挂起交人 / 边界 hold 超时 / 链结构残缺——四者都不出收尾轮
+  | 'acceptance-retry-exhausted' | 'acceptance-paused' | 'boundary-hold-timeout' | 'broken-boundary'
 
 const STOP_CODES: ReadonlySet<string> = new Set<StopCode>([
   'budget-rounds', 'budget-steps', 'budget-wall-clock', 'budget-requests',
   'no-progress', 'deny-budget', 'retry-exhausted', 'user-stopped', 'continuation-off',
+  'acceptance-retry-exhausted', 'acceptance-paused', 'boundary-hold-timeout', 'broken-boundary',
 ])
 const isStopCode = (v: unknown): v is StopCode => typeof v === 'string' && STOP_CODES.has(v)
 
@@ -692,10 +721,11 @@ export function budgetOf(run: RunFact, budget: RunBudget, now: number): BudgetSn
  * CR-2（设计 §6.9 的末检查点）：Run 正常收口时的事实快照——轮号 / 步数 / 调用 / 待办 / 预算，与 scheduled /
  * stopped 叙事里的 progress 同构。**单轮即结束的普通回合返回 null**（不落收口叙事——链形态与 CR-1 之前
  * 逐字节一致）；只有被续过的 Run 才需要一条 finished 叙事，否则末轮的步数与调用在链上没有落点。
+ * VB 批：force = 开启验收的单轮 Run 也要收口叙事（验收通过叙事本身成为终态锚点——§3.2 / §7.2）。
  */
-export function runClosing(events: readonly SessionEventDTO[], turnId: string, budget: RunBudget, now: number): { run: RunFact; progress: ProgressFact; budget: BudgetSnapshot } | null {
+export function runClosing(events: readonly SessionEventDTO[], turnId: string, budget: RunBudget, now: number, opts: { force?: boolean } = {}): { run: RunFact; progress: ProgressFact; budget: BudgetSnapshot } | null {
   const run = runOf(events, turnId)
-  if (run.round < 2) return null
+  if (run.round < 2 && !opts.force) return null
   return { run, progress: progressOf(events, run, turnId, now), budget: budgetOf(run, budget, now) }
 }
 
@@ -767,6 +797,12 @@ export function wrapupPrompt(message: string | null): string {
   return `[收尾说明] 连续执行已自动停止${message ? `：${message}` : ''}。不要调用工具，不要继续执行任务；按「已完成什么 / 未完成什么 / 如何验证 / 需要用户做什么」四项做简短交代，只写链上有据可查的事实，不要编造。`
 }
 
+/**
+ * 用户停止的止损说明（单一事实源）：裁决面 stopMessage('user-stopped') 与宿主 PG-1
+ * （暂停位下的续轮改判止损，session-handle）共用同一句——两处各写一份会漂移。
+ */
+export const USER_STOPPED_MESSAGE = '已按你的停止指令结束'
+
 function stopMessage(code: StopCode, run: RunFact, budget: RunBudget, settings: ContinuationSettings): string {
   switch (code) {
     case 'budget-rounds': return `已达到连续执行的轮次上限（${run.round}/${budget.maxRounds} 轮）`
@@ -780,9 +816,85 @@ function stopMessage(code: StopCode, run: RunFact, budget: RunBudget, settings: 
         : `连续 ${run.stale} 个检查点待办没有推进（完成数未增、交付物未写出——探索类操作不计进展）`
     case 'deny-budget': return `连续执行期间累计 ${run.denies} 次授权被拒`
     case 'retry-exhausted': return `自动重试已用完（${settings.maxRetries} 次）`
-    case 'user-stopped': return '已按你的停止指令结束'
+    case 'user-stopped': return USER_STOPPED_MESSAGE
     case 'continuation-off': return '连续执行已关闭——需要时手动继续'
+    case 'acceptance-retry-exhausted': return `验收重试已用完（${settings.acceptance.retriesMax} 次）——验收仍未通过`
+    case 'acceptance-paused': return '验收未能给出通过结论——已暂停，等待人工处理'
+    case 'boundary-hold-timeout': return '等待边界解除超时——已停止自动动作'
+    case 'broken-boundary': return '链结构残缺（工具调用没有配对结果）——已停止自动动作，等待人工核对'
   }
+}
+
+/**
+ * VB 批：宿主侧止损裁决（验收挂起 / 重试用尽 / hold 超时 / 链残缺 / 用户停止）——与 checkpointDecide 的 stop
+ * 同构，wrapup 恒 false。code = null = 守卫 stop('queue-paused')（PG-1 口径：无原因码、只有说明）。
+ */
+export function hostStopVerdict(
+  events: readonly SessionEventDTO[],
+  close: TurnCloseFact,
+  code: StopCode | null,
+  settings: ContinuationSettings,
+  now = Date.now(),
+  extra: { message?: string; cause?: string; reason?: ContinuationReason | null } = {},
+): StopVerdict {
+  const run = runOf(events, close.turnId)
+  return {
+    kind: 'stop', code, sourceTurnId: close.turnId,
+    message: extra.message ?? (code ? stopMessage(code, run, settings.budget, settings) : null),
+    cause: extra.cause ?? (close.detail || close.reason || 'unknown'),
+    reason: extra.reason ?? null, runId: run.runId, round: run.round,
+    progress: progressOf(events, run, close.turnId, now), budget: budgetOf(run, settings.budget, now),
+    wrapup: false, summary: run.summary,
+  }
+}
+
+/**
+ * VB 批 §5.4：验收 fail 后的反馈续轮裁决——计入 Run 原有 maxRounds / maxSteps / maxWallClockMs / maxRequests /
+ * denyBudget 总预算（验收重试不得成为突破总预算的后门），耗尽按同序落对应止损码；未耗尽 = 一次 reason 为
+ * 'acceptance-retry' 的续轮（prompt 由验收门给）。验收次数本身由 acceptanceRetriesOf 独立计数。
+ */
+export function acceptanceRetryVerdict(
+  events: readonly SessionEventDTO[],
+  close: TurnCloseFact,
+  settings: ContinuationSettings,
+  prompt: string,
+  now = Date.now(),
+): ContinueVerdict | StopVerdict {
+  const run = runOf(events, close.turnId)
+  const snapshot = budgetOf(run, settings.budget, now)
+  const stop = (code: StopCode): StopVerdict => ({
+    kind: 'stop', code, sourceTurnId: close.turnId,
+    message: stopMessage(code, run, settings.budget, settings),
+    cause: close.detail || close.reason || 'unknown',
+    reason: 'acceptance-retry', runId: run.runId, round: run.round,
+    progress: progressOf(events, run, close.turnId, now), budget: snapshot,
+    wrapup: false, summary: run.summary,
+  })
+  if (snapshot.rounds.used >= snapshot.rounds.max) return stop('budget-rounds')
+  if (snapshot.steps.used >= snapshot.steps.max) return stop('budget-steps')
+  if (snapshot.wallClock.used >= snapshot.wallClock.max) return stop('budget-wall-clock')
+  if (snapshot.requests.used >= snapshot.requests.max) return stop('budget-requests')
+  if (settings.denyBudget > 0 && run.denies >= settings.denyBudget) return stop('deny-budget')
+  return {
+    kind: 'continue', sourceTurnId: close.turnId, runId: run.runId, round: run.round + 1,
+    reason: 'acceptance-retry', prompt, forcedCompaction: false, backoffMs: 0,
+    progress: progressOf(events, run, close.turnId, now), budget: snapshot,
+  }
+}
+
+/**
+ * Run 内验收反馈续轮的已执行 / 已预约次数（VB §5.4：验收重试独立计数，不进 run.retries）——沿链上
+ * turn/continuation scheduled 且 reason='acceptance-retry' 的预约叙事统计（纯链派生，重启重放同值）。
+ */
+export function acceptanceRetriesOf(events: readonly SessionEventDTO[], run: RunFact): number {
+  let n = 0
+  for (const e of events) {
+    if (!isContinuation(e)) continue
+    const p = payloadOf(e)
+    if (p['outcome'] !== 'scheduled' || p['reason'] !== 'acceptance-retry') continue
+    if (p['runId'] === run.runId || run.rounds.includes(String(p['sourceTurnId']))) n++
+  }
+  return n
 }
 
 /**

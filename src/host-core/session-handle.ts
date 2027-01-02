@@ -43,6 +43,7 @@ import type { ReasoningLimitsSource } from '../shared/reasoning-limits.ts'
 import { ASK_WHY, AUTHZ_RECHECK_TAIL, askWhyCommandRules, askWhyFileRule } from '../shared/authzCardRules.ts'
 import { askUserTool, builtinTools, fileActionOf } from './tools.ts'
 import { mergeToolSources, type PluginState } from './toolSources.ts'
+import { deriveToolfaceCacheObsRow, promptCacheObservationOff, usageBaselineRef, usageCacheRef, type ToolfaceCacheObsSink, type ToolfaceCachePending } from './toolfaceCacheObs.ts'
 import type { CapabilityEntry } from './capabilities.ts'
 import type { FileSecurityEngine } from './fileSecurity.ts'
 import type { CommandSecurityEngine } from './commandSecurity.ts'
@@ -62,16 +63,45 @@ import { defaultCompactionThreshold } from '../shared/compaction-policy.ts'
 import { injectionMatcher, lastLiveInjection, liveInjectionKeys, liveSystemTextSet } from './knowledgeInjectionLiveness.ts'
 import { closeFactOf, type ContinuationReason, type TurnCloseFact } from './continuation.ts'
 import {
+  acceptanceRetriesOf,
+  acceptanceRetryVerdict,
   checkpointDecide,
   factoryContinuationSettings,
+  hostStopVerdict,
   runClosing,
   runOf,
+  USER_STOPPED_MESSAGE,
   wrapupPrompt,
   type ClosingSummary,
   type ContinueVerdict,
   type ContinuationSettings,
+  type RunFact,
   type StopVerdict,
+  type Verdict,
 } from './continuation-run.ts'
+import { boundaryGate, C7_NOTICE_PREFIX, HOLD_LABELS, holdDeadlineMs, runBackgroundFacts, BOUNDARY_HOLD_MAX_MS, type BoundaryGateDecision, type BoundaryHoldCode, type BoundaryMode, type BoundaryProbes, type QueuedTurnFact } from './boundary-gate.ts'
+import {
+  acceptanceKeyOf,
+  acceptanceRetryPrompt,
+  acceptanceSkipOf,
+  activeSkillRefsOf,
+  buildEvidencePack,
+  composeSkillSpec,
+  parseAcceptanceSpec,
+  parseAcceptanceVerdict,
+  specHashOf,
+  validateAcceptanceVerdict,
+  verifierPrompt,
+  OUTPUT_TAIL_MAX_CHARS,
+  type AcceptanceCheck,
+  type AcceptanceSpec,
+  type EvidencePack,
+  type SkillSpecPart,
+  type SpecSourceKind,
+} from './acceptance-verdict.ts'
+import { planVerifyCommands, runVerifyCommands, safeSegment, verifyAbortController, writeVerifyManifest, type VerifyPlanItem, type VerifyRunResult } from './verify-runner.ts'
+import path from 'node:path'
+import { normalizePathLexical } from '../shared/draft-path.ts'
 import { runProgressOf } from './runProgress.ts'
 import { applyInTurnCompaction, applyRegularCompaction, inTurnPressureSeq, IN_TURN_PROTECT_STEPS, kernelLiveSummaries, kernelPlanCompaction, kernelPruneToolResults, mergedCountOf, type InTurnPlan } from './turnCompact.ts'
 import {
@@ -234,6 +264,50 @@ export interface SessionHandleDeps {
   loadCapabilities?: () => CapabilityEntry[]
   /** T-ME：回合收口回调（runTurn 正常收口后触发——auto 进化的空闲点检查；缺省 = 无操作） */
   onTurnClosed?: () => void
+  /**
+   * VB 批（Q-VB-6）：会话级显式验收条件原文（用户在面板里写明——契约来源第 1 级；null = 无）。
+   * 缺省 = 无：验收器缺省关，且无契约的 Run 不进验收路径。
+   */
+  acceptanceSpecText?: () => string | null
+  /** VB 批：工作区默认契约 `<workspace>/.car/GOALS.md` 原文（第 3 级；null = 无） */
+  workspaceGoals?: () => string | null
+  /**
+   * VB2 批：工作区级独立验收开关（service 注入 store 闭包；缺省 = 关）——契约的**文件类来源**（第 2 级技能随附 /
+   * 第 3 级工作区默认）须本工作区显式开启才生效；会话显式条件（第 1 级）只受全局开关管。
+   */
+  workspaceAcceptanceEnabled?: () => boolean
+  /** VB2 批：技能随附契约 `<workspace>/.car/capabilities/<id>.GOALS.md` 原文（第 2 级；null = 该技能无随附契约；读错误上抛 → fail-closed） */
+  skillGoals?: (capabilityId: string) => string | null
+  /**
+   * AT-1（清单 H26）：工具面前缀稳定性观测行的旁车落点（service 注入；缺省 = 不观测——最小测试形态零残留）。
+   * 触发源 = F7 的 toolface/change（链上）；行本身不进链、不进投影（toolfaceCacheObs.ts 头注口径）。
+   */
+  toolfaceCacheObs?: ToolfaceCacheObsSink
+  /**
+   * VB2 批二：影子副本验证执行器装配（service 注入；缺省 = 不执行——批一口径：只认链上执行者自跑的测试证据）。
+   * evidenceRoot = 证据落盘根（<userData>/acceptance-evidence）；shadowRoot = 影子副本父目录（<userData>/acceptance-shadow）。
+   */
+  verifyRunner?: { evidenceRoot: string; shadowRoot: string }
+  /**
+   * DL 批（DL §7②）：Run 终态回调——收口层挂点。finished / stopped 叙事落链之后同步触发（单轮 Run 无收口
+   * 叙事时在检查点 finish 处触发），交付层据此对账补发——是否真的收口由对账纯函数读链判定，本回调只是
+   * 「可能有 Run 收口了」的信号。缺省 = 无操作（无登记 = 现状行为逐字节不变）。
+   */
+  onRunTerminal?: (runId: string, turnId: string, outcome: 'finished' | 'stopped') => void
+  /**
+   * VB 批（§4.2 探针 pendingWakeCount）：C7 完成引导缓冲里尚未 flush 的条数（service 注入 pendingWakes 闭包；
+   * 缺省 = 0——最小测试形态无缓冲）。
+   */
+  pendingWakeCount?: () => number
+  /**
+   * PG-2（《桌面端独立验收器与续轮边界守卫-详细设计-2026-12-28》§4.5）：检查点裁决**之前**的
+   * C7 完成引导 flush（service 注入 flushBashWakeup 闭包；缺省 = 无操作）。
+   * 起因：引导原只在 afterTurnClosed（裁决之后）flush，FIFO 下续轮 user 事件排在完成通知前面——
+   * 模型先续跑、后读结果；且 pendingBefore 数不到这条引导，CR-3 收尾轮会插在它前面。
+   * 提前到裁决前：引导 seq < 续轮 seq，pendingBefore 如实计数。无缓冲时 flush 为 no-op（链形态零漂移）。
+   * 回调异常不破坏收口（与 onTurnClosed 同纪律）。
+   */
+  flushWakesBeforeDecision?: () => void
   /** T-MP：个性化设置面（service 注入 store.state 闭包——创建时快照；缺省 = 无指令） */
   personalization?: () => PersonalizationState
   /** WB-2：用户级画像面（service 注入 store.state 闭包——创建时快照；显式开关出厂关 = 零注入） */
@@ -263,6 +337,62 @@ type QuestionResolution = { kind: 'answered'; answers: QuestionAnswerInput[] } |
 
 /** CR-2：回合内压缩的旁路摘要请求期间，进度面的当前活动标签 */
 const SIDE_WORK_COMPACTION = '压缩上下文'
+
+/** VB 批 §4.4：活动边界 hold 的宿主态（链上对应 turn/boundary-hold 叙事） */
+interface BoundaryHoldState {
+  code: BoundaryHoldCode
+  mode: BoundaryMode
+  runId: string
+  /** 触发 hold 的收口回合（resume 以它为锚） */
+  close: TurnCloseFact
+  timer: ReturnType<typeof setTimeout> | null
+  waitingOn: string[]
+  /** 解除后继续的动作（续轮 = 重算检查点再过守卫；验收 = 重新进入验收门——以最新现场重算） */
+  resume: () => void
+}
+
+/**
+ * VB 批 §6.3：在途验收（verifier 子代理在跑、verdict 尚未落链）。token = 起跑时的验收代次——结算时代次不符
+ * = superseded（留痕不驱动动作）。VB2 批二：验收在途多一个前置阶段——影子副本验证（verifyAbort 非空 = 该阶段在跑）。
+ */
+interface AcceptanceInFlight {
+  token: number
+  runId: string
+  close: TurnCloseFact
+  specId: string
+  specHash: string
+  spec: AcceptanceSpec
+  attempt: number
+  acceptanceKey: string
+  subagentId: string
+  /** spawn 叙事的 seq——「验收期间有人类新消息」的判定锚 */
+  spawnSeq: number
+  /** 契约冻结叙事的 seq（Run 内只冻结一次——重试验收时沿旧 seq，不作人类接管锚） */
+  specSeq: number
+  /** acceptance/run(start) 叙事的 seq——影子副本验证期间「有人类新消息」的判定锚；-1 = 未进过该阶段 */
+  verifySeq: number
+  pack: EvidencePack
+  /** fail 后的反馈续轮输入（hold 解除后重算用） */
+  failInput: { feedback: string; failed: string[] } | null
+  /** VB2 批二：影子副本验证阶段的中止句柄（用户停止 / 人工收口 / 句柄收口时树杀并清副本）；null = 该阶段未在跑 */
+  verifyAbort: (() => void) | null
+}
+
+/** 在途验收被外部变更取代的原因（acceptance/verdict.supersedeReason；§6.3） */
+type AcceptanceSupersede = 'human-first' | 'user-stopped' | 'stopped-final' | 'retry' | 'override' | 'closed' | 'token-stale'
+
+/** 人工三键适用的 Run 终态原因码（验收挂起 / 重试用尽 / 验收前 hold 超时） */
+const ACCEPTANCE_PAUSED_CODES: ReadonlySet<string> = new Set(['acceptance-paused', 'acceptance-retry-exhausted', 'boundary-hold-timeout'])
+
+const isPayloadType = (e: SessionEventDTO, type: string): boolean =>
+  e.kind === 'system' && e.payload !== null && typeof e.payload === 'object' && !Array.isArray(e.payload) && (e.payload as { type?: unknown }).type === type
+const payloadOfEvent = (e: SessionEventDTO): Record<string, unknown> =>
+  e.payload !== null && typeof e.payload === 'object' && !Array.isArray(e.payload) ? (e.payload as Record<string, unknown>) : {}
+const userSourceOf = (e: SessionEventDTO | undefined): string | undefined => {
+  const s = (e?.meta ?? {})['source']
+  return typeof s === 'string' ? s : undefined
+}
+const isC7NoticeText = (text: unknown): boolean => typeof text === 'string' && text.startsWith(C7_NOTICE_PREFIX)
 
 export class SessionHandle {
   readonly sessionId: string
@@ -305,6 +435,9 @@ export class SessionHandle {
   /** WB-5：命令安全会话级规则豁免集（ask 命令人审 'session' 决议 → 规则 id 记忆——不写工具级
    *  grant，防一豁免放行全部命令；handle 生命周期内存态，会话关闭即失效） */
   private readonly commandGrants = new Set<string>()
+  /** VB2 批二：影子副本验证命令的会话级批准集（人审 'session' 决议 → 按命令原文记忆——与模型 bash_run 的工具级
+   *  grant 分账：模型的 bash 放行不自动延伸给宿主验证执行器；handle 生命周期内存态） */
+  private readonly verifyCommandGrants = new Set<string>()
   /** v0.20.0 提问窗口等待器（ask_user 桥——requestId = `q:<sessionId>:<n>`；无限等待用户裁决：
    *  respondQuestion 收答 / abortTurn·close 全量收口为 unanswered，禁静默代答）。
    *  批 B（S-03）：条目携带卡面载荷——运行时快照 pendingQuestions 的重建数据源 */
@@ -382,6 +515,17 @@ export class SessionHandle {
   private sideWork: { label: string; since: number } | null = null
   /** CR-2：同一同步段内的多次进度变更合并成一次推送 */
   private progressPushQueued = false
+  /**
+   * VB 批 §6.3：验收代次——sendTurn / abortTurn / close / acceptanceRetry / acceptanceOverride 递增，使在途验收失效
+   * （沿 requestToken「迟到的观察不得清掉后一个请求的在途标记」同一机制）。verdict 返回时代次不符 = superseded，
+   * 留痕但不驱动任何动作。acceptanceSupersede = 最近一次递增的原因（落 supersedeReason）。
+   */
+  private acceptanceToken = 0
+  private acceptanceSupersede: AcceptanceSupersede | null = null
+  /** VB 批：在途验收（R8 重入保护探针 acceptanceInFlightToken 的数据源；null = 无） */
+  private acceptanceInFlight: AcceptanceInFlight | null = null
+  /** VB 批 §4.4：活动边界 hold（每个 Run 同时至多一个；同步去重，不重复落叙事 / 不重复挂 timer） */
+  private boundaryHold: BoundaryHoldState | null = null
 
   private constructor(init: HandleInit, opts: { log?: SessionLog; turnSeq?: number } = {}) {
     this.sessionId = init.sessionId
@@ -463,6 +607,9 @@ export class SessionHandle {
     if (report.turnsClosed > 0 || report.pairedCalls > 0) {
       console.error(`[host] resume 恢复层补记：interrupted turn ×${report.turnsClosed}、合成 toolResult ×${report.pairedCalls}`)
     }
+    // VB 批 §6.2-4 / §4.4：验收在途时进程退出 → 补 interrupted 挂起交人（不自动重跑验收模型）；链尾未解除的
+    // 边界 hold → 同样终止（对齐 R-8：重启后不自动起任何自动动作）
+    h.recoverAcceptanceAfterRestart()
     return h
   }
 
@@ -499,7 +646,17 @@ export class SessionHandle {
     if (this.requestSince !== null && e.turnId === this.currentTurnIdValue && (e.kind === 'usage' || e.kind === 'thinking' || e.kind === 'assistant' || e.kind === 'toolCall')) {
       this.requestSince = null
     }
+    // AT-1（清单 H26）：usage 落链 = 待观测的工具面变更到读数（只读链、写旁车——不落链事件）
+    if (e.kind === 'usage') this.settleToolfaceCacheObs(e)
     if (this.busy) this.requestProgressChange()
+    // VB 批 §4.4：后台任务退出 / 子代理结算 = 边界 hold 的唤醒源（事件驱动，不轮询）。微任务延后一拍——
+    // 让同一同步段里的 C7 引导 flush（onTaskComplete → steer）先落链，重算时现场已含完成事实
+    if (this.boundaryHold && e.kind === 'system') {
+      const t = payloadOfEvent(e)['type']
+      if (t === 'bash/exit' || t === 'subagent/join' || t === 'subagent/kill' || t === 'subagent/exit') {
+        queueMicrotask(() => this.reevaluateBoundaryHold())
+      }
+    }
   }
 
   private requestProgressChange(): void {
@@ -527,12 +684,13 @@ export class SessionHandle {
 
   /** CR-2：Run 进度投影——执行中的回合，或两轮之间已排入 / 退避等待的续轮；其余 = undefined（快照不带 progress） */
   private runProgress(pendingAuthz: number, pendingQuestions: number): RunProgressState | undefined {
-    if (!this.busy && this.queuedContinuation() === null) return undefined
+    if (!this.busy && this.queuedContinuation() === null && !this.acceptanceInFlight && !this.boundaryHold) return undefined
     return runProgressOf({
       events: this.log.events as unknown as readonly SessionEventDTO[],
       budget: this.continuationSettings().budget,
       now: Date.now(),
-      activeTurnId: this.busy ? this.currentTurnIdValue : null,
+      // 验收在途 / hold：以被验收（或等待中）的收口回合为活动回合——步数即该回合的步数
+      activeTurnId: this.busy ? this.currentTurnIdValue : this.acceptanceInFlight ? this.acceptanceInFlight.close.turnId : this.boundaryHold ? this.boundaryHold.close.turnId : null,
       requestSince: this.requestSince,
       pendingAuthz,
       pendingQuestions,
@@ -650,9 +808,9 @@ export class SessionHandle {
     return this.currentTurnIdValue
   }
 
-  /** 链上留痕（model/set、session/rename、session/delete——resumable 才可落；索引面为标题/删除态权威） */
-  appendNarrative(type: string, extra: Record<string, unknown> = {}): void {
-    this.log.append('runtime', 'system', 'session', { type, ...extra })
+  /** 链上留痕（model/set、session/rename、session/delete——resumable 才可落；索引面为标题/删除态权威）。返回落链 seq */
+  appendNarrative(type: string, extra: Record<string, unknown> = {}): number {
+    return this.log.append('runtime', 'system', 'session', { type, ...extra }).seq
   }
 
   /**
@@ -742,7 +900,47 @@ export class SessionHandle {
     if (!this.faceTraceArmed) return
     if (!added.length && !removed.length) return
     const fact = this.toolFaceFact()
-    this.appendNarrative('toolface/change', { source, added: [...added], removed: [...removed], face: fact.face, hidden: fact.hidden })
+    const changeSeq = this.appendNarrative('toolface/change', { source, added: [...added], removed: [...removed], face: fact.face, hidden: fact.hidden })
+    this.armToolfaceCacheObs({ changeSeq, source, added: added.length, removed: removed.length, face: fact.face.length, hidden: fact.hidden.length })
+  }
+
+  /**
+   * AT-1（清单 H26）：工具面变更 = 缓存前缀失效事件——登记待观测（见 toolfaceCacheObs.ts 头注）。基线 = 变更落链前
+   * 最近一次 usage；请求代次锚定变更时刻（其后发起的首个请求的 usage 落链时出行，见 settleToolfaceCacheObs）。
+   * 连坐 CAR_LLM_PROMPT_CACHE=off（内核 promptCacheOff 同一 env 源）：不登记。无落点（最小测试形态）= 不登记。
+   */
+  private toolfaceCachePending: ToolfaceCachePending[] = []
+  private armToolfaceCacheObs(change: Omit<ToolfaceCachePending, 'ts' | 'baseline' | 'requestToken'>): void {
+    if (!this.deps.toolfaceCacheObs || promptCacheObservationOff()) return
+    const events = this.log.events as unknown as readonly SessionEventDTO[]
+    let baseline: ToolfaceCachePending['baseline'] = null
+    for (let i = events.length - 1; i >= 0; i--) {
+      const e = events[i]!
+      if (e.kind === 'usage') {
+        baseline = usageBaselineRef(e)
+        break
+      }
+    }
+    this.toolfaceCachePending.push({ ...change, ts: Date.now(), baseline, requestToken: this.requestToken })
+  }
+
+  /**
+   * AT-1：usage 落链结算——代次未变 = 该 usage 属于变更前已在途的请求（按旧工具面出站，不归因，只更新基线）；
+   * 代次已变 = 其后发起的首个请求到读数 → 每条待观测出一行、清空。（连坐开关在登记时判——env 进程内静态，无中途翻转面）
+   */
+  private settleToolfaceCacheObs(usage: SessionEventDTO): void {
+    if (this.toolfaceCachePending.length === 0) return
+    const ref = usageCacheRef(usage)
+    const remain: ToolfaceCachePending[] = []
+    for (const p of this.toolfaceCachePending) {
+      if (this.requestToken === p.requestToken) {
+        p.baseline = usageBaselineRef(usage)
+        remain.push(p)
+      } else {
+        this.deps.toolfaceCacheObs?.append(deriveToolfaceCacheObsRow(this.sessionId, p, ref))
+      }
+    }
+    this.toolfaceCachePending = remain
   }
 
   /**
@@ -884,6 +1082,7 @@ export class SessionHandle {
     opts: { memoryInject?: boolean; retryOf?: { turnId: string; seq: number }; resumeQueue?: boolean } = {},
   ): { turnId: string; steer?: boolean } {
     this.withdrawPendingRetry() // CR-1：退避等待中的重试轮给用户新消息让位（尚未落链，无需撤回）
+    this.bumpAcceptance('human-first') // VB §6.3：人类新消息 = 在途验收失效（verdict 迟到时标 superseded，不驱动动作）
     const queuedBefore = this.queuedTurns().length // 不含正在运行的回合（其 user 事件同样未闭合）
     if (this.busy || queuedBefore > 0) {
       const steerId = this.enqueueIntent(text, opts.memoryInject === true, opts.retryOf)
@@ -1088,7 +1287,8 @@ export class SessionHandle {
     const pendingAuthz = this.deps.pendingAuthzFor?.(this.sessionId) ?? []
     const pendingQuestions = [...this.questionWaiters.values()].map((w) => w.push)
     const queue = this.queuedTurns().map((s) => ({ turnId: s.turnId, seq: s.seq, enqueuedAt: s.ts }))
-    const phase: SessionRuntimeState['phase'] = !this.busy
+    // VB 批：验收在途 / 边界 hold 期间 Run 未收口——无内核回合但仍是「运行中」（进度面出 activity）
+    const phase: SessionRuntimeState['phase'] = !this.runInFlight()
       ? (this.lastFault ? 'faulted' : 'idle')
       : pendingQuestions.length > 0
         ? 'waiting-question'
@@ -1145,17 +1345,10 @@ export class SessionHandle {
   /**
    * 当轮活跃引用集（引用态扫描）：kind=system + meta.injection==='capability' 的 add/remove
    * 事件按链序收敛——同 refId 后者覆盖前者（撤销 = 补偿事件，链不可变）。
+   * 纯函数 activeSkillRefsOf（VB2 批二抽到 acceptance-verdict——验收器第 2 级契约来源同用这一收敛）。
    */
   private activeCapabilityRefs(): string[] {
-    const state = new Map<string, boolean>()
-    for (const e of this.log.events) {
-      if (e.kind !== 'system') continue
-      const meta = e.meta as Record<string, unknown> | null
-      if (!meta || meta['injection'] !== 'capability') continue
-      if (meta['op'] !== 'add' && meta['op'] !== 'remove') continue
-      state.set(String(meta['refId']), meta['op'] === 'add')
-    }
-    return [...state.entries()].filter(([, on]) => on).map(([id]) => id)
+    return activeSkillRefsOf(this.log.events as unknown as readonly SessionEventDTO[])
   }
 
   /** 引用条目（选中即落链 add；重复引用幂等） */
@@ -1463,12 +1656,22 @@ export class SessionHandle {
       (result) => {
         this.busy = false
         this.requestSince = null
-        this.sideWork = null
+        // VB 批：验收在途期间别的回合收口——「验收中」活动标签不因本回合的收口簿记被清
+        this.sideWork = this.acceptanceInFlight ? this.sideWork : null
         this.inTurnAttempt.delete(turnId)
         this.inTurnSkipped.delete(turnId)
         // CR-1 续轮驱动器：检查点裁决（纯函数——只读链上事实与设置）→ 续轮 / 止损 / 收尾。
         // 2026-12-19 用户裁决 Q-CR7：输出截断（max-tokens）不再自动续。
         const close = closeFactOf(this.log.events[this.log.events.length - 1] as unknown as SessionEventDTO)
+        // PG-2（VB 设计 §4.5）：裁决之前先交付 C7 后台完成引导——收口事实已在上面取定（flush 会 append
+        // 引导 user 事件，链尾自此不再是 turnEnd，故 close 必须先取）。引导 seq 由此先于续轮 user：
+        // FIFO 下模型先在引导回合里读结果，再决定要不要续；pendingBefore 也如实把引导计入排队数。
+        // 无缓冲时 service 侧 flush 为 no-op（链形态与 0.38.0 逐字节一致）；afterTurnClosed 保留兜底二次 flush。
+        try {
+          this.deps.flushWakesBeforeDecision?.()
+        } catch (err) {
+          console.error('[host] 裁决前完成引导 flush 异常（收口不受影响）：', err instanceof Error ? err.message : err)
+        }
         // CR-3：裁决之前先数排队回合——止损带收尾标记时，队列里有别的排队回合就不追加收尾轮（排队的
         // 用户消息先执行，不在它后面补一个迟到的收尾）；收尾轮自己入队后会多算一条，故在此取数。
         // 暂停位已置（用户刚点过停止 / 回合故障）同样不追加——收尾轮是自动回合，不排进暂停队列
@@ -1476,17 +1679,10 @@ export class SessionHandle {
         const verdict = close
           ? checkpointDecide(this.log.events as unknown as readonly SessionEventDTO[], close, settings, Date.now(), this.deps.retryableErrorCodes)
           : null
-        if (verdict?.kind === 'continue') {
-          this.scheduleRound(verdict)
-        } else if (verdict?.kind === 'stop') {
-          if (verdict.wrapup && pendingBefore === 0 && !this.queuePaused) {
-            this.enqueueWrapup(verdict)
-          } else {
-            this.stopRun(verdict)
-          }
-        } else if (verdict?.kind === 'finish' && close) {
-          this.finishRun(close.turnId, settings)
-        }
+        // VB 批（§3.2 / §7.1）：包装层只处理 checkpointDecide 的输出；armed = 验收开启且有可冻结契约的 Run——
+        // 未 armed 的 Run 不进验收门（链形态与 0.38.0 一致，除 PG-1 / PG-2 与入口守卫 R3 / R4 命中时的叙事）。
+        // 采集探针 → 守卫裁决 → 入队在同一同步 tick 内完成（§6.1 防 TOCTOU：中间不插 await）
+        this.applyCheckpoint(close, verdict, pendingBefore, settings)
         // 0.24.0（ZS-1）：真正的 provider / 装配错误 = 队列暂停；步数边界与驱动器已裁决续轮 / 重试的失败
         // 排除在外——续轮就排在队首，暂停位会把它扣住（自动重试须自动执行）；止损与静默收尾仍暂停
         if (result.reason === 'error' && close?.detail !== 'max-steps' && verdict?.kind !== 'continue' && pendingBefore > 0) {
@@ -1521,6 +1717,9 @@ export class SessionHandle {
     } catch (err) {
       console.error('[host] onTurnClosed 回调异常：', err instanceof Error ? err.message : err)
     }
+    // VB 批 §4.4：human-message-queued / background-result-undelivered 的唤醒源 = 队列泵排空（引导回合 / 用户
+    // 消息回合收口后重算；onTurnClosed 里的 C7 flush 已先落链）。同码 hold 幂等不动
+    this.reevaluateBoundaryHold()
   }
 
   private continuationSettings(): ContinuationSettings {
@@ -1830,6 +2029,7 @@ export class SessionHandle {
       summary: verdict.summary,
     })
     this.deps.onRuntimeChange?.()
+    this.notifyRunTerminal(verdict.runId, verdict.sourceTurnId, 'stopped')
   }
 
   /** 止损叙事的收口汇总：从「续轮」裁决转「止损」的两处（强制压缩失败 / 退避等待中被停止）现场取 Run 事实 */
@@ -1841,22 +2041,994 @@ export class SessionHandle {
    * CR-2（设计 §6.9 的末检查点）：Run 正常收口落 finished 叙事——末轮的步数 / 调用 / 待办 / 预算在链上有了
    * 落点，段头与收口汇总（CR-3）不必从别处推断。只在多轮 Run 上落：单轮即结束的普通回合链形态不变
    * （runClosing 返回 null）；止损走 stopped（自带 progress），不在此列。
+   * VB 批：acceptance 给出 = 验收路径（通过 / 确定性跳过 / 人工按现状收口）——单轮 Run 也落 finished
+   * （验收闭合本身成为终态锚点，§7.2 与 DL 批衔接），叙事带可选键 acceptance（旧 reader 忽略未知键）。
    */
-  private finishRun(turnId: string, settings: ContinuationSettings): void {
-    const closing = runClosing(this.log.events as unknown as readonly SessionEventDTO[], turnId, settings.budget, Date.now())
-    if (!closing) return
-    this.log.append('runtime', 'system', turnId, {
-      type: 'turn/continuation',
-      outcome: 'finished',
-      runId: closing.run.runId,
-      round: closing.run.round,
-      sourceTurnId: turnId,
-      attempt: closing.run.round,
-      maxAttempts: settings.budget.maxRounds,
-      progress: closing.progress,
-      budget: closing.budget,
-      summary: closing.run.summary,
+  private finishRun(turnId: string, settings: ContinuationSettings, acceptance?: { specHash: string; verdictSeq: number; attempts: number; skipped?: boolean; overridden?: boolean }): void {
+    const events = this.log.events as unknown as readonly SessionEventDTO[]
+    const closing = runClosing(events, turnId, settings.budget, Date.now(), acceptance ? { force: true } : {})
+    if (closing) {
+      this.log.append('runtime', 'system', turnId, {
+        type: 'turn/continuation',
+        outcome: 'finished',
+        runId: closing.run.runId,
+        round: closing.run.round,
+        sourceTurnId: turnId,
+        attempt: closing.run.round,
+        maxAttempts: settings.budget.maxRounds,
+        progress: closing.progress,
+        budget: closing.budget,
+        summary: closing.run.summary,
+        ...(acceptance ? { acceptance } : {}),
+      })
+    }
+    // DL 批（DL §7②）：收口层终态回调（单轮无叙事的 Run 也触发——对账纯函数读链自判终态）
+    this.notifyRunTerminal(closing ? closing.run.runId : runOf(events, turnId).runId, turnId, 'finished')
+  }
+
+  /** DL 批：Run 终态回调（回调异常不破坏收口——与 onTurnClosed 同纪律） */
+  private notifyRunTerminal(runId: string, turnId: string, outcome: 'finished' | 'stopped'): void {
+    try {
+      this.deps.onRunTerminal?.(runId, turnId, outcome)
+    } catch (err) {
+      console.error('[host] onRunTerminal 回调异常：', err instanceof Error ? err.message : err)
+    }
+  }
+
+  // ────────────── VB 批：收口包装层（入口守卫 / 验收门 / 边界 hold）──────────────
+  //
+  // 分层（设计 §3）：L0 边界门控 boundaryGate（纯函数，零模型调用）回答「此刻允不允许进入验收 / 自动续轮」；
+  // 确定性跳过回答「这个任务需不需要模型验收」；L2 verifier 子代理只在前两者放行后才产出 verdict。三层类型
+  // 彻底分离——边界未就绪在任何路径上都不会被翻译成 pass。
+
+  /**
+   * checkpointDecide 输出的宿主包装（§3.2 / §7.1）：只处理裁决面的三种输出，不改裁决面内部判据。
+   *  - continue → PG-1 → 入口守卫（**所有 Run**——VB2 批用户令「非验收 Run 入口守卫 R3/R4」：mode continuation 只补
+   *    安全缺口 R3 等人 / R4 链残缺，不收紧已拍板的 FIFO；边界就绪时与原路径逐字节一致）→ scheduleRound；
+   *  - stop    → 原样（CR-3 收尾轮的 pendingBefore / queuePaused 守卫不动）；
+   *  - finish  → armed 且 close.reason === 'completed' 且非 C7 引导回合 → 验收门；否则原 finishRun 路径。
+   * 未 armed 的 Run 链形态与 0.38.0 一致（除 PG-1 / PG-2，以及 R3 / R4 命中时的 hold / 止损叙事——那正是本批补的缺口）。
+   */
+  private applyCheckpoint(close: TurnCloseFact | null, verdict: Verdict | null, pendingBefore: number, settings: ContinuationSettings): void {
+    if (!close) return
+    // 活动 hold 的锚回合之后又有非引导回合收口 = 现场已被新回合接管（人类消息 / 另一个 Run）——hold 让位。
+    // C7 引导回合是验收门自己等的那条送达，不算接管
+    this.releaseStaleBoundaryHold(close)
+    const armed = this.acceptanceArmed()
+    if (verdict?.kind === 'continue') {
+      // PG-1（VB 设计 §4.5）：暂停位已置（用户在收口间隙点过【停止】，而本回合仍以 completed /
+      // max-steps 收口）时不排自动续轮——续轮是自动回合，排进暂停队列会悬挂到未来某次【继续队列】
+      // 才引爆（与 CR-3 收尾轮的 !queuePaused 保护同口径）。改判止损：复用 user-stopped 原因码与
+      // 说明（不新增 StopCode，既有穷尽 switch 不破），不出收尾轮（用户的决定，不烧请求）。
+      if (this.queuePaused) {
+        this.stopRun({
+          ...verdict,
+          kind: 'stop',
+          code: 'user-stopped',
+          message: USER_STOPPED_MESSAGE,
+          cause: close.detail || close.reason || 'unknown',
+          wrapup: false,
+          summary: this.summaryOf(verdict.sourceTurnId),
+        })
+      } else {
+        // 入口守卫（mode continuation）对所有自动续轮生效：只补安全缺口（R3 等人 / R4 链残缺），不收紧已拍板的
+        // FIFO 行为——边界就绪 = proceed = 原 scheduleRound；等人边界不塞自动回合（Strands goal.py:41 教训）
+        this.guardContinuation(close, verdict)
+      }
+    } else if (verdict?.kind === 'stop') {
+      if (verdict.wrapup && pendingBefore === 0 && !this.queuePaused) {
+        this.enqueueWrapup(verdict)
+      } else {
+        this.stopRun(verdict)
+      }
+    } else if (verdict?.kind === 'finish') {
+      // 验收门只卡在「模型自然收尾」候选点（Q-VB-1）：close.reason 须为 completed——单轮被停止 / 出错 /
+      // 截断的 finish 不是验收时点；C7 引导回合是独立回合，不属任何验收 Run
+      if (armed && close.reason === 'completed' && !this.isNoticeTurn(close.turnId)) {
+        this.enterAcceptance(close, settings)
+      } else {
+        this.finishRun(close.turnId, settings)
+      }
+    }
+  }
+
+  /** Run 未收口的三种宿主态（无内核回合也算）：回合在跑 / 验收在途 / 边界 hold */
+  private runInFlight(): boolean {
+    return this.busy || this.acceptanceInFlight !== null || this.boundaryHold !== null
+  }
+
+  /** OR-A1：优雅收口轮询判据（公开面——shutdown.drainForShutdown 据此判在途；与 runtimeState.phase 同源） */
+  isInFlight(): boolean {
+    return this.runInFlight()
+  }
+
+  /** 空闲且无泵在跑时起泵（异步路径——验收结算 / hold 重算——入队后用；收口段内泵自会接续，不重复起） */
+  private kickPump(): void {
+    if (!this.chainActive && !this.queuePaused) void this.pump()
+  }
+
+  /** armed = 验收开启且有契约来源（Q-VB-6：无契约不验收） */
+  private acceptanceArmed(): boolean {
+    return this.continuationSettings().acceptance.enabled && this.specSource() !== null
+  }
+
+  /**
+   * 契约来源（§5.1 三级优先级）：第 1 级会话显式 > 第 2 级技能随附 GOALS.md > 第 3 级工作区默认 `.car/GOALS.md`。
+   * 文件类来源（第 2 / 3 级）须工作区验收开关开启（VB2 批——工作区内容不能自己决定要不要跑验收）。
+   * 读取抛错 = 来源不可用（kind:'error'，验收门 fail-closed 交人；不按无契约放行）。
+   */
+  private specSource(): { kind: SpecSourceKind; content: string; refs?: string[] } | { kind: 'error'; message: string } | null {
+    try {
+      const explicit = this.deps.acceptanceSpecText?.() ?? null
+      if (explicit && explicit.trim()) return { kind: 'explicit', content: explicit }
+      if (this.deps.workspaceAcceptanceEnabled?.() ?? false) {
+        const skill = this.skillSpecSource()
+        if (skill) return skill
+        const ws = this.deps.workspaceGoals?.() ?? null
+        if (ws && ws.trim()) return { kind: 'workspace', content: ws }
+      }
+      return null
+    } catch (err) {
+      return { kind: 'error', message: `契约来源读取失败：${err instanceof Error ? err.message : String(err)}` }
+    }
+  }
+
+  /**
+   * 第 2 级：当前活跃引用的技能（链上 capability add/remove 收敛——activeSkillRefsOf）里随附 GOALS.md 的那些。
+   * 单技能 = 原文原样冻结（contentHash 即该文件哈希，可回溯）；多技能 = 取并集合并（composeSkillSpec）。
+   */
+  private skillSpecSource(): { kind: 'skill'; content: string; refs: string[] } | null {
+    if (!this.deps.skillGoals) return null
+    const parts: SkillSpecPart[] = []
+    for (const id of activeSkillRefsOf(this.knownEvents())) {
+      const content = this.deps.skillGoals(id)
+      if (content && content.trim()) parts.push({ skillId: id, content })
+    }
+    if (parts.length === 0) return null
+    return { kind: 'skill', content: parts.length === 1 ? parts[0]!.content : composeSkillSpec(parts), refs: parts.map((p) => p.skillId) }
+  }
+
+  /** 链上本 Run 的冻结契约（acceptance/spec——Run 内至多一份；执行者中途改 GOALS.md 不影响本 Run） */
+  private frozenSpecOf(runId: string): { specId: string; content: string; contentHash: string; sourceKind: string; sourceRef?: string; seq: number } | null {
+    const events = this.knownEvents()
+    for (let i = events.length - 1; i >= 0; i--) {
+      const e = events[i]!
+      if (!isPayloadType(e, 'acceptance/spec')) continue
+      const p = payloadOfEvent(e)
+      if (p['runId'] !== runId) continue
+      return {
+        specId: String(p['specId'] ?? ''),
+        content: typeof p['content'] === 'string' ? p['content'] : '',
+        contentHash: String(p['contentHash'] ?? ''),
+        sourceKind: String(p['sourceKind'] ?? ''),
+        ...(typeof p['sourceRef'] === 'string' && p['sourceRef'] ? { sourceRef: p['sourceRef'] } : {}),
+        seq: e.seq,
+      }
+    }
+    return null
+  }
+
+  /** 本 Run 的验收契约：链上已冻结的优先（防「执行者改考卷」），未冻结 = 现读来源解析 */
+  private specForRun(run: RunFact):
+    | { frozen: boolean; spec: AcceptanceSpec; content: string; specId: string; specHash: string; sourceKind: string; sourceRef?: string }
+    | { error: string } {
+    const fr = this.frozenSpecOf(run.runId)
+    if (fr) {
+      const r = parseAcceptanceSpec(fr.content)
+      return r.ok
+        ? { frozen: true, spec: r.spec, content: fr.content, specId: fr.specId, specHash: fr.contentHash, sourceKind: fr.sourceKind, ...(fr.sourceRef ? { sourceRef: fr.sourceRef } : {}) }
+        : { error: `链上冻结的契约无法解析：${r.error}` }
+    }
+    const src = this.specSource()
+    if (!src) return { error: '无契约来源' }
+    if (src.kind === 'error') return { error: src.message }
+    const r = parseAcceptanceSpec(src.content)
+    return r.ok
+      ? {
+        frozen: false, spec: r.spec, content: src.content, specId: 'AS-' + run.runId, specHash: specHashOf(src.content), sourceKind: src.kind,
+        ...(src.refs && src.refs.length ? { sourceRef: src.refs.join(',') } : {}),
+      }
+      : { error: `验收契约无法解析：${r.error}` }
+  }
+
+  /** C7 引导回合（user 事件带完成通知前缀）——独立回合，不属任何验收 Run */
+  private isNoticeTurn(turnId: string): boolean {
+    const e = this.knownEvents().find((x) => x.kind === 'user' && x.turnId === turnId)
+    return isC7NoticeText(e?.payload)
+  }
+
+  private turnEndOf(turnId: string): SessionEventDTO | undefined {
+    const events = this.knownEvents()
+    for (let i = events.length - 1; i >= 0; i--) {
+      const e = events[i]!
+      if (e.kind === 'turnEnd' && e.turnId === turnId) return e
+    }
+    return undefined
+  }
+
+  private closeFactOfTurn(turnId: string): TurnCloseFact | null {
+    return closeFactOf(this.turnEndOf(turnId))
+  }
+
+  /** 同一同步 tick 采集的只读探针（§4.2 / §6.1——值拷贝；queuedTurns 沿 pendingSteerTurns 口径） */
+  private boundaryProbes(): BoundaryProbes {
+    const events = this.knownEvents()
+    const userBy = new Map<string, SessionEventDTO>()
+    for (const e of events) if (e.kind === 'user') userBy.set(e.turnId, e)
+    const queuedTurns: QueuedTurnFact[] = this.queuedTurns().map((t) => {
+      const source = userSourceOf(userBy.get(t.turnId))
+      return { turnId: t.turnId, seq: t.seq, text: t.text, ...(source ? { source } : {}) }
     })
+    const tail = this.log.events[this.log.events.length - 1]
+    return {
+      queuedTurns,
+      abortSignalAborted: this.abort.aborted,
+      queuePaused: this.queuePaused,
+      chainActive: this.chainActive,
+      questionWaiterCount: this.questionWaiters.size,
+      authzWaiterCount: this.deps.pendingAuthzFor ? this.deps.pendingAuthzFor(this.sessionId).length : null,
+      pendingWakeCount: this.deps.pendingWakeCount?.() ?? 0,
+      lastEventSeq: tail ? tail.seq : 0,
+      acceptanceInFlightToken: this.acceptanceInFlight?.token ?? null,
+    }
+  }
+
+  /** 守卫 stop → 止损裁决（守卫的 queue-paused 落无原因码 + 说明——PG-1 口径；其余沿用既有原因码） */
+  private hostStop(close: TurnCloseFact, d: Extract<BoundaryGateDecision, { kind: 'stop' }>, settings: ContinuationSettings): StopVerdict {
+    if (d.code === 'broken-boundary') return hostStopVerdict(this.knownEvents(), close, 'broken-boundary', settings, Date.now(), { message: d.message })
+    if (d.code === 'queue-paused') return hostStopVerdict(this.knownEvents(), close, null, settings, Date.now(), { message: d.message })
+    return hostStopVerdict(this.knownEvents(), close, 'user-stopped', settings, Date.now(), { message: USER_STOPPED_MESSAGE })
+  }
+
+  /** 入口守卫（mode continuation，§4.1-1）：CR-1 continue 入队之前——只补安全缺口，不收紧已拍板的 FIFO 行为 */
+  private guardContinuation(close: TurnCloseFact, verdict: ContinueVerdict): void {
+    const settings = this.continuationSettings()
+    const d = boundaryGate(this.knownEvents(), close, this.boundaryProbes(), { mode: 'continuation', holdMaxMs: BOUNDARY_HOLD_MAX_MS, detachTasks: false })
+    if (d.kind === 'proceed') {
+      this.scheduleRound(verdict)
+      this.kickPump()
+      return
+    }
+    if (d.kind === 'stop') {
+      this.stopRun(this.hostStop(close, d, settings))
+      return
+    }
+    this.enterBoundaryHold(d, 'continuation', close, () => this.reDecide(close))
+  }
+
+  /** 入口守卫 hold 解除后重算检查点——hold 期间墙钟预算照算，不拿收口时刻的旧裁决入队 */
+  private reDecide(close: TurnCloseFact): void {
+    const settings = this.continuationSettings()
+    const v = checkpointDecide(this.knownEvents(), close, settings, Date.now(), this.deps.retryableErrorCodes)
+    if (v.kind === 'continue') this.guardContinuation(close, v)
+    else this.applyCheckpoint(close, v, this.queuedTurns().length, settings)
+  }
+
+  /** R6 前置：验收前先同步 flush C7 缓冲（deps 异常不破坏收口） */
+  private flushWakesSafely(): void {
+    try {
+      this.deps.flushWakesBeforeDecision?.()
+    } catch (err) {
+      console.error('[host] 验收前完成引导 flush 异常（守卫照常裁决）：', err instanceof Error ? err.message : err)
+    }
+  }
+
+  /**
+   * R6 前置②：autoWakeup 关（缺省）时服务层根本不缓冲完成通知——验收门自己补一条 C7 引导（与 C7 同文案形态，
+   * 模型按同一方式处理），让完成事实先经引导回合送达。验收门是 opt-in 路径：开关管的是「提醒档」，
+   * 「后台结果未送达不评半成品」是验收自己的洁净前提。
+   */
+  private injectRunNotices(run: RunFact): void {
+    const undelivered = runBackgroundFacts(this.knownEvents(), run).bash.filter((b) => b.exitSeq !== null && !b.notified && !b.stopped)
+    if (undelivered.length === 0) return
+    const lines = undelivered.map((b) => `${b.taskId}（exit ${b.exitCode ?? '信号'}）`).join('；')
+    this.steer(`${C7_NOTICE_PREFIX} ${undelivered.length === 1 ? '后台任务' : `${undelivered.length} 个后台任务`}已完成：${lines}。如需结果请用 bash_output（参数 taskId）读取其尾部输出，再按任务语义继续。`)
+  }
+
+  /**
+   * 验收门（§3.2 的 ①~⑤）。close = 被验收的自然收口回合（hold 期间可早于链尾——以它为锚重入）。
+   * 全程不占内核回合：verifier 在跑时句柄空闲，用户消息照常执行——§6.3 的 superseded 由此而来。
+   * 链序：acceptance/spec（冻结）→ acceptance/skip ｜ subagent/spawn(判据 + specHash) → 子链取证 →
+   * subagent/join → acceptance/verdict → finished / scheduled(acceptance-retry) / stopped。
+   */
+  private enterAcceptance(close: TurnCloseFact, settings: ContinuationSettings): void {
+    if (this.closed) return
+    const events = this.knownEvents()
+    const run = runOf(events, close.turnId)
+    this.flushWakesSafely()
+    const contract = this.specForRun(run)
+    if ('error' in contract) {
+      // 契约坏形态 / 来源读取失败 = fail-closed 交人（不猜契约，也不按无契约放行）
+      this.stopRun(hostStopVerdict(events, close, 'acceptance-paused', settings, Date.now(), { message: `验收契约不可用（${contract.error}）——已暂停，等待人工处理` }))
+      return
+    }
+    const { spec } = contract
+    if (!spec.detachTasks) this.injectRunNotices(run)
+    // ① 验收边界守卫
+    const decision = boundaryGate(this.knownEvents(), close, this.boundaryProbes(), { mode: 'acceptance', holdMaxMs: settings.acceptance.holdMaxMs, detachTasks: spec.detachTasks })
+    if (decision.kind === 'stop') {
+      this.stopRun(this.hostStop(close, decision, settings))
+      return
+    }
+    if (decision.kind === 'hold') {
+      this.enterBoundaryHold(decision, 'acceptance', close, () => this.enterAcceptance(close, this.continuationSettings()))
+      return
+    }
+    // ③ 冻结契约（判据先行；contentHash = 规范化后的 sha256，createdSeq = 进入验收门时的收口 seq）
+    const closeSeq = this.turnEndOf(close.turnId)?.seq ?? this.log.events[this.log.events.length - 1]!.seq
+    if (!contract.frozen) {
+      this.log.append('runtime', 'system', close.turnId, {
+        type: 'acceptance/spec',
+        specId: contract.specId,
+        runId: run.runId,
+        sourceTurnId: close.turnId,
+        sourceKind: contract.sourceKind,
+        ...(contract.sourceRef ? { sourceRef: contract.sourceRef } : {}),
+        content: contract.content,
+        contentHash: contract.specHash,
+        createdSeq: closeSeq,
+      })
+    }
+    const attempt = this.acceptanceAttemptOf(run, close.turnId)
+    const acceptanceKey = acceptanceKeyOf(run.runId, close.turnId, contract.specHash, attempt)
+    // ② 确定性跳过（纯问答：零写入 + 未声明交付物 + 契约不要求测试证据）——不调模型
+    const skip = acceptanceSkipOf(run, spec)
+    if (skip) {
+      const ev = this.log.append('runtime', 'system', close.turnId, {
+        type: 'acceptance/skip', runId: run.runId, acceptanceKey, sourceTurnId: close.turnId,
+        specId: contract.specId, specHash: contract.specHash, reason: skip.reason,
+      })
+      this.finishRun(close.turnId, settings, { specHash: contract.specHash, verdictSeq: ev.seq, attempts: attempt, skipped: true })
+      return
+    }
+    // 幂等重放（§6.2）：同 key 的结论已在链上——不重调模型（其后果在落链当时已执行）
+    if (this.verdictOfKey(acceptanceKey)) return
+    // ④ 证据组装 + 派生验收器（宿主发起；计入并发上限，不占模型扇出累计名额——Q-VB-5 案 A）
+    const specSeq = this.frozenSpecOf(run.runId)?.seq ?? closeSeq
+    const key = { runId: run.runId, acceptanceKey }
+    const inFlight: AcceptanceInFlight = {
+      token: this.acceptanceToken, runId: run.runId, close, specId: contract.specId, specHash: contract.specHash, spec,
+      attempt, acceptanceKey, subagentId: `SA-acc-${run.runId}-${attempt}`, spawnSeq: -1, specSeq, verifySeq: -1,
+      pack: buildEvidencePack(this.knownEvents(), { turnId: close.turnId, seq: closeSeq }, spec), failInput: null, verifyAbort: null,
+    }
+    if (!this.subagents) {
+      this.landAcceptanceError(inFlight, '验收器未装配（子代理面缺席）')
+      return
+    }
+    // ④′ VB2 批二：契约声明了 verify.commands 且执行器已装配 → 先在影子副本独立重跑（异步阶段，全程不占内核回合）；
+    // 证据并入后再派验收器。未声明 / 未装配 = 批一口径直接派生
+    if (spec.verify.commands.length > 0 && this.deps.verifyRunner) {
+      this.startVerifyPhase(inFlight)
+      return
+    }
+    this.spawnVerifier(inFlight)
+  }
+
+  /** ④ 派生验收器：证据包（可含影子副本验证事实）→ spawn(verifier) → join → 结算 */
+  private spawnVerifier(fl: AcceptanceInFlight): void {
+    if (this.closed) return
+    if (!this.subagents) {
+      this.landAcceptanceError(fl, '验收器未装配（子代理面缺席）')
+      return
+    }
+    const { spec } = fl
+    const runner = this.deps.verifyRunner
+    // verify_read 只在契约声明了 verify.commands 时有证据可读（否则工具在场但调用即报「没有影子副本验证证据」）
+    const evidenceDir = runner && spec.verify.commands.length > 0 ? path.join(runner.evidenceRoot, safeSegment(fl.runId), fl.specHash) : null
+    fl.pack = buildEvidencePack(this.knownEvents(), { turnId: fl.close.turnId, seq: this.turnEndOf(fl.close.turnId)?.seq ?? fl.specSeq }, spec, { runId: fl.runId, acceptanceKey: fl.acceptanceKey })
+    try {
+      this.subagents.spawn(verifierPrompt(spec, fl.specId, fl.specHash, fl.pack), fl.subagentId, 'verifier', { exemptCumulative: true, verifyEvidenceDir: evidenceDir })
+    } catch (err) {
+      this.landAcceptanceError(fl, `验收器派生失败：${err instanceof Error ? err.message : String(err)}`)
+      return
+    }
+    const spawnEv = this.knownEvents().find((e) => isPayloadType(e, 'subagent/spawn') && payloadOfEvent(e)['subagentId'] === fl.subagentId)
+    fl.spawnSeq = spawnEv?.seq ?? this.log.events[this.log.events.length - 1]!.seq
+    this.acceptanceInFlight = fl
+    this.sideWork = { label: '验收中…', since: Date.now() }
+    this.deps.onRuntimeChange?.()
+    void this.subagents.join(fl.subagentId).then(
+      (joined) => this.settleAcceptance(fl, joined.ok ? null : `验收器未正常收口：${joined.note || joined.reason}`),
+      (err) => this.settleAcceptance(fl, `验收器汇合异常：${err instanceof Error ? err.message : String(err)}`),
+    )
+  }
+
+  /**
+   * ④′ 影子副本验证阶段（VB2 批二，设计 §5.2 批二）：链序 acceptance/spec → acceptance/run(start) → [副本 + 逐条授权
+   * + 执行 + 指纹复核] → acceptance/run(end) → subagent/spawn … 命令授权逐条过会话策略 / 命令安全规则 / 人审门
+   * （与模型 bash_run 同口径——只读策略不执行、deny 硬拒、ask 弹卡）；输出原文不进链（尾部脱敏后随证据包）。
+   */
+  private startVerifyPhase(fl: AcceptanceInFlight): void {
+    const runner = this.deps.verifyRunner!
+    const ctl = verifyAbortController()
+    fl.verifyAbort = ctl.abort
+    this.acceptanceInFlight = fl
+    this.sideWork = { label: '影子副本验证中…', since: Date.now() }
+    const startedAt = Date.now()
+    this.log.append('runtime', 'system', fl.close.turnId, {
+      type: 'acceptance/run', phase: 'start', runId: fl.runId, acceptanceKey: fl.acceptanceKey, sourceTurnId: fl.close.turnId,
+      specId: fl.specId, specHash: fl.specHash, startedAt,
+      commands: fl.spec.verify.commands.map((c) => ({ id: c.id, command: redact(c.run).redacted })),
+    })
+    fl.verifySeq = this.log.events[this.log.events.length - 1]!.seq
+    this.deps.onRuntimeChange?.()
+    const evidenceDir = path.join(runner.evidenceRoot, safeSegment(fl.runId), fl.specHash)
+    const shadowDir = path.join(runner.shadowRoot, `${safeSegment(fl.runId)}-${startedAt.toString(36)}`)
+    let plan: VerifyPlanItem[]
+    try {
+      plan = planVerifyCommands(fl.spec.verify.commands)
+    } catch (err) {
+      // 计划护栏违规（条数 / 长度 / 时限 / id）= 一条不跑，如实落 error 交人
+      this.onVerifyDone(fl, { outcome: 'error', shadow: null, commands: [], workspaceUnchanged: true, changedPaths: [], startedAt, finishedAt: Date.now(), note: err instanceof Error ? err.message : String(err) }, evidenceDir)
+      return
+    }
+    void runVerifyCommands(plan, {
+      workspaceRoot: this.workspaceRoot,
+      shadowDir,
+      evidenceDir,
+      signal: ctl.signal,
+      authorize: (item, index) => this.authorizeVerifyCommand(fl, item, index),
+    }).then(
+      (res) => this.onVerifyDone(fl, res, evidenceDir),
+      (err) => this.onVerifyDone(fl, { outcome: 'error', shadow: null, commands: [], workspaceUnchanged: true, changedPaths: [], startedAt, finishedAt: Date.now(), note: `执行器异常：${err instanceof Error ? err.message : String(err)}` }, evidenceDir),
+    )
+  }
+
+  /**
+   * 验证命令授权（与模型 bash_run 的 authorize ⓪ / ⓪⁴ 同口径，审计落父链）：
+   *  只读策略 → 不执行；本会话已按命令粒度批准过 → 放行；命令安全规则 deny → 拒、allow → 放行；ask 档命中的规则
+   *  全部已有会话级豁免 → 放行；未命中规则且策略「会话内放行」→ 放行；其余 → 人审门（'session' 决议 = 该命令本会话免问）。
+   */
+  private async authorizeVerifyCommand(fl: AcceptanceInFlight, item: VerifyPlanItem, index: number): Promise<'allow' | 'deny' | 'skip'> {
+    if (this.policy === 'readonly') return 'skip'
+    if (this.verifyCommandGrants.has(item.command)) return 'allow'
+    const cd = this.commandSecurity?.decide(item.command) ?? null
+    const req = (tag: string) => ({ authorizationId: `${this.sessionId}:${fl.runId}:verify-command:${tag}:${index}`, actor: 'user' as const, capability: 'fs-write' as const, resource: item.command })
+    if (cd?.tier === 'deny') {
+      this.authz.decideByRule(req(`rule:${cd.rule.id}`), { decision: 'DENIED', reason: `command-rule:${cd.rule.id} deny（verify-runner 影子副本验证）` })
+      return 'deny'
+    }
+    if (cd?.tier === 'allow') {
+      this.authz.decideByRule(req(`rule:${cd.rule.id}`), { decision: 'APPROVED', reason: `command-rule:${cd.rule.id} allow（verify-runner 影子副本验证）` })
+      return 'allow'
+    }
+    const askRules = cd?.askRules ?? []
+    if ((cd && askRules.every((r) => this.commandGrants.has(r.id))) || (!cd && this.policy === 'session')) {
+      this.authz.decideBySessionPolicy({ ...req('policy'), resource: item.command })
+      return 'allow'
+    }
+    const ok = await this.humanGate(
+      { id: `verify-${index}`, tool: 'bash_run', args: { command: item.command } },
+      'fs-write',
+      item.command,
+      `${this.sessionId}:${fl.runId}:verify-command:ask:${index}`,
+      () => {
+        for (const r of askRules) this.commandGrants.add(r.id)
+        this.verifyCommandGrants.add(item.command)
+      },
+      { reason: ASK_WHY.verifyCommand, ...(askRules.length ? { commandRules: askRules.map((r) => ({ id: r.id, ...(r.note ? { note: r.note } : {}), ...(this.commandGrants.has(r.id) ? { granted: true } : {}) })) } : {}) },
+    )
+    return ok ? 'allow' : 'deny'
+  }
+
+  /** ④′ 影子副本验证结束：落 acceptance/run(end)（输出不进链）→ 取代检查 → 并入证据派生验收器 */
+  private onVerifyDone(fl: AcceptanceInFlight, res: VerifyRunResult, evidenceDir: string): void {
+    fl.verifyAbort = null
+    if (this.closed) return // store 已关不落链；重启后由 recoverAcceptanceAfterRestart 补 interrupted
+    const supersede: AcceptanceSupersede | null =
+      this.acceptanceToken !== fl.token ? this.acceptanceSupersede ?? 'token-stale' : this.humanTakeoverAfter(fl.verifySeq) ? 'human-first' : null
+    const commands = res.commands.map((c) => ({
+      id: c.id, command: redact(c.command).redacted, outcome: c.outcome, exitCode: c.exitCode, durationMs: c.durationMs,
+      outputBytes: c.outputBytes, truncated: c.truncated, logFile: c.logFile,
+      outputTail: c.tail ? redact(c.tail).redacted.slice(-OUTPUT_TAIL_MAX_CHARS) : null,
+    }))
+    const run = { outcome: res.outcome, shadow: res.shadow, workspaceUnchanged: res.workspaceUnchanged, changedPaths: res.changedPaths, note: res.note, commands }
+    this.log.append('runtime', 'system', fl.close.turnId, {
+      type: 'acceptance/run', phase: 'end', runId: fl.runId, acceptanceKey: fl.acceptanceKey, sourceTurnId: fl.close.turnId,
+      specId: fl.specId, specHash: fl.specHash, outcome: res.outcome, run,
+      evidenceDir: `acceptance-evidence/${safeSegment(fl.runId)}/${fl.specHash}`,
+      startedAt: res.startedAt, finishedAt: res.finishedAt,
+      ...(supersede ? { superseded: true, supersedeReason: supersede } : {}),
+    })
+    void writeVerifyManifest(evidenceDir, { runId: fl.runId, acceptanceKey: fl.acceptanceKey, specId: fl.specId, specHash: fl.specHash, ...run, startedAt: res.startedAt, finishedAt: res.finishedAt }).catch(() => undefined)
+    if (this.acceptanceInFlight === fl) {
+      this.acceptanceInFlight = null
+      if (!this.boundaryHold) this.sideWork = null
+    }
+    this.deps.onRuntimeChange?.()
+    // 等着「验收在途」的 hold（另一个 Run 的验收门）以本阶段结束为唤醒源
+    queueMicrotask(() => this.reevaluateBoundaryHold())
+    if (supersede) {
+      // 杀父级联之外的用户停止（停的是别的在跑回合）：镜像批一「验收器被用户停止中断」——挂起交人，可【重试验收】；
+      // stopped-final / override = Run 已收口，不再追加；human-first = 用户已接管，旧 Run 不留终态（批一同口径）
+      if (supersede === 'user-stopped') {
+        const ev = this.log.append('runtime', 'system', fl.close.turnId, {
+          type: 'acceptance/verdict', runId: fl.runId, acceptanceKey: fl.acceptanceKey, sourceTurnId: fl.close.turnId,
+          attempt: fl.attempt, specId: fl.specId, specHash: fl.specHash, subagentId: fl.subagentId, outcome: 'interrupted',
+          note: '影子副本验证在途时用户停止了另一回合——验收未完成', superseded: true, supersedeReason: supersede,
+        })
+        this.pauseRun(fl, ev.seq, { outcome: 'error', detail: '影子副本验证被用户停止中断' })
+      }
+      return
+    }
+    // 幂等：验证期间链上已有同 key 结论（重启恢复竞态）→ 不再派生
+    if (this.verdictOfKey(fl.acceptanceKey)) return
+    this.spawnVerifier(fl)
+  }
+
+  /** 验收调用序号（§5.4 / §6.2）：已预约的反馈续轮数与本收口回合已有 verdict 数取大——纯链派生，重启重放同值 */
+  private acceptanceAttemptOf(run: RunFact, closeTurnId: string): number {
+    return Math.max(acceptanceRetriesOf(this.knownEvents(), run), this.verdictCountOf(run.runId, closeTurnId))
+  }
+
+  private verdictCountOf(runId: string, closeTurnId: string): number {
+    let n = 0
+    for (const e of this.knownEvents()) {
+      if (!isPayloadType(e, 'acceptance/verdict')) continue
+      const p = payloadOfEvent(e)
+      if (p['runId'] === runId && p['sourceTurnId'] === closeTurnId) n++
+    }
+    return n
+  }
+
+  private verdictOfKey(acceptanceKey: string): SessionEventDTO | undefined {
+    return this.knownEvents().find((e) => isPayloadType(e, 'acceptance/verdict') && payloadOfEvent(e)['acceptanceKey'] === acceptanceKey)
+  }
+
+  /** spec 落链 / 派生之后是否有**人类**消息被执行或在队（自动续轮与 C7 引导不算；被撤回的不算）——§6.3-2 */
+  private humanTakeoverAfter(seq: number): boolean {
+    const events = this.knownEvents()
+    const ended = new Set<string>()
+    for (const e of events) if (e.seq > seq && e.kind === 'turnEnd') ended.add(e.turnId)
+    const pending = new Set(this.queuedTurns().map((t) => t.turnId))
+    for (const e of events) {
+      if (e.seq <= seq || e.kind !== 'user') continue
+      const source = userSourceOf(e)
+      if (source === 'continuation' || source === 'wrapup' || isC7NoticeText(e.payload)) continue
+      if (ended.has(e.turnId) || pending.has(e.turnId)) return true
+    }
+    return false
+  }
+
+  /** 验收器未能产出可解析的结论（派生失败 / 未正常收口）——如实落 error，挂起交人 */
+  private landAcceptanceError(fl: AcceptanceInFlight, detail: string): void {
+    const ev = this.log.append('runtime', 'system', fl.close.turnId, {
+      type: 'acceptance/verdict', runId: fl.runId, acceptanceKey: fl.acceptanceKey, sourceTurnId: fl.close.turnId,
+      attempt: fl.attempt, specId: fl.specId, specHash: fl.specHash, subagentId: fl.subagentId, outcome: 'error', detail,
+    })
+    this.pauseRun(fl, ev.seq, { outcome: 'error', detail })
+  }
+
+  /** ⑤ 验收结算：解析 → 语义硬校验 → 迟到 / 取代检查 → 落 verdict → 后续动作 */
+  private settleAcceptance(fl: AcceptanceInFlight, failure: string | null): void {
+    if (this.closed) return // store 已关不落链；重启后由 recoverAcceptanceAfterRestart 补 interrupted
+    if (this.acceptanceInFlight === fl) this.acceptanceInFlight = null
+    if (!this.boundaryHold) this.sideWork = null
+    const events = this.knownEvents()
+    let p: Record<string, unknown>
+    if (failure) {
+      p = { outcome: 'error', detail: failure }
+    } else {
+      const child = this.subagents?.childEvidence(fl.subagentId) ?? null
+      const parsed = parseAcceptanceVerdict(child?.lastAssistantText ?? null)
+      const v = validateAcceptanceVerdict(parsed, { pack: fl.pack, spec: fl.spec, readFiles: new Set((child?.readFiles ?? []).map((x) => normalizePathLexical(x))) }, events)
+      if (v.ok) {
+        p = { outcome: v.verdict.verdict, checks: v.verdict.checks, ...(v.verdict.feedback ? { feedback: v.verdict.feedback } : {}), ...(v.verdict.summary !== undefined ? { summary: v.verdict.summary } : {}) }
+      } else if (v.kind === 'rejected-pass') {
+        // 模型给了 pass 但契约要求的独立测试证据不在链上——驳回为 unverifiable；原输出与驳回理由都留痕
+        p = { outcome: 'unverifiable', verdict: parsed?.verdict, checks: parsed?.checks ?? [], rejectedPassReason: v.rejectedPassReason, detail: v.detail }
+      } else {
+        p = { outcome: 'unparsed', detail: v.detail }
+      }
+    }
+    const supersede: AcceptanceSupersede | null =
+      this.acceptanceToken !== fl.token ? this.acceptanceSupersede ?? 'token-stale' : this.humanTakeoverAfter(fl.spawnSeq) ? 'human-first' : null
+    const verdictSeq = this.log.append('runtime', 'system', fl.close.turnId, {
+      type: 'acceptance/verdict', runId: fl.runId, acceptanceKey: fl.acceptanceKey, sourceTurnId: fl.close.turnId,
+      attempt: fl.attempt, specId: fl.specId, specHash: fl.specHash, subagentId: fl.subagentId, ...p,
+      ...(supersede ? { superseded: true, supersedeReason: supersede } : {}),
+    }).seq
+    if (supersede === 'user-stopped') {
+      // 杀父级联把在途验收器一并中断（用户停的是当时在跑的新回合）——Run 不留在无终态的悬空里：挂起交人
+      this.pauseRun(fl, verdictSeq, { outcome: 'error', detail: '验收器被用户停止中断' })
+    } else if (!supersede) {
+      this.landAcceptance(fl, verdictSeq, p)
+    }
+    this.deps.onRuntimeChange?.()
+    // 等着「验收在途」的 hold（另一个 Run 的验收门）以在途结算为唤醒源
+    queueMicrotask(() => this.reevaluateBoundaryHold())
+  }
+
+  /** verdict 落链后的 Run 动作（§5.4）——只在未被取代时调用 */
+  private landAcceptance(fl: AcceptanceInFlight, verdictSeq: number, p: Record<string, unknown>): void {
+    const events = this.knownEvents()
+    const settings = this.continuationSettings()
+    if (p['outcome'] === 'pass') {
+      this.finishRun(fl.close.turnId, settings, { specHash: fl.specHash, verdictSeq, attempts: fl.attempt + 1 })
+      return
+    }
+    if (p['outcome'] === 'fail') {
+      // 反馈续轮用尽（attempt = 已用掉的反馈续轮数；缺省 2、硬顶 3）——不出收尾轮（Q-VB-4 案 A）
+      if (fl.attempt >= settings.acceptance.retriesMax) {
+        this.stopRun(hostStopVerdict(events, fl.close, 'acceptance-retry-exhausted', settings, Date.now(), { reason: 'acceptance-retry' }))
+        return
+      }
+      const failed = (Array.isArray(p['checks']) ? (p['checks'] as AcceptanceCheck[]) : []).filter((c) => c && c.status === 'unmet').map((c) => `${c.id}：${c.evidence}`)
+      fl.failInput = { feedback: typeof p['feedback'] === 'string' ? p['feedback'] : '', failed }
+      this.landAcceptanceFail(fl)
+      return
+    }
+    // unverifiable / unparsed / error：fail-closed 挂起交人（不判 pass、不自动续 actor、不扣重试名额）
+    this.pauseRun(fl, verdictSeq, p)
+  }
+
+  /** 验收挂起叙事：说明按结论类型如实写，原 verdict 叙事在前不改写 */
+  private pauseRun(fl: AcceptanceInFlight, verdictSeq: number, p: Record<string, unknown>): void {
+    void verdictSeq
+    const detail = typeof p['detail'] === 'string' ? p['detail'].slice(0, 200) : ''
+    const summary = typeof p['summary'] === 'string' ? p['summary'].slice(0, 200) : ''
+    const outcome = String(p['outcome'])
+    const why =
+      p['rejectedPassReason'] ? `模型判 pass 但被宿主驳回：${detail}`
+        : outcome === 'unverifiable' ? `证据不足或无法核实${summary ? `：${summary}` : detail ? `：${detail}` : ''}`
+          : outcome === 'unparsed' ? `验收结论无法解析${detail ? `：${detail}` : ''}`
+            : `验收器未正常完成${detail ? `：${detail}` : ''}`
+    this.stopRun(hostStopVerdict(this.knownEvents(), fl.close, 'acceptance-paused', this.continuationSettings(), Date.now(), { message: `验收未能给出通过结论（${outcome}）——${why}；已暂停，等待人工处理` }))
+  }
+
+  /** fail 的反馈续轮入队前过反馈落地守卫（§6.3 mode resume-after-verify）+ 预算重算（hold 可能等了很久） */
+  private landAcceptanceFail(fl: AcceptanceInFlight): void {
+    const events = this.knownEvents()
+    const settings = this.continuationSettings()
+    const input = fl.failInput ?? { feedback: '', failed: [] }
+    // 验收重试计入 Run 原有总预算——不得成为突破预算的后门（§5.4）
+    const verdict = acceptanceRetryVerdict(events, fl.close, settings, acceptanceRetryPrompt(input.feedback, input.failed, fl.specHash, fl.attempt + 1, settings.acceptance.retriesMax))
+    if (verdict.kind === 'stop') {
+      this.stopRun(verdict)
+      return
+    }
+    const d = boundaryGate(events, fl.close, this.boundaryProbes(), { mode: 'resume-after-verify', holdMaxMs: settings.acceptance.holdMaxMs, detachTasks: fl.spec.detachTasks })
+    if (d.kind === 'proceed') {
+      this.scheduleRound(verdict)
+      this.kickPump()
+      return
+    }
+    if (d.kind === 'stop') {
+      this.stopRun(this.hostStop(fl.close, d, settings))
+      return
+    }
+    this.enterBoundaryHold(d, 'resume-after-verify', fl.close, () => this.landAcceptanceFail(fl))
+  }
+
+  // ── 边界 hold 生命周期（§4.4：事件驱动唤醒 + 预算兜底）──
+
+  private enterBoundaryHold(d: Extract<BoundaryGateDecision, { kind: 'hold' }>, mode: BoundaryMode, close: TurnCloseFact, resume: () => void): void {
+    const run = runOf(this.knownEvents(), close.turnId)
+    const cur = this.boundaryHold
+    // 幂等：同源回合 + 同 mode + 同码 = 最新链尾状态，不重复落叙事、不重复挂 timer
+    if (cur && cur.close.turnId === close.turnId && cur.mode === mode && cur.code === d.code) {
+      cur.resume = resume
+      return
+    }
+    if (cur) this.releaseBoundaryHold(cur, cur.close.turnId === close.turnId ? 'changed' : 'superseded', d.code)
+    const settings = this.continuationSettings()
+    const now = Date.now()
+    // 兜底上限只许更短不许突破 Run 墙钟预算——hold 期间预算照算，不能靠 hold 冻结时间绕过预算
+    const holdMaxMs = mode === 'continuation' ? BOUNDARY_HOLD_MAX_MS : settings.acceptance.holdMaxMs
+    const deadline = holdDeadlineMs(run, holdMaxMs, settings.budget.maxWallClockMs, now)
+    const tail = this.log.events[this.log.events.length - 1]
+    this.log.append('runtime', 'system', close.turnId, {
+      type: 'turn/boundary-hold', runId: run.runId, sourceTurnId: close.turnId, mode, code: d.code,
+      waitingOn: d.waitingOn, message: d.message, wake: d.wake, heldAtSeq: tail ? tail.seq : 0, wallClockDeadlineMs: deadline,
+    })
+    const hold: BoundaryHoldState = { code: d.code, mode, runId: run.runId, close, timer: null, waitingOn: d.waitingOn, resume }
+    hold.timer = setTimeout(() => this.onBoundaryHoldTimeout(hold), Math.max(0, deadline - now))
+    this.boundaryHold = hold
+    this.sideWork = { label: HOLD_LABELS[d.code], since: now }
+    this.deps.onRuntimeChange?.()
+    // R6：完成引导已在队列里但没有泵在跑（空闲期 flush 只落链不起泵）——起泵消费；引导回合收口后 afterTurnClosed 重算
+    if (d.code === 'background-result-undelivered') this.kickPump()
+  }
+
+  private releaseBoundaryHold(hold: BoundaryHoldState, reason: 'cleared' | 'changed' | 'superseded' | 'timeout' | 'restart', nextCode?: BoundaryHoldCode): void {
+    if (hold.timer) clearTimeout(hold.timer)
+    hold.timer = null
+    if (this.boundaryHold === hold) {
+      this.boundaryHold = null
+      if (!this.acceptanceInFlight) this.sideWork = null
+    }
+    if (this.closed) return
+    this.log.append('runtime', 'system', hold.close.turnId, {
+      type: 'turn/boundary-release', runId: hold.runId, sourceTurnId: hold.close.turnId, mode: hold.mode, code: hold.code, reason,
+      ...(nextCode ? { nextCode } : {}),
+    })
+  }
+
+  /** 锚回合之后又有非引导回合收口 = 现场已被新回合接管——hold 让位（每个句柄同时至多一个活动 hold） */
+  private releaseStaleBoundaryHold(close: TurnCloseFact): void {
+    const hold = this.boundaryHold
+    if (hold && hold.close.turnId !== close.turnId && !this.isNoticeTurn(close.turnId)) this.releaseBoundaryHold(hold, 'superseded')
+  }
+
+  /** 兜底到期仍未解除 → stopped（boundary-hold-timeout，wrapup:false）；入口守卫 hold 到期按当前墙钟重算（预算到期落预算码） */
+  private onBoundaryHoldTimeout(hold: BoundaryHoldState): void {
+    if (this.boundaryHold !== hold || this.closed) return
+    const settings = this.continuationSettings()
+    if (hold.mode === 'continuation') {
+      const v = checkpointDecide(this.knownEvents(), hold.close, settings, Date.now(), this.deps.retryableErrorCodes)
+      if (v.kind === 'stop') {
+        this.releaseBoundaryHold(hold, 'timeout')
+        this.stopRun(v)
+        return
+      }
+    }
+    this.releaseBoundaryHold(hold, 'timeout')
+    const waiting = hold.waitingOn.length ? `：${hold.waitingOn.join('、')}` : ''
+    this.stopRun(hostStopVerdict(this.knownEvents(), hold.close, 'boundary-hold-timeout', settings, Date.now(), { message: `等待边界解除超时（${hold.code}${waiting}）——已停止自动动作` }))
+    this.deps.onRuntimeChange?.()
+  }
+
+  /**
+   * 唤醒重算（事件驱动：bash/exit、subagent/join·exit·kill、respondQuestion、授权结算、resumeQueue、每次回合收口）。
+   * 以 hold 的锚回合 + 最新现场重问守卫：同码 = 仍在等（幂等不动）；换码 = release(changed) + 新 hold；
+   * 解除 = release(cleared) + resume；stop = release(cleared) + 止损。
+   */
+  private reevaluateBoundaryHold(): void {
+    const hold = this.boundaryHold
+    if (!hold || this.closed) return
+    // 等着「验收在途」的 hold：在途结算路径（settleAcceptance 末尾）会再来重算
+    if (hold.code === 'acceptance-in-flight' && this.acceptanceInFlight) return
+    const settings = this.continuationSettings()
+    const contract = this.specForRun(runOf(this.knownEvents(), hold.close.turnId))
+    const detachTasks = 'error' in contract ? false : contract.spec.detachTasks
+    const d = boundaryGate(this.knownEvents(), hold.close, this.boundaryProbes(), { mode: hold.mode, holdMaxMs: settings.acceptance.holdMaxMs, detachTasks })
+    if (d.kind === 'hold' && d.code === hold.code) return
+    this.releaseBoundaryHold(hold, d.kind === 'hold' ? 'changed' : 'cleared', d.kind === 'hold' ? d.code : undefined)
+    if (d.kind === 'proceed') hold.resume()
+    else if (d.kind === 'hold') this.enterBoundaryHold(d, hold.mode, hold.close, hold.resume)
+    else this.stopRun(this.hostStop(hold.close, d, settings))
+    this.deps.onRuntimeChange?.()
+  }
+
+  private bumpAcceptance(reason: AcceptanceSupersede): void {
+    this.acceptanceToken++
+    this.acceptanceSupersede = reason
+  }
+
+  /**
+   * 停止覆盖在途验收 / 活动 hold（R1：用户停止 = Run 以 user-stopped 收口；不跑验收、不落 finished）。
+   * 迟到的验收结论照常留痕（superseded / stopped-final），不驱动任何动作。
+   */
+  private stopAcceptanceByUser(): void {
+    const fl = this.acceptanceInFlight
+    const hold = this.boundaryHold
+    const anchor = fl?.close ?? hold?.close
+    if (!anchor) return
+    if (hold) this.releaseBoundaryHold(hold, 'superseded')
+    this.bumpAcceptance('stopped-final')
+    if (fl) {
+      this.acceptanceInFlight = null
+      // VB2 批二：影子副本验证阶段——树杀在跑命令、清副本、终结其人审卡（requestId 前缀 = 会话:Run）
+      if (fl.verifyAbort) {
+        fl.verifyAbort()
+        this.deps.cancelTurnAuthz?.(this.sessionId, fl.runId)
+      }
+      if (fl.spawnSeq >= 0) {
+        try {
+          this.subagents?.kill(fl.subagentId)
+        } catch {
+          // 已收口 / 不存在 = 无需终止（汇合 promise 自会返回，结算路径按 superseded 留痕）
+        }
+      }
+    }
+    this.sideWork = null
+    this.stopRun(hostStopVerdict(this.knownEvents(), anchor, 'user-stopped', this.continuationSettings(), Date.now(), { message: USER_STOPPED_MESSAGE }))
+    this.deps.onRuntimeChange?.()
+  }
+
+  /** 三键适用的 Run：最近一条验收挂起类止损（其后没有 finished / 新预约） */
+  private pausedRunOf(runId: string): { closeTurnId: string; code: string } | null {
+    let paused: { closeTurnId: string; code: string } | null = null
+    for (const e of this.knownEvents()) {
+      if (e.kind !== 'system') continue
+      const p = payloadOfEvent(e)
+      if (p['type'] !== 'turn/continuation' || p['runId'] !== runId) continue
+      const outcome = p['outcome']
+      if (outcome === 'stopped' && typeof p['code'] === 'string' && ACCEPTANCE_PAUSED_CODES.has(p['code'])) {
+        paused = { closeTurnId: String(p['sourceTurnId'] ?? ''), code: p['code'] }
+      } else if (outcome === 'finished' || outcome === 'scheduled' || outcome === 'wrapup') {
+        paused = null
+      }
+    }
+    return paused
+  }
+
+  /**
+   * 【重试验收】（人工三键之一）：重跑验收器，不续 actor。以挂起时的收口回合为锚重新进验收门——契约沿链上
+   * 冻结件，attempt = 该收口回合已有 verdict 数（新 key，不撞幂等重放）；边界不就绪照常 hold。
+   */
+  acceptanceRetry(runId: string): { acceptanceKey: string } {
+    const paused = this.pausedRunOf(runId)
+    if (!paused) throw new Error(`CAR-E-ACCEPTANCE-STATE: runId=${runId} 不在验收挂起态——无可重试的验收（已通过 / 未进验收门 / 已收口）`)
+    if (this.acceptanceInFlight) throw new Error(`CAR-E-ACCEPTANCE-INFLIGHT: 已有验收在途（${this.acceptanceInFlight.runId}）——等结论返回再重试`)
+    const close = this.closeFactOfTurn(paused.closeTurnId)
+    if (!close) throw new Error(`CAR-E-ACCEPTANCE-STATE: runId=${runId} 的收口回合 ${paused.closeTurnId} 无 turnEnd——无法重试验收`)
+    this.bumpAcceptance('retry')
+    if (this.boundaryHold?.runId === runId) this.releaseBoundaryHold(this.boundaryHold, 'superseded')
+    this.enterAcceptance(close, this.continuationSettings())
+    return { acceptanceKey: this.inFlightKeyOf(runId) }
+  }
+
+  /**
+   * 【按现状收口】（人工三键之一）：人担责收口——另落 acceptance/overridden，原 verdict 不改写为 pass（审计保留
+   * 未通过 / 未验证事实）。其后 Run 以 finished 收口，finished.acceptance.overridden = true。
+   */
+  acceptanceOverride(runId: string, reason?: string): { seq: number } {
+    const paused = this.pausedRunOf(runId)
+    if (!paused) throw new Error(`CAR-E-ACCEPTANCE-STATE: runId=${runId} 不在验收挂起态——无可收口的验收（已通过 / 未进验收门 / 已收口）`)
+    this.bumpAcceptance('override')
+    const fl = this.acceptanceInFlight
+    if (fl && fl.runId === runId) {
+      // VB2 批二：影子副本验证阶段——先停验证（树杀 + 清副本 + 终结其人审卡）
+      if (fl.verifyAbort) {
+        fl.verifyAbort()
+        this.deps.cancelTurnAuthz?.(this.sessionId, fl.runId)
+      }
+      if (fl.spawnSeq >= 0) {
+        try {
+          this.subagents?.kill(fl.subagentId)
+        } catch {
+          // 已收口 = 无需终止
+        }
+      }
+    }
+    if (this.boundaryHold?.runId === runId) this.releaseBoundaryHold(this.boundaryHold, 'superseded')
+    const fr = this.frozenSpecOf(runId)
+    const note = reason?.trim()
+    const ev = this.log.append('runtime', 'system', paused.closeTurnId, {
+      type: 'acceptance/overridden', runId, sourceTurnId: paused.closeTurnId, by: 'user',
+      ...(note ? { reason: note.slice(0, 500) } : {}),
+      ...(fr ? { specId: fr.specId, specHash: fr.contentHash, verdictSeq: this.lastVerdictSeqOf(runId, paused.closeTurnId) } : {}),
+    })
+    this.finishRun(paused.closeTurnId, this.continuationSettings(), fr ? { specHash: fr.contentHash, verdictSeq: ev.seq, attempts: this.verdictCountOf(runId, paused.closeTurnId), overridden: true } : undefined)
+    this.deps.onRuntimeChange?.()
+    return { seq: ev.seq }
+  }
+
+  /** 在途验收的 key（enterAcceptance 可能已起跑——经方法读取，绕开 TS 对字段收窄的跨调用盲区） */
+  private inFlightKeyOf(runId: string): string {
+    const fl = this.acceptanceInFlight as AcceptanceInFlight | undefined
+    return fl && fl.runId === runId ? fl.acceptanceKey : ''
+  }
+
+  private lastVerdictSeqOf(runId: string, closeTurnId: string): number | null {
+    let seq: number | null = null
+    for (const e of this.knownEvents()) {
+      if (!isPayloadType(e, 'acceptance/verdict')) continue
+      const p = payloadOfEvent(e)
+      if (p['runId'] === runId && p['sourceTurnId'] === closeTurnId) seq = e.seq
+    }
+    return seq
+  }
+
+  /** 授权等待结算（service 在 settleAuthzWaiter 之后调用——子链人审也在同一注册表）：边界 hold 的唤醒源之一 */
+  noteAuthzSettled(): void {
+    if (this.boundaryHold) queueMicrotask(() => this.reevaluateBoundaryHold())
+  }
+
+  /**
+   * 跨运行重建时的验收恢复（resume 末尾调用一次；幂等——链上已有终态则零落链）。
+   *  - 验收在途时进程退出：补 acceptance/verdict { outcome:'interrupted' } + stopped(acceptance-paused)——
+   *    不自动重跑验收模型（对齐 R-8：重启后不自动跑中断回合）；VB2 批二：影子副本验证在途（acceptance/run 有 start
+   *    无 end）同口径——先补 run(end, aborted) 再补 verdict(interrupted)；
+   *  - 链尾未解除的边界 hold：release(restart) + 止损——验收门前的 hold → acceptance-paused（可【重试验收】），
+   *    入口守卫 / 反馈落地 hold → boundary-hold-timeout（说明写明是重开终止）。
+   */
+  private recoverAcceptanceAfterRestart(): void {
+    const events = this.knownEvents()
+    const settings = this.continuationSettings()
+    // ① 在途验收：verifier 派生叙事没有 join / kill / exit 收口，也没有带该 subagentId 的 verdict
+    const closed = new Set<string>()
+    const spawns: SessionEventDTO[] = []
+    for (const e of events) {
+      if (e.kind !== 'system') continue
+      const p = payloadOfEvent(e)
+      const sid = typeof p['subagentId'] === 'string' ? p['subagentId'] : ''
+      if (p['type'] === 'subagent/spawn' && p['subagentType'] === 'verifier') spawns.push(e)
+      else if ((p['type'] === 'subagent/join' || p['type'] === 'subagent/kill' || p['type'] === 'subagent/exit' || p['type'] === 'acceptance/verdict') && sid) closed.add(sid)
+    }
+    for (const s of spawns) {
+      const sid = String(payloadOfEvent(s)['subagentId'])
+      if (closed.has(sid)) continue
+      const parentTurnId = typeof payloadOfEvent(s)['parentTurnId'] === 'string' ? String(payloadOfEvent(s)['parentTurnId']) : s.turnId
+      const close = this.closeFactOfTurn(parentTurnId)
+      if (!close) continue
+      const run = runOf(events, parentTurnId)
+      if (this.runTerminalAfter(run.runId, s.seq)) continue
+      const fr = this.frozenSpecOf(run.runId)
+      const attempt = this.acceptanceAttemptOf(run, parentTurnId)
+      this.log.append('runtime', 'system', parentTurnId, {
+        type: 'acceptance/verdict', runId: run.runId, acceptanceKey: acceptanceKeyOf(run.runId, parentTurnId, fr?.contentHash ?? '', attempt),
+        sourceTurnId: parentTurnId, attempt, ...(fr ? { specId: fr.specId, specHash: fr.contentHash } : {}), subagentId: sid,
+        outcome: 'interrupted', note: '宿主重启时验收在途——未自动重跑验收模型',
+      })
+      this.stopRun(hostStopVerdict(this.knownEvents(), close, 'acceptance-paused', settings, Date.now(), { message: '验收在途时会话被关闭——已暂停，可点【重试验收】' }))
+    }
+    // ①′ VB2 批二：影子副本验证在途时进程退出——acceptance/run(start) 没有同 key 的 end、也没有带该 key 的 verdict。
+    //    命令结果不明（执行器随进程消失）= 按中止补记 end + verdict(interrupted) + stopped(acceptance-paused)；不自动重跑
+    const verifyEnded = new Set<string>()
+    const verifyStarts: SessionEventDTO[] = []
+    for (const e of events) {
+      if (e.kind !== 'system') continue
+      const p = payloadOfEvent(e)
+      if (p['type'] !== 'acceptance/run') continue
+      const key = typeof p['acceptanceKey'] === 'string' ? p['acceptanceKey'] : ''
+      if (!key) continue
+      if (p['phase'] === 'start') verifyStarts.push(e)
+      else if (p['phase'] === 'end') verifyEnded.add(key)
+    }
+    for (const s of verifyStarts) {
+      const p = payloadOfEvent(s)
+      const key = String(p['acceptanceKey'])
+      if (verifyEnded.has(key)) continue
+      const parentTurnId = typeof p['sourceTurnId'] === 'string' ? String(p['sourceTurnId']) : s.turnId
+      const close = this.closeFactOfTurn(parentTurnId)
+      if (!close) continue
+      const run = runOf(events, parentTurnId)
+      if (this.runTerminalAfter(run.runId, s.seq)) continue
+      if (this.verdictOfKey(key)) continue
+      const specId = String(p['specId'] ?? '')
+      const specHash = String(p['specHash'] ?? '')
+      const attempt = this.acceptanceAttemptOf(run, parentTurnId)
+      this.log.append('runtime', 'system', parentTurnId, {
+        type: 'acceptance/run', phase: 'end', runId: run.runId, acceptanceKey: key, sourceTurnId: parentTurnId, specId, specHash,
+        outcome: 'aborted',
+        run: { outcome: 'aborted', shadow: null, workspaceUnchanged: false, changedPaths: [], note: '宿主重启时影子副本验证在途——命令结果不明，验证后指纹未复核', commands: [] },
+        evidenceDir: `acceptance-evidence/${safeSegment(run.runId)}/${specHash}`,
+        startedAt: typeof p['startedAt'] === 'number' ? p['startedAt'] : null, finishedAt: Date.now(),
+        superseded: true, supersedeReason: 'closed',
+      })
+      this.log.append('runtime', 'system', parentTurnId, {
+        type: 'acceptance/verdict', runId: run.runId, acceptanceKey: key, sourceTurnId: parentTurnId, attempt,
+        ...(specId ? { specId, specHash } : {}), subagentId: `SA-acc-${run.runId}-${attempt}`,
+        outcome: 'interrupted', note: '宿主重启时影子副本验证在途——未自动重跑', superseded: true, supersedeReason: 'closed',
+      })
+      this.stopRun(hostStopVerdict(this.knownEvents(), close, 'acceptance-paused', settings, Date.now(), { message: '会话关闭时影子副本验证在途——已暂停，可点【重试验收】' }))
+    }
+    // ② 链尾未解除的 hold（runId → 最新一条 hold 叙事；其后的 release / 终态叙事即解除）
+    const openHold = new Map<string, SessionEventDTO>()
+    for (const e of events) {
+      if (e.kind !== 'system') continue
+      const p = payloadOfEvent(e)
+      const runId = typeof p['runId'] === 'string' ? p['runId'] : ''
+      if (!runId) continue
+      if (p['type'] === 'turn/boundary-hold') openHold.set(runId, e)
+      else if (p['type'] === 'turn/boundary-release') openHold.delete(runId)
+      else if (p['type'] === 'turn/continuation' && ['finished', 'stopped', 'scheduled', 'wrapup'].includes(String(p['outcome']))) openHold.delete(runId)
+    }
+    for (const [runId, e] of openHold) {
+      const p = payloadOfEvent(e)
+      const sourceTurnId = typeof p['sourceTurnId'] === 'string' ? p['sourceTurnId'] : e.turnId
+      const close = this.closeFactOfTurn(sourceTurnId)
+      if (!close) continue
+      const code = String(p['code'] ?? '')
+      const mode = String(p['mode'] ?? '')
+      this.log.append('runtime', 'system', sourceTurnId, { type: 'turn/boundary-release', runId, sourceTurnId, mode, code, reason: 'restart' })
+      if (mode === 'acceptance') {
+        this.stopRun(hostStopVerdict(this.knownEvents(), close, 'acceptance-paused', settings, Date.now(), { message: `会话重新打开时验收仍在等待边界解除（${code}）——已暂停，可点【重试验收】` }))
+      } else {
+        this.stopRun(hostStopVerdict(this.knownEvents(), close, 'boundary-hold-timeout', settings, Date.now(), { message: `会话重新打开时仍在等待边界解除（${code}）——等待已终止，需要时手动继续` }))
+      }
+    }
+  }
+
+  private runTerminalAfter(runId: string, seq: number): boolean {
+    for (const e of this.knownEvents()) {
+      if (e.seq <= seq || e.kind !== 'system') continue
+      const p = payloadOfEvent(e)
+      if (p['type'] === 'turn/continuation' && p['runId'] === runId && (p['outcome'] === 'finished' || p['outcome'] === 'stopped')) return true
+    }
+    return false
   }
 
   /**
@@ -2097,6 +3269,8 @@ export class SessionHandle {
     // 批 B（S-03）：收口显式推送 + 快照变更点（条目已先移除——原 waiter 至多结算一次）
     this.emitQuestionResolved(w.push, 'answered')
     this.deps.onRuntimeChange?.()
+    // VB 批 §4.4：awaiting-human-input hold 的唤醒源
+    if (this.boundaryHold) queueMicrotask(() => this.reevaluateBoundaryHold())
   }
 
   /** 提问卡收口显式推送（批 B / S-03——渲染层据此清卡，不再依赖提交动作或任意 turnEnd） */
@@ -2135,10 +3309,26 @@ export class SessionHandle {
       this.stopPendingRetry()
       return 'aborted'
     }
+    // VB 批 R1：停止覆盖在途验收 / 活动 hold（此刻没有活动回合——expectedTurnId 命中验收源回合或未给都算命中）
+    const acceptanceAnchor = this.acceptanceInFlight?.close.turnId ?? this.boundaryHold?.close.turnId ?? null
+    if (acceptanceAnchor !== null && (expectedTurnId === undefined || expectedTurnId === acceptanceAnchor)) {
+      this.stopAcceptanceByUser()
+      if (expectedTurnId !== undefined && !this.busy) return 'aborted'
+    }
     if (expectedTurnId !== undefined && (!this.busy || this.currentTurnIdValue !== expectedTurnId)) {
       return this.busy ? 'activeChanged' : 'alreadySettled'
     }
     this.abort.aborted = true
+    // VB 批：另一个回合在跑时停止 → 杀父级联会中断在途验收器；在途验收随之失效（结算路径按 superseded 留痕并挂起）
+    if (this.acceptanceInFlight) {
+      this.bumpAcceptance('user-stopped')
+      // VB2 批二：影子副本验证阶段没有子链可级联——显式树杀 + 清副本 + 终结其人审卡
+      const fl = this.acceptanceInFlight
+      if (fl.verifyAbort) {
+        fl.verifyAbort()
+        this.deps.cancelTurnAuthz?.(this.sessionId, fl.runId)
+      }
+    }
     // 0.24.0（ZS-1）：停止 = 中断当前回合 + **暂停队列**——留链的排队回合不再自动续跑（旧语义
     // 「留链待下次 sendTurn 收口后消费」会让新回合越过它们先跑，见 sendTurn 头注）；收口途中到达的
     // 后台引导 / 新消息同样落进暂停队列（停止即停止——被停止的回合收口后不自动起新回合烧 token）。
@@ -2172,6 +3362,8 @@ export class SessionHandle {
     const pending = this.queuedTurns()
     this.queuePaused = false
     this.deps.onRuntimeChange?.()
+    // VB 批 §4.4：queue-paused hold 的唤醒源——解除暂停即以最新现场重算
+    this.reevaluateBoundaryHold()
     if (!this.busy && pending.length > 0) void this.pump()
     return { resumed: pending.length }
   }
@@ -2663,6 +3855,7 @@ export class SessionHandle {
     if (!w) throw new Error(`CAR-E-DESKTOP: 授权请求不存在或已决（${requestId}）`)
     this.waiters.delete(requestId)
     w(decision)
+    this.noteAuthzSettled()
   }
 
   /** 授权等待注册（service 把 waitAuthzDecision 回调接到这里） */
@@ -2692,6 +3885,18 @@ export class SessionHandle {
       // CR-1：退避等待中的重试轮随句柄收口取消（不落叙事——会话已关，重启后默认不自动续）
       clearTimeout(this.pendingRetry.timer)
       this.pendingRetry = null
+    }
+    // VB 批：在途验收 / 活动 hold 随句柄收口失效（不落叙事——重启后由 recoverAcceptanceAfterRestart 补记）
+    this.bumpAcceptance('closed')
+    if (this.boundaryHold) {
+      if (this.boundaryHold.timer) clearTimeout(this.boundaryHold.timer)
+      this.boundaryHold = null
+    }
+    // VB2 批二：影子副本验证在途——树杀在跑命令并清副本（副本清理在执行器的 finally 里随中止落地；
+    // 进程被杀来不及清的残留由启动清扫收）
+    if (this.acceptanceInFlight?.verifyAbort) {
+      this.acceptanceInFlight.verifyAbort()
+      this.deps.cancelTurnAuthz?.(this.sessionId, this.acceptanceInFlight.runId)
     }
     this.closed = true
     this.abort.aborted = true
@@ -2750,8 +3955,29 @@ export function usageOver(events: readonly SessionEventDTO[]): SessionUsageResul
   let reasoning = 0
   let hasReasoning = false
   let lastReasoning: number | null = null
+  // FR-2（2027-01-02，清单 H21 = A）：演化侧只读分项——聚合 memory/evolution 叙事携带的 usage
+  //（一次性 log 的 usage 事件不进会话总量，此处单列 = 执行 / 演化分账观测）；无带 usage 的叙事不带键
+  let evoRuns = 0
+  let evoInput = 0
+  let evoOutput = 0
+  let evoCacheRead = 0
+  let evoCacheCreation = 0
   for (const e of events) {
     if (e.kind === 'turnEnd' && !e.turnId.startsWith('authz:')) turns++
+    if (e.kind === 'system') {
+      const np = (e.payload ?? {}) as Record<string, unknown>
+      if (np['type'] === 'memory/evolution') {
+        const u = (np['usage'] ?? null) as Record<string, unknown> | null
+        if (u && typeof u['input'] === 'number' && typeof u['output'] === 'number') {
+          // 旧形态叙事（两分量）的缓存分量按 0 计入 = 「未记录」而非「零命中」
+          evoRuns++
+          evoInput += u['input'] as number
+          evoOutput += u['output'] as number
+          evoCacheRead += typeof u['cacheRead'] === 'number' ? (u['cacheRead'] as number) : 0
+          evoCacheCreation += typeof u['cacheCreation'] === 'number' ? (u['cacheCreation'] as number) : 0
+        }
+      }
+    }
     if (e.kind !== 'usage') continue
     const p = (e.payload ?? {}) as Record<string, unknown>
     const n = (k: string): number => (typeof p[k] === 'number' ? (p[k] as number) : 0)
@@ -2783,6 +4009,7 @@ export function usageOver(events: readonly SessionEventDTO[]): SessionUsageResul
     lastOutput,
     ...(hasReasoning ? { segments: { reasoningTokens: reasoning }, lastSegments: { reasoningTokens: lastReasoning! } } : {}),
     coverage: turns > 0 ? usageTurns.size / turns : null,
+    ...(evoRuns > 0 ? { evolution: { runs: evoRuns, input: evoInput, output: evoOutput, cacheRead: evoCacheRead, cacheCreation: evoCacheCreation } } : {}),
   }
 }
 

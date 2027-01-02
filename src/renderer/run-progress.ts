@@ -93,6 +93,23 @@ export interface CheckpointFact {
   usage: RunUsage | null
   /** 收口汇总（CR-3 起的 stopped / wrapup / finished 叙事；scheduled 与 0.26.0 的叙事 = null） */
   summary: ClosingSummaryFact | null
+  /** VB 批：finished 叙事的可选键 acceptance（验收路径才有——通过 / 确定性跳过 / 人工按现状收口） */
+  acceptance: CheckpointAcceptanceFact | null
+}
+
+export interface CheckpointAcceptanceFact {
+  specHash: string
+  verdictSeq: number
+  attempts: number
+  skipped: boolean
+  overridden: boolean
+}
+
+/** finished.acceptance 的解析：形态不全 = null（当作未走验收路径的普通收口） */
+const acceptanceOf = (v: unknown): CheckpointAcceptanceFact | null => {
+  const a = obj(v)
+  if (!a || typeof a['specHash'] !== 'string' || !isNum(a['verdictSeq']) || !isNum(a['attempts'])) return null
+  return { specHash: a['specHash'], verdictSeq: a['verdictSeq'], attempts: a['attempts'], skipped: a['skipped'] === true, overridden: a['overridden'] === true }
 }
 
 const cellOf = (v: unknown): RunBudgetCell => {
@@ -164,6 +181,7 @@ export function checkpointOf(e: ChainEvent): CheckpointFact | null {
     budget: { rounds: cellOf(budget['rounds']), steps: cellOf(budget['steps']), wallClock: cellOf(budget['wallClock']), requests: cellOf(budget['requests']) },
     usage: usageOf(progress['usage']),
     summary: summaryOf(p['summary']),
+    acceptance: acceptanceOf(p['acceptance']),
   }
 }
 
@@ -209,7 +227,16 @@ export function sourceTurnUsage(events: readonly ChainEvent[], fromSeq: number, 
 /** 检查点行 / 收口行文案；stopped = null（止损行走既有文案——CR-3 的收口汇总与动作条另案） */
 export function checkpointRowText(fact: CheckpointFact, usage: Record<string, number> | null): string | null {
   if (fact.outcome === 'stopped') return null
-  const parts = fact.outcome === 'finished' ? ['✓ 连续执行完成', `第 ${fact.round} 轮`, `${fact.stepsTotal} 步`] : ['✓ 检查点', `第 ${fact.stepsTotal} 步`]
+  // VB 批：验收确定性跳过的单轮 Run 不出收口行（纯问答每轮都补一行「完成」是噪音）；多轮 Run 照常收口
+  if (fact.outcome === 'finished' && fact.acceptance?.skipped && fact.round <= 1) return null
+  const acc = fact.outcome === 'finished' && fact.acceptance
+    ? fact.acceptance.overridden ? '✓ 人工按现状收口（验收未通过/未完成，原结论保留）'
+      : fact.acceptance.skipped ? '✓ 连续执行完成（验收：确定性跳过）'
+        : '✓ 验收通过'
+    : null
+  const parts = fact.outcome === 'finished'
+    ? [acc ?? '✓ 连续执行完成', `第 ${fact.round} 轮`, `${fact.stepsTotal} 步`]
+    : ['✓ 检查点', `第 ${fact.stepsTotal} 步`]
   parts.push(`${fact.toolCalls} 次工具调用`)
   if (fact.writes > 0) parts.push(`已写 ${fact.writes} 个文件`)
   if (fact.todo) parts.push(`待办 ${fact.todo.done}/${fact.todo.total}`)
@@ -354,7 +381,9 @@ export function continuationReasonLabel(r: string): string {
           ? '上一轮请求失败'
           : r === 'context-limit'
             ? '上下文疑似超窗，压缩后重试'
-            : r
+            : r === 'acceptance-retry'
+              ? '验收未通过，按验收意见修复'
+              : r
 }
 
 /** 细分隔线文案：第 N 轮 · 成因，自动续跑；排队中 / 已让位如实标注；收尾轮 = 收尾说明（其后不再自动续轮） */
@@ -382,7 +411,8 @@ export function continuationLineText(p: Record<string, unknown>): string {
         : r === 'incomplete-todos' ? '待办尚未完成'
           : r === 'retryable-failure' ? '上一轮请求失败，自动重试'
             : r === 'context-limit' ? '上下文疑似超窗，压缩后重试'
-              : r
+              : r === 'acceptance-retry' ? '验收未通过，按验收意见修复'
+                : r
   const reason = reasonLabel(pReason)
   const outcome = String(p['outcome'] ?? '')
   const cause = String(p['cause'] ?? '')
@@ -392,9 +422,18 @@ export function continuationLineText(p: Record<string, unknown>): string {
   // CR-1 止损行：有原因码（预算 / 无进展 / 拒绝熔断 / 重试用尽 / 用户停止 / 开关关闭）时按原因码说话
   const code = typeof p['code'] === 'string' ? p['code'] : ''
   const message = typeof p['message'] === 'string' ? p['message'] : ''
+  // VB 批：验收挂起 / 重试用尽 / 边界 hold 超时 / 链残缺——四类新原因码各有说法（都不出收尾轮）
   const stopLabel = code === 'continuation-off'
     ? '连续执行已关闭'
-    : code.startsWith('budget-') ? '自动续跑已停止（预算触达）' : '自动续跑已停止'
+    : code === 'acceptance-paused'
+      ? '验收未通过/未完成，已暂停待人工处理'
+      : code === 'acceptance-retry-exhausted'
+        ? '验收重试已用完，已暂停待人工处理'
+        : code === 'boundary-hold-timeout'
+          ? '等待边界解除超时，自动动作已停止'
+          : code === 'broken-boundary'
+            ? '链结构残缺，自动动作已停止'
+            : code.startsWith('budget-') ? '自动续跑已停止（预算触达）' : '自动续跑已停止'
   // stopped 行按「收口事实」说人话（旧链的 reason 可能是预约时的旧成因，以 cause 为准）
   const stoppedText = cause === 'max-tokens'
     ? '自动续跑已停止：续跑的输出达到长度上限——不再自动续（可手动继续）'
@@ -412,9 +451,16 @@ export function continuationLineText(p: Record<string, unknown>): string {
     // Q-CR3 人类优先（2026-12-19）：用户新消息先执行；让位的那段输入已撤回（行面置灰）
     return `自动续跑已让位：你新发的消息先执行（原任务停在「${reason || '未记录的边界'}」处，需要时手动继续）`
   }
-  if (code) return `${stopLabel}：${message || reason || cause}（需要时手动继续）`
+  if (code) {
+    // VB 批验收三码：人工三键就在行上——不附「需要时手动继续」的泛化提示
+    if (code === 'acceptance-paused' || code === 'acceptance-retry-exhausted') return `${stopLabel}：${message || reason || cause}`
+    return `${stopLabel}：${message || reason || cause}（需要时手动继续）`
+  }
   return stoppedText
 }
+
+/** VB 批：验收挂起类止损（动作条换成人工三键） */
+export const ACCEPTANCE_PAUSED_CODES: ReadonlySet<string> = new Set(['acceptance-paused', 'acceptance-retry-exhausted'])
 
 /**
  * 止损动作条资格（§6.2.2 / T11）：止损叙事仍在链尾——其后没有用户或模型的新动作（新消息 = 用户已接手，

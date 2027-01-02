@@ -26,7 +26,11 @@ import type {
   UpdateStatusPush,
   WorkspaceInfo,
   NotExecutedTurn,
+  FileSecurityState,
+  CommandSecurityState,
 } from '../shared/ipc-contract'
+import { summarizeWorkbenchSecurity } from '../shared/workbench-context'
+import type { WorkbenchContextBarProps } from './WorkbenchContextBar'
 import { ABORTED_AT_LABEL, failureKindLabel, FAILURE_STATUS_DELAY_MS, failureStatusLine, turnFailureView } from '../shared/failure-kinds'
 import { COMPACTION_THRESHOLD_PCT } from '../shared/compaction-policy'
 import { settlementRow, type SettlementLite } from '../shared/settlement-rows'
@@ -122,7 +126,7 @@ import {
   wrapupRowText,
   type RunHead,
 } from './run-progress.ts'
-import { CONTINUE_RUN_PROMPT } from '../shared/run-prompts.ts'
+import { CONTINUE_RUN_PROMPT, CONTINUE_WITH_GAPS_PROMPT } from '../shared/run-prompts.ts'
 
 /**
  * S2 会话主旅程（渲染薄皮，逻辑下沉宿主——D-S2-1 事件级流式：屏幕上每个字都来自
@@ -145,6 +149,8 @@ import { generatedFilesOf, pathKey, sortForDisplay } from './generated-files.ts'
 import { changeStatsOf, changesByTurn, fileChangesOf } from './file-changes.ts'
 import { SessionChangesModal } from './ChangesList'
 import { ProducedPane } from './ProducedPane'
+import { WorkspaceFilePanel } from './WorkspaceFilePanel'
+import { NAV_GROUP_LABEL, readNavGroupCollapsed, toggleNavGroup, writeNavGroupCollapsed, type NavGroupId } from './workbench-nav'
 // 0.29.0 批 D：会话列表派生 / 阅读位持久化 / 系统通知裁决 / 子链只读视图
 // 2026-12-21 会话区布局：每个会话显示最新更新日期（最后更新时刻 / 短标签 / 完整时刻）
 import { archivedSessions, BADGE_LABEL, childChainLabel, childrenOf, formatFullTime, formatSessionTime, sessionBadges, sessionUpdatedAt, topLevelSessions, wsHeadSummary, type SessionBadge, type SessionSort } from './session-list.ts'
@@ -154,7 +160,7 @@ import { ChainView, type ChainViewState } from './ChainView'
 // 0.32.0 翻案⑧：子链实时视图归并器（纯函数）+ 任务行尾部输出（纯函数）
 import { applyChainDelta, applyChainEvent, CHAIN_LIVE_MAX_ALIGN, chainRunningOf, initChainLive, markChainAlignFailed, markChainError, seedChainLive, setChainFollow } from './chain-live.ts'
 import { reduceSubagentTail, tailCountText, tailLineOf, type SubagentTail } from './subagent-tail.ts'
-import type { NavigateSessionPush } from '../shared/ipc-contract'
+import type { DeliveryPush, NavigateSessionPush } from '../shared/ipc-contract'
 // 0.33.0 会话窗口 P0（0.33 壳）：会话头 / View tabs / 右栏统一停靠面 / 空会话 Hero / 过程折叠档位
 import { ChatHeader } from './ChatHeader'
 import { RightDock } from './RightDock'
@@ -168,6 +174,7 @@ import {
   activeDockTabOf,
   changesTab,
   closeDockTab,
+  filesTab,
   fileTab,
   isDockTabShown,
   isDockVisible,
@@ -576,13 +583,16 @@ function buildChatItems(events: SessionEventDTO[], runningTurnId: string | undef
       // 「自动续跑：… → T12」旧文案；收尾叙事走收尾行、止损叙事走止损行（CR-3），旧链续段叙事（无 runId / progress）走下面的既有文案
       else if (type === 'turn/continuation' && checkpointRowOf(e)) {
         const checkpoint = checkpointRowOf(e)!
-        items.push({
-          seq: e.seq,
-          kind: 'line',
-          tone: 'ok',
-          text: checkpointRowText(checkpoint, checkpoint.outcome === 'scheduled' ? sourceTurnUsage(events, i, checkpoint.sourceTurnId) : null) ?? '',
-          checkpoint,
-        })
+        // VB 批：验收确定性跳过的单轮 Run 不出收口行（纯问答每轮补一行「完成」是噪音）
+        if (!(checkpoint.outcome === 'finished' && checkpoint.acceptance?.skipped && checkpoint.round <= 1)) {
+          items.push({
+            seq: e.seq,
+            kind: 'line',
+            tone: 'ok',
+            text: checkpointRowText(checkpoint, checkpoint.outcome === 'scheduled' ? sourceTurnUsage(events, i, checkpoint.sourceTurnId) : null) ?? '',
+            checkpoint,
+          })
+        }
       } else if (type === 'turn/continuation' && wrapupFactOf(e)) {
         // CR-3（§6.8）：收尾行——自动止损之后追加的一轮，只交代不续跑
         const fact = wrapupFactOf(e)!
@@ -602,6 +612,75 @@ function buildChatItems(events: SessionEventDTO[], runningTurnId: string | undef
         // 旧链续段叙事（无 runId / progress）与让位叙事：文案与止损行同源
         const legacy = String(p['outcome'] ?? '')
         items.push({ seq: e.seq, kind: 'line', tone: legacy === 'scheduled' ? 'ok' : legacy === 'withdrawn' ? 'dim' : 'warn', text: continuationLineText(p) })
+      }
+      // VB 批：验收叙事行（契约冻结 / 确定性跳过 / 结论 / 人工收口）与边界 hold 行——只读链上事实，不下结论
+      else if (type === 'acceptance/spec') {
+        // VB2 批二：第 2 级来源 = 技能随附 GOALS.md（sourceRef = 活跃技能 id，多个逗号分隔 = 并集合并）
+        const src =
+          p['sourceKind'] === 'workspace' ? '工作区默认 .car/GOALS.md'
+            : p['sourceKind'] === 'skill' ? `技能随附 GOALS.md（${String(p['sourceRef'] ?? '?')}）`
+              : '会话显式条件'
+        items.push({ seq: e.seq, kind: 'line', tone: 'dim', text: `验收契约已冻结（${String(p['specId'] ?? '?')} · 来源：${src} · sha256 ${String(p['contentHash'] ?? '').slice(0, 12)}）——本次任务按这份契约验收，中途改契约文件不生效` })
+      } else if (type === 'acceptance/skip') {
+        items.push({ seq: e.seq, kind: 'line', tone: 'dim', text: '验收：确定性跳过（纯问答——任务内零写入、未声明交付物、契约不要求测试证据；不调模型）' })
+      } else if (type === 'acceptance/run') {
+        // VB2 批二：影子副本验证（宿主在工作区外的临时副本里重跑契约 verify.commands——输出不进链，日志落 userData 证据目录）
+        const run = (p['run'] ?? null) as Record<string, unknown> | null
+        const cmds = run && Array.isArray(run['commands']) ? (run['commands'] as Record<string, unknown>[]) : []
+        const idsOf = (pick: (c: Record<string, unknown>) => boolean): string => cmds.filter(pick).map((c) => String(c['id'] ?? '')).join('、')
+        const superseded = p['superseded'] === true ? `——已被取代（${String(p['supersedeReason'] ?? '')}），留痕不驱动动作` : ''
+        const evidence = p['evidenceDir'] ? ` · 证据目录 ${String(p['evidenceDir'])}` : ''
+        if (p['phase'] === 'start') {
+          const ids = Array.isArray(p['commands']) ? (p['commands'] as Record<string, unknown>[]).map((c) => String(c['id'] ?? '')).join('、') : ''
+          items.push({ seq: e.seq, kind: 'line', tone: 'dim', text: `影子副本验证：开始（${ids || '?'}）——在工作区外的临时副本里重跑契约验证命令，不改动工作区；命令逐条过命令安全规则${superseded}` })
+        } else {
+          const outcome = String(p['outcome'] ?? run?.['outcome'] ?? '')
+          const okN = cmds.filter((c) => c['outcome'] === 'passed').length
+          const note = typeof run?.['note'] === 'string' && run['note'] ? run['note'].slice(0, 200) : ''
+          const text =
+            outcome === 'passed' ? `${okN} 条通过（副本 ${(run?.['shadow'] as Record<string, unknown> | null)?.['files'] ?? '?'} 个文件；验证前后工作区无改动）`
+              : outcome === 'failed' ? `${idsOf((c) => c['outcome'] === 'failed')} 失败——验收器据此判 fail`
+                : outcome === 'timed-out' ? `${idsOf((c) => c['outcome'] === 'timed-out')} 超时`
+                  : outcome === 'aborted' ? '中止（用户停止 / 会话收口）——命令结果不作证据'
+                    : outcome === 'partial' ? `部分执行（未执行：${idsOf((c) => c['outcome'] === 'denied' || c['outcome'] === 'error') || '?'}）——未执行的命令没有独立证据`
+                      : outcome === 'copy-failed' ? '副本创建失败——未执行任何命令'
+                        : outcome === 'error' ? '未能执行' : outcome
+          items.push({ seq: e.seq, kind: 'line', tone: outcome === 'passed' && p['superseded'] !== true ? 'ok' : 'warn', text: `影子副本验证：${text}${note ? `：${note}` : ''}${evidence}${superseded}` })
+        }
+      } else if (type === 'acceptance/verdict') {
+        const outcome = String(p['outcome'] ?? '')
+        const label =
+          outcome === 'pass' ? '通过'
+            : outcome === 'fail' ? '未通过'
+              : outcome === 'unverifiable' ? '无法核实（证据不足或环境受限）'
+                : outcome === 'unparsed' ? '结论无法解析'
+                  : outcome === 'error' ? '验收器未完成'
+                    : outcome === 'interrupted' ? '验收在途时中断'
+                      : outcome
+        const checks = Array.isArray(p['checks']) ? (p['checks'] as unknown[]).length : 0
+        const rejected = p['rejectedPassReason'] ? `；模型判通过但被宿主驳回（${String(p['rejectedPassReason'])}）` : ''
+        const note = typeof p['summary'] === 'string' && p['summary'] ? p['summary'].slice(0, 200)
+          : typeof p['detail'] === 'string' && p['detail'] ? p['detail'].slice(0, 200) : ''
+        const superseded = p['superseded'] === true ? `——已被取代（${String(p['supersedeReason'] ?? '')}），留痕不驱动动作` : ''
+        items.push({ seq: e.seq, kind: 'line', tone: outcome === 'pass' && !p['superseded'] ? 'ok' : 'warn', text: `独立验收：${label}（${checks} 项核对${rejected}）${note ? `：${note}` : ''}${superseded}` })
+      } else if (type === 'acceptance/overridden') {
+        items.push({ seq: e.seq, kind: 'line', tone: 'warn', text: `验收：人工按现状收口${p['reason'] ? `（${String(p['reason'])}）` : ''}——原验收结论保留，不改写为通过` })
+      } else if (type === 'turn/boundary-hold') {
+        const waiting = Array.isArray(p['waitingOn']) ? (p['waitingOn'] as string[]).join('、') : ''
+        items.push({ seq: e.seq, kind: 'line', tone: 'dim', text: `等待边界解除：${String(p['message'] ?? '')}${waiting ? `（等：${waiting}）` : ''}` })
+      } else if (type === 'turn/boundary-release') {
+        const why = String(p['reason'] ?? '')
+        const label = why === 'cleared' ? '条件已满足，继续'
+          : why === 'changed' ? `转为等待 ${String(p['nextCode'] ?? '')}`
+            : why === 'superseded' ? '现场已被新回合接管'
+              : why === 'timeout' ? '等待超时'
+                : why === 'restart' ? '会话重新打开，等待终止'
+                  : why
+        items.push({ seq: e.seq, kind: 'line', tone: 'dim', text: `边界已解除：${label}` })
+      }
+      // DL 批：补发动作留痕（投递面 / 结果 / 第几次——不含终态文字全文）
+      else if (type === 'delivery') {
+        items.push({ seq: e.seq, kind: 'line', tone: 'dim', text: `已向 ${String(p['surfaceId'] ?? '?')} 补发任务终态（${String(p['outcome'] ?? '?')} · 第 ${String(p['attempts'] ?? '?')} 次${p['note'] ? `：${String(p['note'])}` : ''}）` })
       }
       // T-FV：文件查看器动作留痕（file/preview / file/open——屏面只显文件名，路径值不打印）
       else if (type === 'file/preview') items.push({ seq: e.seq, kind: 'line', tone: 'dim', text: `已打开预览 ${baseNameOf(String(p['path'] ?? '?'))}（file/preview 已落链 · 路径值不打印）` })
@@ -1031,6 +1110,15 @@ export function App() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => readSidebarCollapsed(kvStore()))
   /** compact 窥视展开 / drawer 抽屉打开（内存态，不持久化） */
   const [sidebarOpen, setSidebarOpen] = useState(false)
+  // CW-5：左栏两区折叠态（工作台 / 管理台；端侧 localStorage，坏值回退展开）
+  const [navGroupCollapsed, setNavGroupCollapsed] = useState(() => readNavGroupCollapsed(kvStore()))
+  const toggleNavGroupCollapsed = (group: NavGroupId): void => {
+    setNavGroupCollapsed((prev) => {
+      const next = toggleNavGroup(prev, group)
+      writeNavGroupCollapsed(kvStore(), next)
+      return next
+    })
+  }
   const [dockPreferredWidth, setDockPreferredWidth] = useState<number | null>(() => readDockWidth(kvStore()))
   const dockPreferredWidthRef = useRef<number | null>(dockPreferredWidth)
   dockPreferredWidthRef.current = dockPreferredWidth
@@ -1074,6 +1162,7 @@ export function App() {
   const producedOpen = isDockTabShown(dock, 'produced')
   const changesOpen = isDockTabShown(dock, 'changes')
   const showLineage = isDockTabShown(dock, 'lineage')
+  const filesOpen = isDockTabShown(dock, 'files')
   const dockVisible = isDockVisible(dock)
   // 0.34.0 P2-10：外壳几何（断点 / 侧栏 rail 或 drawer / 右栏 push 宽度与 400px 中栏保底 / 窄屏自动全屏）
   const shell = useMemo(
@@ -1131,6 +1220,7 @@ export function App() {
   const setProducedOpen = (next?: boolean | ((open: boolean) => boolean)): void => toggleDockKind(producedTab, producedOpen, next)
   const setChangesOpen = (next?: boolean | ((open: boolean) => boolean)): void => toggleDockKind(changesTab, changesOpen, next)
   const setShowLineage = (next?: boolean | ((open: boolean) => boolean)): void => toggleDockKind(lineageTab, showLineage, next)
+  const setFilesOpen = (next?: boolean | ((open: boolean) => boolean)): void => toggleDockKind(filesTab, filesOpen, next)
   /** 当前活动 dock tab（渲染分支与 viewer 派生共用） */
   const activeDockTab = activeDockTabOf(dock)
   // T-FV：文件查看器目标——由活动 dock tab 派生（文件 / diff 统一在右栏 tab 中打开）
@@ -1240,6 +1330,22 @@ export function App() {
   const [mentionArmed, setMentionArmed] = useState(false)
   const [policy, setPolicy] = useState<SessionPolicyDTO>('default')
   const [showPolicy, setShowPolicy] = useState(false)
+  // CW-2：执行上下文条规则计数——读自既有 fileSecurity:get / commandSecurity:get（任一失败 = null → fail-visible）
+  const [fileSec, setFileSec] = useState<FileSecurityState | null>(null)
+  const [cmdSec, setCmdSec] = useState<CommandSecurityState | null>(null)
+  const refreshSecurity = useCallback(async () => {
+    try { setFileSec(await window.car.fileSecurityGet()) } catch { setFileSec(null) }
+    try { setCmdSec(await window.car.commandSecurityGet()) } catch { setCmdSec(null) }
+  }, [])
+  useEffect(() => { void refreshSecurity() }, [refreshSecurity])
+  // 回到对话视图即刷新（安全中心保存规则后切回 → 计数更新）；窗口 focus 同刷
+  useEffect(() => { if (view === 'chat') void refreshSecurity() }, [view, refreshSecurity])
+  useEffect(() => {
+    const onFocus = (): void => void refreshSecurity()
+    window.addEventListener('focus', onFocus)
+    return () => window.removeEventListener('focus', onFocus)
+  }, [refreshSecurity])
+  const securitySummary = summarizeWorkbenchSecurity(fileSec, cmdSec)
   const [windowSel, setWindowSel] = useState<number | null>(null) // S4-S3 受控版：null = 跟随元数据/端点
   const [contextWindow, setContextWindow] = useState<number | null>(null)
   const scrollRef = useRef<HTMLDivElement | null>(null)
@@ -1799,6 +1905,15 @@ export function App() {
       }
       void openSessionById(ws, p.sessionId)
     })
+    // DL 批（DL-5）：交付补发到桌面通知面——宿主对账补发后推送；经既有 notify:show 链发出（点击回到会话）。
+    // 这是用户显式登记的投递，不走 ZS-12 的「窗口失焦才发」裁决
+    const offDelivery = window.car.onDelivery((p: DeliveryPush) => {
+      const wsId = p.workspaceId ?? openRef.current?.wsId
+      if (!wsId) return
+      void window.car
+        .notifyShow({ title: p.title, body: p.body, workspaceId: wsId, sessionId: p.sessionId })
+        .catch(() => { /* 通知是提醒面非功能面——失败不阻塞 */ })
+    })
     // 批 B（S-04）：宿主进程状态——exited = 阻塞性故障条 + 清临时态（在途回合与等待卡随进程消失；
     // 恢复走 session:open 的 recoverInterrupted，不伪造 completed、不自动重放副作用）
     const offHost = window.car.onHostStatus((p: HostStatusPush) => {
@@ -1847,6 +1962,7 @@ export function App() {
       offQuestionResolved()
       offRuntime()
       offNavigate()
+      offDelivery()
       offHost()
       offResolved()
       offHitl()
@@ -2911,6 +3027,41 @@ export function App() {
   )
   // 0.30.0 批 E（E1 / ZS-16）：本会话文件变更清单（fs_write / fs_delete 成功结果的纯投影——回合级摘要行 / 会话级清单 / 查看变更锚同源）
   const fileChanges = useMemo(() => fileChangesOf(events), [events])
+  // CW-1：文件停靠页「本会话改过」小点判据（变更投影归一键集，与面板 POSIX 相对路径同口径）
+  const changedPathSet = useMemo(() => new Set(fileChanges.map((c) => c.key)), [fileChanges])
+  // CW-4：停靠面联动——产出 / 变更行「在文件面板中定位」（开 files tab + 逐级展开到该文件 + 行闪烁）
+  const [fileLocate, setFileLocate] = useState<{ path: string; signal: number } | null>(null)
+  const locateInFilePanel = (rawPath: string): void => {
+    if (!selected) return
+    const root = selected.path.replace(/\\/g, '/').replace(/\/+$/, '')
+    let rel = rawPath.replace(/\\/g, '/')
+    if (rel.startsWith(root + '/')) rel = rel.slice(root.length + 1)
+    rel = rel.replace(/^(?:\.\/)+/, '')
+    setFilesOpen(true)
+    setFileLocate((prev) => ({ path: rel, signal: (prev?.signal ?? 0) + 1 }))
+  }
+  // CW-3：待你处理聚合（待批 / 待答 / 故障——读运行时快照，不伪造）
+  const pendingCountOf = (wsId: string): number => {
+    let n = 0
+    for (const s of sessionsByWs[wsId] ?? []) {
+      const rt = runtimeMap.get(runtimeKeyOf(wsId, s.sessionId))
+      if (rt && (rt.pendingAuthz.length > 0 || rt.pendingQuestions.length > 0 || rt.lastFault)) n++
+    }
+    return n
+  }
+  // CW-3（Q-CW2）：用此文件开始 = 显式新建会话 + 打开预览（落链 file/preview；绝不后台静默建会话）
+  const startWithFile = async (ws: WorkspaceInfo, relPath: string): Promise<void> => {
+    setError(null)
+    try {
+      const info = await window.car.createSession(ws.id)
+      await refreshSessions(ws.id)
+      await openSessionById(ws, info.sessionId)
+      setViewer({ workspaceId: ws.id, sessionId: info.sessionId, path: resolveViewerPath(ws.path, relPath), source: 'attach' })
+      setStatus('已新建会话并打开文件预览（file/preview 落链）')
+    } catch (e) {
+      fail(e)
+    }
+  }
   const turnChanges = useMemo(() => changesByTurn(fileChanges), [fileChanges])
   // T-MP：显示文件修改过程——过滤 fs_write/fs_delete 工具卡（fs_read 保留；pendingCount 只数 msg 不受影响）
   const visibleItems = useMemo(
@@ -3382,6 +3533,20 @@ export function App() {
     setStatus('已加入引用胶囊——发送时随正文带上（原文不改写）')
     composerRef.current?.focus()
   }
+  // CW-1：文件面板「在对话中引用」——写入 file/dir 引用胶囊并聚焦输入框（不落链，发送时按既有规则拼入）
+  const referenceToComposer = (rel: string, kind: 'file' | 'dir'): void => {
+    const ref = makeRef(kind, rel)
+    const next = addComposerRef(composerRefsRef.current, ref)
+    composerRefsRef.current = next
+    setComposerRefs(next)
+    setStatus('已加入引用胶囊——发送时随正文带上')
+    composerRef.current?.focus()
+  }
+  // CW-1：文件面板「打开预览」——开 file:* tab（FileViewer 走既有 file:preview 落链门）
+  const openFilePreview = (rel: string): void => {
+    if (!selected || !openId) return
+    setViewer({ workspaceId: selected.id, sessionId: openId, path: resolveViewerPath(selected.path, rel), source: 'attach' })
+  }
   const currentSessionTitle = (): string => {
     if (!selected || !openId) return '会话'
     return (sessionsByWs[selected.id] ?? []).find((s) => s.sessionId === openId)?.title ?? '会话'
@@ -3563,6 +3728,18 @@ export function App() {
     }
     setStatus(`扩展 action：${id}`)
   }
+  // VB 批人工三键（验收挂起行）：【重试验收】/【按现状收口】——语义全在宿主（重跑验收器 / 另落 overridden 收口），
+  // 渲染层只传挂起 Run 的 runId；状态不符（已通过 / 已收口 / 验收在途）由宿主 fail-visible 报错
+  const acceptanceAction = async (runId: string, op: 'retry' | 'override'): Promise<void> => {
+    const cur = openRef.current
+    if (!cur) return
+    try {
+      if (op === 'retry') await window.car.acceptanceRetry(cur.wsId, cur.sessionId, runId)
+      else await window.car.acceptanceOverride(cur.wsId, cur.sessionId, runId)
+    } catch (err) {
+      setStatus(`验收操作失败：${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
   // 动作面：对象恒定，实现经 ref 取最新闭包——行组件按引用 memo 的前提
   const actionsRef = useRef<ChatStreamActions>(null as unknown as ChatStreamActions)
   actionsRef.current = {
@@ -3590,6 +3767,11 @@ export function App() {
     continueRun: () => void sendText(CONTINUE_RUN_PROMPT, undefined, { resumeQueue: true }),
     // 【调整预算】= 去设置页的连续执行一节
     openContinuationSettings: () => setView('settings'),
+    // VB 批人工三键（验收挂起行）：【重试验收】/【按现状收口】走宿主（以挂起 Run 的 runId 定位）；
+    // 【继续执行（带差距）】= 带着验收意见的固定短消息开新 Run（与手打消息同形态，预算重新计算）
+    acceptanceRetry: (runId: string) => void acceptanceAction(runId, 'retry'),
+    acceptanceOverride: (runId: string) => void acceptanceAction(runId, 'override'),
+    continueWithGaps: () => void sendText(CONTINUE_WITH_GAPS_PROMPT, undefined, { resumeQueue: true }),
     sessionKey: selected && openId ? `${selected.id}::${openId}` : undefined,
     feedback: submitMessageFeedback,
     readFeedback: readMessageFeedback,
@@ -3615,6 +3797,9 @@ export function App() {
       jumpToAuthz: (requestId) => actionsRef.current.jumpToAuthz(requestId),
       continueRun: () => actionsRef.current.continueRun(),
       openContinuationSettings: () => actionsRef.current.openContinuationSettings(),
+      acceptanceRetry: (runId) => actionsRef.current.acceptanceRetry(runId),
+      acceptanceOverride: (runId) => actionsRef.current.acceptanceOverride(runId),
+      continueWithGaps: () => actionsRef.current.continueWithGaps(),
       feedback: (seq, vote, note) => actionsRef.current.feedback?.(seq, vote, note),
       readFeedback: (seq) => actionsRef.current.readFeedback?.(seq) ?? null,
       quote: (text) => actionsRef.current.quote?.(text),
@@ -4090,73 +4275,10 @@ export function App() {
             {shell.sidebarRail ? '›' : '‹'}
           </button>
         </div>
-        <div className="sec">运行</div>
-        {/* 左侧菜单布局优化：导航改为 2 列紧凑网格（标题单行；副标题移入 title——把高度还给工作区/会话列表） */}
-        <div className="side-nav" data-testid="side-nav">
-          <button className={`item ${view === 'plugins' ? 'sel' : ''}`} title="插件 — 装载报告 · 工具清单" onClick={() => setView('plugins')}>
-            <span className="ico">⧉</span>
-            <span><b>插件</b><small>装载报告 · 工具清单</small></span>
-          </button>
-          <button className={`item ${view === 'mcp' ? 'sel' : ''}`} title="MCP 服务 — 双传输 · 工具过授权门" onClick={() => setView('mcp')}>
-            <span className="ico">⇄</span>
-            <span><b>MCP 服务</b><small>双传输 · 工具过授权门</small></span>
-          </button>
-        </div>
-        <div className="sec">治理</div>
-        <div className="side-nav" data-testid="side-nav">
-          <button className={`item ${view === 'audit' ? 'sel' : ''}`} title="审计流水 — 链校验 · 断链定位 · 取证" onClick={() => setView('audit')}>
-            <span className="ico">≡</span>
-            <span>
-              <b>审计流水</b>
-              <small>链校验 · 断链定位 · 取证</small>
-            </span>
-          </button>
-          <button className={`item ${view === 'dash' ? 'sel' : ''}`} title="仪表盘 — 计量 · 按模型 · turn 明细" onClick={() => setView('dash')}>
-            <span className="ico">▦</span>
-            <span>
-              <b>仪表盘</b>
-              <small>计量 · 按模型 · turn 明细</small>
-            </span>
-          </button>
-          <button className={`item ${view === 'security' ? 'sel' : ''}`} title="安全中心 — 文件规则 · 备份 · 策略" onClick={() => setView('security')}>
-            <span className="ico">⛨</span>
-            <span>
-              <b>安全中心</b>
-              <small>文件规则 · 备份 · 策略</small>
-            </span>
-          </button>
-          <button className={`item ${view === 'memory' ? 'sel' : ''}`} title="记忆 — 白盒 CRUD · 落链可查" onClick={() => setView('memory')}>
-            <span className="ico">❏</span>
-            <span>
-              <b>记忆</b>
-              <small>白盒 CRUD · 落链可查</small>
-            </span>
-          </button>
-          <button className={`item ${view === 'caps' ? 'sel' : ''}`} title="能力库 — 专家/技能/知识包 · 引用注入" onClick={() => setView('caps')}>
-            <span className="ico">◆</span>
-            <span>
-              <b>能力库</b>
-              <small>专家/技能/知识包 · 引用注入</small>
-            </span>
-          </button>
-          <button className={`item ${view === 'settings' ? 'sel' : ''}`} title="设置 / 诊断 — doctor · 自定义端点" onClick={() => setView('settings')}>
-            <span className="ico">◐</span>
-            <span><b>设置 / 诊断</b><small>doctor · 自定义端点</small></span>
-          </button>
-          <button className={`item ${view === 'persona' ? 'sel' : ''}`} title="个性化 — 回复风格 · 自定义指令" onClick={() => setView('persona')}>
-            <span className="ico">✦</span>
-            <span><b>个性化</b><small>回复风格 · 自定义指令</small></span>
-          </button>
-          <button className={`item ${view === 'repowiki' ? 'sel' : ''}`} title="RepoWiki — 仓库文档 · 本地零上传" onClick={() => setView('repowiki')}>
-            <span className="ico">⬡</span>
-            <span><b>RepoWiki</b><small>仓库文档 · 本地零上传</small></span>
-          </button>
-          <button className={`item ${view === 'deploy' ? 'sel' : ''}`} title="部署 — 版本面 · 发布渠道" onClick={() => setView('deploy')}>
-            <span className="ico">⇩</span>
-            <span><b>部署</b><small>版本面 · 发布渠道</small></span>
-          </button>
-        </div>
-
+        <button type="button" className="sec nav-group-head" data-testid="nav-group-workbench" aria-expanded={!navGroupCollapsed.workbench} title="工作台 — 工作区 / 会话（点击折叠/展开）" onClick={() => toggleNavGroupCollapsed('workbench')}>
+          {navGroupCollapsed.workbench ? '▸' : '▾'} {NAV_GROUP_LABEL.workbench}
+        </button>
+        {!navGroupCollapsed.workbench && (<>
         {/* ── 段二：工作区分组（v0.3-R1：点击展开/收缩，会话嵌套展示在各组下） ── */}
         <div className="sec">
           工作区
@@ -4326,6 +4448,79 @@ export function App() {
           />
         </div>
 
+        </>)}
+        <button type="button" className="sec nav-group-head" data-testid="nav-group-manage" aria-expanded={!navGroupCollapsed.manage} title="管理台 — 安全 / 记忆 / 能力 / 知识 / 审计 / 仪表盘 / 插件 / MCP / 个性化 / 部署 / 设置（点击折叠/展开）" onClick={() => toggleNavGroupCollapsed('manage')}>
+          {navGroupCollapsed.manage ? '▸' : '▾'} {NAV_GROUP_LABEL.manage}
+        </button>
+        {!navGroupCollapsed.manage && (<>
+        <div className="sec">运行</div>
+        {/* 左侧菜单布局优化：导航改为 2 列紧凑网格（标题单行；副标题移入 title——把高度还给工作区/会话列表） */}
+        <div className="side-nav" data-testid="side-nav">
+          <button className={`item ${view === 'plugins' ? 'sel' : ''}`} title="插件 — 装载报告 · 工具清单" onClick={() => setView('plugins')}>
+            <span className="ico">⧉</span>
+            <span><b>插件</b><small>装载报告 · 工具清单</small></span>
+          </button>
+          <button className={`item ${view === 'mcp' ? 'sel' : ''}`} title="MCP 服务 — 双传输 · 工具过授权门" onClick={() => setView('mcp')}>
+            <span className="ico">⇄</span>
+            <span><b>MCP 服务</b><small>双传输 · 工具过授权门</small></span>
+          </button>
+        </div>
+        <div className="sec">治理</div>
+        <div className="side-nav" data-testid="side-nav">
+          <button className={`item ${view === 'audit' ? 'sel' : ''}`} title="审计流水 — 链校验 · 断链定位 · 取证" onClick={() => setView('audit')}>
+            <span className="ico">≡</span>
+            <span>
+              <b>审计流水</b>
+              <small>链校验 · 断链定位 · 取证</small>
+            </span>
+          </button>
+          <button className={`item ${view === 'dash' ? 'sel' : ''}`} title="仪表盘 — 计量 · 按模型 · turn 明细" onClick={() => setView('dash')}>
+            <span className="ico">▦</span>
+            <span>
+              <b>仪表盘</b>
+              <small>计量 · 按模型 · turn 明细</small>
+            </span>
+          </button>
+          <button className={`item ${view === 'security' ? 'sel' : ''}`} title="安全中心 — 文件规则 · 备份 · 策略" onClick={() => setView('security')}>
+            <span className="ico">⛨</span>
+            <span>
+              <b>安全中心</b>
+              <small>文件规则 · 备份 · 策略</small>
+            </span>
+          </button>
+          <button className={`item ${view === 'memory' ? 'sel' : ''}`} title="记忆 — 白盒 CRUD · 落链可查" onClick={() => setView('memory')}>
+            <span className="ico">❏</span>
+            <span>
+              <b>记忆</b>
+              <small>白盒 CRUD · 落链可查</small>
+            </span>
+          </button>
+          <button className={`item ${view === 'caps' ? 'sel' : ''}`} title="能力库 — 专家/技能/知识包 · 引用注入" onClick={() => setView('caps')}>
+            <span className="ico">◆</span>
+            <span>
+              <b>能力库</b>
+              <small>专家/技能/知识包 · 引用注入</small>
+            </span>
+          </button>
+          <button className={`item ${view === 'settings' ? 'sel' : ''}`} title="设置 / 诊断 — doctor · 自定义端点" onClick={() => setView('settings')}>
+            <span className="ico">◐</span>
+            <span><b>设置 / 诊断</b><small>doctor · 自定义端点</small></span>
+          </button>
+          <button className={`item ${view === 'persona' ? 'sel' : ''}`} title="个性化 — 回复风格 · 自定义指令" onClick={() => setView('persona')}>
+            <span className="ico">✦</span>
+            <span><b>个性化</b><small>回复风格 · 自定义指令</small></span>
+          </button>
+          <button className={`item ${view === 'repowiki' ? 'sel' : ''}`} title="RepoWiki — 仓库文档 · 本地零上传" onClick={() => setView('repowiki')}>
+            <span className="ico">⬡</span>
+            <span><b>RepoWiki</b><small>仓库文档 · 本地零上传</small></span>
+          </button>
+          <button className={`item ${view === 'deploy' ? 'sel' : ''}`} title="部署 — 版本面 · 发布渠道" onClick={() => setView('deploy')}>
+            <span className="ico">⇩</span>
+            <span><b>部署</b><small>版本面 · 发布渠道</small></span>
+          </button>
+        </div>
+
+        </>)}
         {/* ── 段三：底部 ─────────────────────────────────── */}
         <div className="side-foot">
           {view !== 'chat' && (
@@ -4520,6 +4715,21 @@ export function App() {
               extraViews={extraViews}
               headerActions={headerActions}
               onHeaderAction={runHeaderAction}
+              contextBar={{
+                workspaceName: selected.name,
+                workspacePath: selected.path,
+                policy,
+                onPolicyChange: (p) => void switchPolicy(p),
+                showPolicy,
+                onTogglePolicy: () => {
+                  const next = !showPolicy
+                  setShowPolicy(next)
+                  if (next) { setShowCtx(false); setShowModelMenu(false); closeCapMenu() }
+                },
+                security: securitySummary,
+                modelLabel: sessionModel ?? '默认模型',
+                onOpenSecurity: () => setView('security'),
+              }}
             />
             {sessionWindow.view === 'trace' && (
               <div className="session-altpane trace-pane" data-testid="session-trace-view">
@@ -4581,37 +4791,7 @@ export function App() {
               )
             })()}
             <div className="chat-toolbar">
-              <div style={{ position: 'relative' }} data-pop-root>
-                <button
-                  className="pill"
-                  onClick={() => {
-                    const next = !showPolicy
-                    setShowPolicy(next)
-                    if (next) { setShowCtx(false); setShowModelMenu(false); closeCapMenu() }
-                  }}
-                  title="会话授权策略（切换落链 session/policy）"
-                >
-                  🛡 {policy === 'default' ? '默认安全' : policy === 'session' ? '会话内放行' : '只读模式'} ▾
-                </button>
-                {showPolicy && (
-                  <div className="ctx-pop policy-menu">
-                    {(
-                      [
-                        ['default', '默认安全', '规则外操作弹审批门 · 120s 超时默认拒绝'],
-                        ['session', '会话内放行', '工具调用自动批准（拒绝红线仍先决）· 逐次 policy 落链 · 已知局限：bash_run 无文件系统边界（shell 可改工作区外与 .car，含 memory / sessions）'],
-                        ['readonly', '只读模式', '写/删一律拒绝留痕 · 查询类照常（凭据目录询问档不削弱）'],
-                      ] as const
-                    ).map(([p, label, desc]) => (
-                      <button key={p} className={`btn ${policy === p ? 'primary' : ''}`} onClick={() => void switchPolicy(p)}>
-                        {label}
-                        <small className="dim" style={{ display: 'block', fontWeight: 400 }}>
-                          {desc}
-                        </small>
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
+              {/* CW-2（Q-CW5 合并只留一处）：策略档位下拉已移入会话头执行上下文条（WorkbenchContextBar）；/policy 命令仍开同一 showPolicy 菜单 */}
               {showRoutingBanner && lastRouting && (
                 <div className={`routing-banner ${lastRouting.reason === 'exhausted' ? 'danger' : ''}`} role="status">
                   {lastRouting.reason === 'exhausted'
@@ -4663,6 +4843,15 @@ export function App() {
                 title="分叉谱系（工作区级树——分叉点/子会话数/同父分支对比；D-Z15-1）"
               >
                 ⎇ 谱系
+              </button>
+              {/* CW-1（清单 H2 = Q-CW1）：工作区文件停靠页入口——不默认打开，按会话持久；只读浏览 + 搜索 + 右键动作 */}
+              <button
+                className={`pill${filesOpen ? ' on' : ''}`}
+                data-testid="files-toggle"
+                onClick={() => setFilesOpen((v) => !v)}
+                title="工作区文件（只读浏览 / 路径与有限内容搜索 / 预览·引用·系统打开·资源管理器显示·复制路径）"
+              >
+                🗂 文件
               </button>
               {/* 0.28：会话产出入口——本会话 fs_write 落盘的文件数；点击开合右侧产出区（多块展示） */}
               {generatedFiles.length > 0 && (
@@ -4789,6 +4978,10 @@ export function App() {
                 <div className="cp-row"><span>turn 数 · 请求</span><b className="mono">{usage.turns} · {usage.requests}</b></div>
                 <div className="cp-row"><span>usage 覆盖率</span><b className="mono">{usage.coverage == null ? '—' : Math.round(usage.coverage * 100) + '%'}</b></div>
                 <div className="cp-row"><span>in · out · 缓存读 · 缓存写</span><b className="mono">{fmtTok(usage.input)} · {fmtTok(usage.output)} · {fmtTok(usage.cacheRead)} · {fmtTok(usage.cacheCreation)}</b></div>
+                {/* FR-2：演化侧只读分项（执行 / 演化分账）——一次性 log 的用量不进上面的主链累计；无演化叙事时整行不渲染 */}
+                {usage.evolution && (
+                  <div className="cp-row" data-testid="usage-evolution-row"><span>其中演化（记忆进化 · 不计主链）</span><b className="mono">{usage.evolution.runs} 次 · {fmtTok(usage.evolution.input)} · {fmtTok(usage.evolution.output)} · {fmtTok(usage.evolution.cacheRead)} · {fmtTok(usage.evolution.cacheCreation)}</b></div>
+                )}
                 <div className="cp-sec">注入与派生（最近一次）</div>
                 {lastInjectionEvent && (
                   <div className="cp-row">
@@ -5872,14 +6065,31 @@ export function App() {
                     setProducedActive(null)
                   }}
                   onClose={() => setProducedOpen(false)}
+                  onLocate={locateInFilePanel}
                 />
               )}
               {activeDockTab?.kind === 'changes' && (
                 <SessionChangesModal
                   embedded
+                  workspaceId={selected.id}
                   changes={fileChanges}
                   onOpen={(seq) => openDiff(seq)}
                   onClose={() => setChangesOpen(false)}
+                  onLocate={locateInFilePanel}
+                />
+              )}
+              {activeDockTab?.kind === 'files' && (
+                <WorkspaceFilePanel
+                  workspaceId={selected.id}
+                  workspaceRoot={selected.path}
+                  changedPaths={changedPathSet}
+                  onPreview={openFilePreview}
+                  onReference={referenceToComposer}
+                  onOpenSystem={(abs) => { void window.car.fileShellOpen(abs, 'system') }}
+                  onOpenChanges={() => setChangesOpen(true)}
+                  refreshSignal={fileChanges.length}
+                  locatePath={fileLocate?.path ?? null}
+                  locateSignal={fileLocate?.signal ?? 0}
                 />
               )}
               {activeDockTab?.kind === 'lineage' && (
@@ -5947,6 +6157,11 @@ export function App() {
             policyLabel={policy === 'default' ? '默认安全' : policy === 'session' ? '会话内放行' : '只读模式'}
             modelLabel={sessionModel ?? '默认模型'}
             onSend={(ws, text) => newSession(ws, text)}
+            sessionsByWs={sessionsByWs}
+            pendingCountOf={pendingCountOf}
+            onOpenSession={(ws, sessionId) => void openSessionById(ws, sessionId)}
+            onOpenView={(v) => setView(v as typeof view)}
+            onStartWithFile={(ws, rel) => void startWithFile(ws, rel)}
           />
         )}
       </main>

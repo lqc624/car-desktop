@@ -1622,8 +1622,8 @@
   {
     "id": "K01 Run 正常收口不落 finished 叙事",
     "file": "src/host-core/session-handle.ts",
-    "find": "        } else if (verdict?.kind === 'finish' && close) {\r\n          this.finishRun(close.turnId, settings)\r\n        }",
-    "replace": "        }",
+    "find": "        this.finishRun(close.turnId, settings)\r\n",
+    "replace": "",
     "count": 1,
     "specs": [
       "zb37-run-progress.spec.ts"
@@ -1635,7 +1635,7 @@
     "controls": [
       "zb37-15 runClosing"
     ],
-    "desc": "末检查点无链上落点 → zb37-16 必红"
+    "desc": "末检查点无链上落点 → zb37-16 必红（2027-01-02 重锚：VB 批 finish 分支加验收门，锚点收窄到非验收路径的 finishRun 调用行〔全文件唯一〕，语义不变）"
   },
   {
     "id": "K02 落链不推进度",
@@ -1807,8 +1807,8 @@
   {
     "id": "K11 单轮普通回合也落收口叙事",
     "file": "src/host-core/continuation-run.ts",
-    "find": "  if (run.round < 2) return null",
-    "replace": "  if (run.round < 1) return null",
+    "find": "  if (run.round < 2 && !opts.force) return null",
+    "replace": "  if (run.round < 1 && !opts.force) return null",
     "count": 1,
     "specs": [
       "zb37-run-progress.spec.ts"

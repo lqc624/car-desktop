@@ -15,6 +15,7 @@ import {
 } from './chat-fold.ts'
 import { SESSION_VIEWS, type SessionView } from './session-window.ts'
 import type { ConversationViewContribution, HeaderActionContribution } from './ui-registry.ts'
+import { WorkbenchContextBar, type WorkbenchContextBarProps } from './WorkbenchContextBar.tsx'
 
 export interface ChatHeaderStatus {
   busy: boolean
@@ -54,6 +55,8 @@ export interface ChatHeaderProps {
   extraViews?: ConversationViewContribution[]
   headerActions?: HeaderActionContribution[]
   onHeaderAction?: (id: string) => void
+  /** CW-2：执行上下文条（第二行——工作区 / 本机执行 / 档位下拉 / 规则计数 / 模型 / ⓘ；合并取代工具栏策略下拉） */
+  contextBar: WorkbenchContextBarProps
 }
 
 function HeaderTitle({ title, onRename }: { title: string; onRename: (t: string) => void | Promise<void> }): ReactElement {
@@ -140,6 +143,7 @@ export function ChatHeader(props: ChatHeaderProps): ReactElement {
     extraViews,
     headerActions,
     onHeaderAction,
+    contextBar,
   } = props
   const nextTiming: CollapseTiming = collapseTiming === 'onComplete' ? 'onNextSend' : 'onComplete'
   const [exportOpen, setExportOpen] = useState(false)
@@ -202,12 +206,6 @@ export function ChatHeader(props: ChatHeaderProps): ReactElement {
               未执行 {status.retryable}
             </span>
           )}
-          <span className="ch-chip dim" data-testid="chat-status-policy" title="会话授权策略（切换落链 session/policy）">
-            🛡 {status.policyLabel}
-          </span>
-          <span className="ch-chip dim" data-testid="chat-status-model" title="会话模型">
-            {status.modelLabel}
-          </span>
         </span>
         {headerActions && headerActions.length > 0 && (
           <span className="ch-actions" data-testid="chat-header-actions">
@@ -285,6 +283,7 @@ export function ChatHeader(props: ChatHeaderProps): ReactElement {
           ▥ 右栏{dockCount > 0 ? ` ${dockCount}` : ''}
         </button>
       </div>
+      <WorkbenchContextBar {...contextBar} />
       <div className="ch-row ch-sub">
         <nav className="chat-view-tabs" data-testid="chat-view-tabs" role="tablist" aria-label="会话视图">
           {SESSION_VIEWS.map((v) => {

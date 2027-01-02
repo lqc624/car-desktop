@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import type { ContinuationSettingsDTO, ContinuationSettingsPatch, DoctorRowDTO, EndpointListDTO, ModelMetaDTO, SessionStorageDTO, WorkspaceInfo } from '../../shared/ipc-contract'
+import type { ContinuationSettingsDTO, ContinuationSettingsPatch, DeliverySettingsDTO, DoctorRowDTO, EndpointListDTO, KeepAliveDTO, ModelMetaDTO, SessionStorageDTO, WorkspaceInfo } from '../../shared/ipc-contract'
 import { COMPACTION_THRESHOLD_PCT } from '../../shared/compaction-policy'
 import { EndpointWizard } from '../wizard/EndpointWizard'
 import {
@@ -74,6 +74,12 @@ export function SettingsView({ selected, onEndpointChanged, onKeybindingsChanged
   const [storage, setStorage] = useState<SessionStorageDTO | null>(null)
   // CR-1（0.26.0）：连续执行设置（Run 预算 / 止损阈值——userData，端侧元数据不落链）
   const [cont, setCont] = useState<ContinuationSettingsDTO | null>(null)
+  // DL 批：交付层设置（Run 结束后桌面通知终态——缺省关；关 = 无登记零漂移）
+  const [delivery, setDelivery] = useState<DeliverySettingsDTO | null>(null)
+  // OR-A1：关窗保活开关（缺省关——关闭态关窗即退出，与现状一致）
+  const [keepAlive, setKeepAlive] = useState<KeepAliveDTO | null>(null)
+  // VB2 批二：当前选中工作区的独立验收开关（文件类契约来源——技能随附 / 工作区默认 GOALS.md——须它开启；null = 无选中工作区 / 未读到）
+  const [wsAcceptance, setWsAcceptance] = useState<boolean | null>(null)
   // 0.26.0 批 C（ZS-10）：快捷键重绑——偏好落 localStorage（端侧元数据，不落链）
   const [bindings, setBindings] = useState<Record<KeyAction, Combo>>(() => readBindings(kvStore()))
   const [capturing, setCapturing] = useState<KeyAction | null>(null)
@@ -168,7 +174,63 @@ export function SettingsView({ selected, onEndpointChanged, onKeybindingsChanged
 
   useEffect(() => {
     void loadContinuation()
+    void window.car
+      .deliverySettingsGet()
+      .then(setDelivery)
+      .catch((e) => setError(e instanceof Error ? e.message : String(e)))
+    void window.car
+      .keepAliveGet()
+      .then(setKeepAlive)
+      .catch((e) => setError(e instanceof Error ? e.message : String(e)))
   }, [loadContinuation])
+
+  const saveDelivery = useCallback(async (patch: { desktopNotify?: boolean }) => {
+    setError(null)
+    setStatus(null)
+    try {
+      setDelivery(await window.car.deliverySettingsSet(patch))
+      setStatus('交付层设置已保存——对下一次发送的消息即生效')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    }
+  }, [])
+
+  // OR-A1：关窗保活开关——即时生效（开 = 托盘常驻、关窗不退出；关 = 恢复关窗即退出）
+  const saveKeepAlive = useCallback(async (enabled: boolean) => {
+    setError(null)
+    setStatus(null)
+    try {
+      setKeepAlive(await window.car.keepAliveSet(enabled))
+      setStatus(enabled ? '关窗保活已开启——关闭全部窗口后托盘常驻、宿主继续运行' : '关窗保活已关闭——关闭全部窗口即退出')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    }
+  }, [])
+
+  // VB2 批二：工作区级验收开关（按选中工作区读写；工作区切换 = 重新读——与诊断目标同步）
+  const loadWsAcceptance = useCallback(async (workspaceId: string) => {
+    try {
+      setWsAcceptance((await window.car.acceptanceWsGet(workspaceId)).enabled)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    }
+  }, [])
+
+  const saveWsAcceptance = useCallback(async (workspaceId: string, enabled: boolean) => {
+    setError(null)
+    setStatus(null)
+    try {
+      setWsAcceptance((await window.car.acceptanceWsSet(workspaceId, enabled)).enabled)
+      setStatus(enabled ? '本工作区的文件类验收契约已启用——对下一个收口的任务即生效' : '本工作区的文件类验收契约已停用（会话里显式设置的契约不受影响）')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    }
+  }, [])
+
+  useEffect(() => {
+    if (selected?.id) void loadWsAcceptance(selected.id)
+    else setWsAcceptance(null)
+  }, [loadWsAcceptance, selected?.id])
 
   const load = useCallback(async () => {
     setError(null)
@@ -357,6 +419,23 @@ export function SettingsView({ selected, onEndpointChanged, onKeybindingsChanged
             <input type="checkbox" checked={cont.wrapup} onChange={(e) => void saveContinuation({ wrapup: e.target.checked })} />
             收尾轮（自动止损后让模型交代「已完成 / 未完成 / 如何验证 / 需要你做什么」，不再续跑）
           </label>
+          {/* VB 批（Q-VB-6 缺省关）：独立验收器——模型说「做完了」时由只读验收器对照冻结契约核验；无契约的 Run 不验收 */}
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <input type="checkbox" checked={cont.acceptance.enabled} onChange={(e) => void saveContinuation({ acceptance: { enabled: e.target.checked } })} />
+            独立验收器（关闭 = 现状；开启 = 有验收契约的任务在收口前由只读验收器核验，未通过带意见续修；缺省关）
+          </label>
+          {/* VB2 批二：工作区级开关——文件类契约来源（技能随附 / 工作区默认 GOALS.md）须该工作区显式开启；工作区内容不能自己决定要不要跑验收 */}
+          {selected && wsAcceptance !== null && (
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, paddingLeft: 24 }} title="只影响当前工作区：开启后 .car/GOALS.md 与技能随附的 GOALS.md 才作为验收契约；会话里显式设置的契约不受此开关约束">
+              <input type="checkbox" checked={wsAcceptance} disabled={!cont.acceptance.enabled} onChange={(e) => void saveWsAcceptance(selected.id, e.target.checked)} />
+              本工作区启用文件类验收契约（<code>{selected.name}</code>——工作区默认 <code>.car/GOALS.md</code> 与技能随附 GOALS.md 才生效；契约里的验证命令会在工作区外的临时副本里重跑，逐条过命令安全规则）
+            </label>
+          )}
+          <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+            <NumField label="验收重试上限" value={cont.acceptance.retriesMax} min={1} max={3} onSave={(n) => saveContinuation({ acceptance: { retriesMax: n } })} />
+            <NumField label="边界等待上限（分钟）" value={Math.round(cont.acceptance.holdMaxMs / 60_000)} min={1} max={120}
+              onSave={(n) => saveContinuation({ acceptance: { holdMaxMs: n * 60_000 } })} />
+          </div>
           <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
             <NumField label="轮次上限" value={cont.budget.maxRounds} min={1} max={64} onSave={(n) => saveContinuation({ budget: { maxRounds: n } })} />
             <NumField label="步数预算" value={cont.budget.maxSteps} min={1} max={4096} onSave={(n) => saveContinuation({ budget: { maxSteps: n } })} />
@@ -370,6 +449,36 @@ export function SettingsView({ selected, onEndpointChanged, onKeybindingsChanged
             <NumField label="授权被拒上限" value={cont.denyBudget} min={1} max={100} onSave={(n) => saveContinuation({ denyBudget: n })} />
             <NumField label="自动重试次数" value={cont.maxRetries} min={1} max={3} onSave={(n) => saveContinuation({ maxRetries: n })} />
           </div>
+        </div>
+      )}
+
+      {/* DL 批：交付层——缺省关；开启 = 每次发送为本 Run 登记一条桌面通知交付，Run 收口后补发终态（恰好一次） */}
+      <h3>交付层（任务终态补发）</h3>
+      <p className="dim" style={{ margin: '4px 0' }}>
+        开启后，每次发送的消息在任务收口（完成 / 止损 / 验收挂起）时把终态结论推到桌面系统通知（点击回到会话）。
+        只补终态文字、恰好补一次：发送结果不确定就停试留痕（宁可漏发不可重发）；你撤回的输入、已删除的会话不再补发。
+      </p>
+      {delivery && (
+        <div className="banner" style={{ margin: '6px 0', display: 'grid', gap: 6 }}>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <input type="checkbox" checked={delivery.desktopNotify} onChange={(e) => void saveDelivery({ desktopNotify: e.target.checked })} />
+            任务收口后桌面通知终态（关闭 = 不登记、不补发；缺省关）
+          </label>
+        </div>
+      )}
+
+      {/* OR-A1：关窗保活（清单 H10 = Q-OR-1 立项最小；缺省关 = 关窗即退出，与现状一致） */}
+      <h3>关窗保活（长任务后台运行）</h3>
+      <p className="dim" style={{ margin: '4px 0' }}>
+        开启后，关闭全部窗口不退出应用——托盘常驻、宿主继续运行长任务；重开窗口附着同一宿主代次（链不丢）。
+        退出走托盘「退出」菜单（在途回合先收口落盘再退出）。后台回合完成的桌面通知由上方「交付层」开关承载（缺省关）。
+      </p>
+      {keepAlive && (
+        <div className="banner" style={{ margin: '6px 0', display: 'grid', gap: 6 }}>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <input type="checkbox" checked={keepAlive.enabled} onChange={(e) => void saveKeepAlive(e.target.checked)} />
+            关闭全部窗口后保持运行（关闭 = 关窗即退出；缺省关）
+          </label>
         </div>
       )}
 

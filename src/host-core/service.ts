@@ -28,6 +28,8 @@ import {
   type RepoWikiRevisionDTO,
   type RepoWikiRollbackResultDTO,
   type RepoWikiVerifyResultDTO,
+  type CapabilityRollbackResultDTO,
+  type CapabilityHistoryDTO,
   type SessionInfo,
   type SessionEventDTO,
   type SessionOpenResult,
@@ -73,7 +75,7 @@ import {
 } from './repoWikiRevise.ts'
 import { probeSeam } from './probe.ts'
 import { WorkspaceRegistry } from './workspaces.ts'
-import { listWorkspaceEntries } from './workspace-files.ts'
+import { listDirLevel, listWorkspaceEntries, searchWorkspaceContent, searchWorkspacePaths } from './workspace-files.ts'
 import { SessionHandle, usageOver, type AuthzResponse } from './session-handle.ts'
 import { SubagentManager, childSessionIds, recoverChildSessions, type ChildModelFnOpts } from './subagent.ts'
 import { BashTaskManager } from './bashTasks.ts'
@@ -100,15 +102,18 @@ import { nullPriceProvider, workspaceMeteringSummary, type PriceProvider } from 
 import { pluginRegistryStore, loadPlugins, createMcpFace, mergeToolSources, type McpFace, type PluginState, type PluginLoadResult } from './toolSources.ts'
 import { createHotReload, fsWatchDef, type HotReloadHandle, type HotWatcherDef } from './hotReload.ts'
 import { createHotReloadStore } from './hotReloadStore.ts'
-import { listCapabilities, writeCapability, editCapability, deleteCapability, loadCapability, type CapabilityEntry } from './capabilities.ts'
+import { listCapabilities, writeCapability, editCapability, deleteCapability, loadCapability, restoreCapability, capabilitiesDirFor, CAPABILITY_ID_RE, type CapabilityEntry } from './capabilities.ts'
+import { CAPABILITY_ROLLBACK_TYPE, capabilityHistoryOf, planCapabilityRollback } from './capabilityHistory.ts'
 import { skillMdToCapability } from './skill-import.ts'
 import { warmCarConfig, loadCarConfig, mergeLlmConfig, type LlmAdapter, type RoutingDecision } from '@lqc123qwe/car-runtime'
 import { retractDoctorRow } from './turnRetract.ts'
 import { inTurnDoctorRow } from './turnCompact.ts'
 import type { CheckpointRequest } from './turnCheckpoint.ts'
 import { MODEL_META, resolveModelMeta } from './modelMeta.ts'
-import { runDoctor, summarizeRecentFailures, summarizeRecentSettlements, summarizeChainDiskRecon, summarizePluginSignatures, type TurnEndLite, type DoctorRow } from './doctor.ts'
+import { runDoctor, summarizeRecentFailures, summarizeRecentSettlements, summarizeChainDiskRecon, summarizeGitEvidence, summarizePluginSignatures, type TurnEndLite, type DoctorRow } from './doctor.ts'
 import { collectChainDiskReconAcross } from './reconciliation.ts'
+import { collectGitEvidence } from './gitEvidence.ts'
+import { drainForShutdown, SHUTDOWN_DRAIN_TIMEOUT_MS } from './shutdown.ts'
 import type { SettlementLite } from '../shared/settlement-rows.ts'
 import { createChatModelFn, loadHostRuntime, type HostRuntime } from './model.ts'
 import { builtinTools, fsReadTool, knowledgeReadTool, memoryEntryDescription, type KnowledgeReadProvider, type KnowledgeWikiCatalogItem } from './tools.ts'
@@ -117,7 +122,15 @@ import { createFileSecurityStore } from './fileSecurityStore.ts'
 import { createCommandSecurityEngine, type CommandSecurityEngine } from './commandSecurity.ts'
 import { createCommandSecurityStore } from './commandSecurityStore.ts'
 import { createSecuritySettingsStore, type SessionPolicy } from './securitySettingsStore.ts'
-import { createContinuationStore } from './continuation-run.ts'
+import { createContinuationStore, ACCEPTANCE_RETRIES_HARD_CAP } from './continuation-run.ts'
+import { parseAcceptanceSpec } from './acceptance-verdict.ts'
+import { createAcceptanceSpecStore } from './acceptanceSpecStore.ts'
+import { createWorkspaceAcceptanceStore } from './workspaceAcceptanceStore.ts'
+import { sweepEvidenceRoot, sweepShadowRoot } from './verify-runner.ts'
+import { createDeliveryStore } from './deliveryStore.ts'
+import { createDelivery, DELIVERY_NOTIFY_BODY_MAX_CHARS, DESKTOP_NOTIFY_SURFACE, type SurfaceAdapter } from './delivery.ts'
+import { createDeliverySettingsStore } from './deliverySettingsStore.ts'
+import { createToolfaceCacheObsStore } from './toolfaceCacheObs.ts'
 import { createPersonalizationStore } from './personalizationStore.ts'
 import { createUserProfileStore } from './userProfileStore.ts'
 import { buildDisciplineText } from '../shared/userProfile.ts'
@@ -216,6 +229,20 @@ export function createHostService(opts: HostServiceOptions): HostService {
   const securitySettings = createSecuritySettingsStore(opts.userDataDir)
   // CR-1（0.26.0）：连续执行设置（Run 预算等——每次检查点现读，设置变更对下一个检查点即生效）
   const continuationStore = createContinuationStore(opts.userDataDir)
+  // VB / DL 批：会话级显式验收契约 + 交付层（登记表 / 设置）——缺省关 / 空表，无登记零漂移
+  const acceptanceSpecs = createAcceptanceSpecStore(opts.userDataDir)
+  // VB2 批二：工作区级独立验收开关（文件类契约来源——技能随附 / 工作区默认 GOALS.md——须该工作区显式开启才生效）
+  const workspaceAcceptance = createWorkspaceAcceptanceStore(opts.userDataDir)
+  // VB2 批二：影子副本验证的落盘根（userData 受管证据 + 副本根；启动时各清一次残留）
+  const verifyEvidenceRoot = join(opts.userDataDir, 'acceptance-evidence')
+  const verifyShadowRoot = join(opts.userDataDir, 'acceptance-shadow')
+  // 启动清扫（best-effort，失败只留痕）：残留副本按 2h 龄清（单轮验证上限 8×10min < 2h——不会误清在途副本）；证据按 14d 龄清
+  void sweepShadowRoot(verifyShadowRoot, 2 * 3600_000).catch((err) => console.error('[verify-runner] 副本根清扫异常：', err instanceof Error ? err.message : err))
+  void sweepEvidenceRoot(verifyEvidenceRoot, 14 * 24 * 3600_000).catch((err) => console.error('[verify-runner] 证据根清扫异常：', err instanceof Error ? err.message : err))
+  const deliveryStore = createDeliveryStore(opts.userDataDir)
+  const deliverySettings = createDeliverySettingsStore(opts.userDataDir)
+  // AT-1（清单 H26）：工具面前缀稳定性观测行的旁车落点（懒建文件——首条变更前零文件；CAR_LLM_PROMPT_CACHE=off 连坐零残留）
+  const toolfaceCacheObs = createToolfaceCacheObsStore(opts.userDataDir)
   // T-MP：个性化设置（端侧偏好——不进审计链；会话创建时快照注入）
   const personalizationStore = createPersonalizationStore(opts.userDataDir)
   // WB-2：用户级画像（userData 级 = 跨工作区；显式开关出厂关 + 预算 fail-visible——会话创建时快照注入）
@@ -373,6 +400,7 @@ export function createHostService(opts: HostServiceOptions): HostService {
       markAuthzSettled(requestId)
       resolve({ response: 'timeout' })
       emitRuntimeForAuthz(requestId) // 批 B（S-03）：镜像超时 = 等待卡收口变更点
+      wakeBoundaryHoldForAuthz(requestId) // VB 批 §4.4：超时也是结算——等人边界 hold 重算
       authzPendingMeta.delete(requestId)
     }, authzTimeoutMs)
     authzWaiters.set(requestId, { resolve, timer })
@@ -397,8 +425,16 @@ export function createHostService(opts: HostServiceOptions): HostService {
     entry.resolve(value)
     // 批 B（S-03）：等待卡收口变更点——同步先于回调续体（resolve 续体在微任务），快照不带该卡
     emitRuntimeForAuthz(requestId)
+    wakeBoundaryHoldForAuthz(requestId) // VB 批 §4.4：等人边界 hold 的唤醒源（子链人审同注册表）
     authzPendingMeta.delete(requestId)
     return true
+  }
+
+  /** VB 批 §4.4：授权结算（答复 / 取消 / 镜像超时）后通知卡片所属父会话的句柄重算边界 hold */
+  function wakeBoundaryHoldForAuthz(requestId: string): void {
+    const sid = authzPendingMeta.get(requestId)?.sessionId
+    const h = sid ? [...handles.values()].find((x) => x.sessionId === sid) : undefined
+    h?.noteAuthzSettled()
   }
 
   function purgeSettledAuthzFor(sessionId: string): void {
@@ -738,7 +774,19 @@ export function createHostService(opts: HostServiceOptions): HostService {
       }
       const usageEv = evolveLog.events.find((e) => e.kind === 'usage')
       const up = (usageEv?.payload ?? {}) as Record<string, unknown>
-      const usage = typeof up['input'] === 'number' && typeof up['output'] === 'number' ? { input: up['input'] as number, output: up['output'] as number } : undefined
+      const num = (k: string): number | undefined => (typeof up[k] === 'number' ? (up[k] as number) : undefined)
+      // FR-2（2027-01-02，清单 H21 = A）：演化用量对齐 LlmUsage 四分量——此前只取 input/output 两分量，
+      // 缓存命中场景演化成本与主链 D-33 口径不一致。在场条件不变（input/output 皆事实才带 usage），
+      // cacheRead / cacheCreation 逐字段取自一次性 log 的 usage 事件、无事实不带键（禁估算，D-Z5-4）；
+      // providerRaw 不重复落链（对拍恒以主链为准）。
+      const usage = num('input') !== undefined && num('output') !== undefined
+        ? {
+            input: num('input')!,
+            output: num('output')!,
+            ...(num('cacheRead') !== undefined ? { cacheRead: num('cacheRead')! } : {}),
+            ...(num('cacheCreation') !== undefined ? { cacheCreation: num('cacheCreation')! } : {}),
+          }
+        : undefined
       const pressure = memoryPressureOf(entries)
       const modelId = handle.sessionModel ?? ''
       handle.appendNarrative('memory/evolution', {
@@ -746,6 +794,7 @@ export function createHostService(opts: HostServiceOptions): HostService {
         auto,
         model: modelId,
         pressure,
+        purpose: 'evolution', // FR-2：用途标记（同 compaction 先例；消费面按 purpose 分项——步数判定只看 usage 事件，叙事不计步）
         ...(usage ? { usage } : {}),
         candidates: parsed.candidates,
         dropped: parsed.dropped,
@@ -1673,14 +1722,34 @@ export function createHostService(opts: HostServiceOptions): HostService {
       contextWindow,
       // Z-7（D-V12-2）：userData 目录（viewer-state.json 交接——fileviewer_get_view 工具注册前提）
       userDataDir: opts.userDataDir,
+      // AT-1（清单 H26）：工具面变更 → 缓存重建观测行旁车落点（不进链）
+      toolfaceCacheObs,
       // S6（D-S6-1）：工作区记忆存储注入（per-workspace 懒创建——<workspaceRoot>/.car/memory/）
       memoryStore: getMemoryStore(workspaceRoot),
       // T-24（PRD C-1）：能力库读取面（<workspaceRoot>/.car/capabilities/ 白盒目录）
       loadCapabilities: () => listCapabilities(workspaceRoot).entries,
       // T-ME：回合收口 = 宿主空闲点（auto 进化检查）
       onTurnClosed: () => onTurnClosedFor(workspaceId, sessionId),
+      // PG-2（VB 设计 §4.5）：检查点裁决之前的 C7 完成引导 flush——引导 seq 先于续轮 user，
+      // pendingBefore 如实计数（onTurnClosed 里的 flush 保留为兜底；缓冲已清则 no-op）
+      flushWakesBeforeDecision: () => {
+        const h = handles.get(key(workspaceId, sessionId))
+        if (h) flushBashWakeup(h)
+      },
       // CR-1：连续执行设置读取面（每次检查点现读）
       continuationSettings: () => continuationStore.get(),
+      // VB 批（Q-VB-6）：契约来源——第 1 级会话显式 > 第 3 级工作区默认 .car/GOALS.md（第 2 级技能随附登记待令）
+      acceptanceSpecText: () => acceptanceSpecs.get(sessionId),
+      workspaceGoals: () => readWorkspaceGoals(workspaceRoot),
+      // VB2 批二：文件类来源（第 2 级技能随附 / 第 3 级工作区默认）须该工作区独立验收开关开启；第 2 级 = 活跃技能的
+      // `<workspace>/.car/capabilities/<id>.GOALS.md`（随附文件、单技能原样 / 多技能并集合并）；verifyRunner = 影子副本执行器装配
+      workspaceAcceptanceEnabled: () => workspaceAcceptance.isEnabled(workspaceId),
+      skillGoals: (id) => readSkillGoals(workspaceRoot, id),
+      verifyRunner: { evidenceRoot: verifyEvidenceRoot, shadowRoot: verifyShadowRoot },
+      // §4.2 探针：C7 缓冲里尚未 flush 的完成通知数
+      pendingWakeCount: () => pendingWakes.get(workspaceId + '::' + sessionId)?.length ?? 0,
+      // DL 批（DL §7②）：收口层终态回调 → 对账补发（对账纯函数读链自判终态）
+      onRunTerminal: () => reconcileDeliveriesFor(sessionId),
       // T-MP：个性化设置面（创建时快照——store.state 闭包即时读）
       personalization: () => personalizationStore.state(),
       // WB-2：用户级画像面（创建时快照——store.state 闭包即时读；显式开关出厂关）
@@ -1995,6 +2064,90 @@ export function createHostService(opts: HostServiceOptions): HostService {
     const lines = buf.map((t) => `${t.taskId}（exit ${t.exitCode ?? '信号'} · 输出 ${t.outputBytes}B）`).join('；')
     handle.steer(`[后台任务完成通知] ${buf.length === 1 ? '后台任务' : `${buf.length} 个后台任务`}已完成：${lines}。如需结果请用 bash_output（参数 taskId）读取其尾部输出，再按任务语义继续。`)
   }
+ 
+  // ── DL 批：交付层（DL-1 ~ DL-5）——只补显式登记过的 surface；无登记 = 现状行为逐字节不变 ──
+  /** 桌面通知面（本批唯一在册实现）：宿主对账补发 → push:delivery → 渲染层经既有 notify:show 链发出系统通知 */
+  const desktopNotifyAdapter: SurfaceAdapter = {
+    id: DESKTOP_NOTIFY_SURFACE,
+    deliver(text, meta) {
+      // 渲染层未连接（启动早期）= 明确失败：条目留在 pending，下轮对账（UI 连接 / 会话打开 / Run 收口）再试
+      if (pushHandlers.size === 0) return 'failed'
+      const state = meta.outcome === 'finished' ? '完成' : meta.outcome === 'stopped' ? '已停止' : '未完成'
+      emit(IpcPushTopic.Delivery, {
+        ...(meta.workspaceId ? { workspaceId: meta.workspaceId } : {}),
+        sessionId: meta.sessionId,
+        title: `任务${state}`,
+        // 通知正文沿既有通道上限（main 侧截 200 字符）——取尾部（结论所在）；全文在会话链里
+        body: text.slice(-DELIVERY_NOTIFY_BODY_MAX_CHARS),
+      })
+      return 'sent' // 同进程推送：emit 永不 throw（处理器异常只留宿主日志）
+    },
+  }
+  const delivery = createDelivery({
+    store: deliveryStore,
+    adapterFor: (surfaceId) => (surfaceId === DESKTOP_NOTIFY_SURFACE ? desktopNotifyAdapter : null),
+    // 补发动作落链（收口层）：会话在册 = 宿主叙事 delivery；未打开 = 只记登记表 + 宿主日志（不为一条叙事重开句柄）
+    narrate: (n) => {
+      const h = [...handles.values()].find((x) => x.sessionId === n.sessionId)
+      if (!h) {
+        console.error(`[delivery] ${n.deliveryId} → ${n.surfaceId}：${n.outcome}（attempts=${n.attempts}${n.note ? `，${n.note}` : ''}）——会话未打开，只记登记表与宿主日志`)
+        return
+      }
+      try {
+        h.appendNarrative('delivery', { ...n })
+      } catch (err) {
+        console.error('[delivery] 补发叙事落链失败（登记表已记终态）：', err instanceof Error ? err.message : err)
+      }
+    },
+  })
+  /** 对账输入：在册句柄读内存链；未打开的会话从盘上回读（条目带 workspaceId 才定位得到文件） */
+  function deliveryEventsOf(sessionId: string): readonly SessionEventDTO[] | null {
+    const live = [...handles.values()].find((x) => x.sessionId === sessionId)
+    if (live) return live.knownEvents()
+    const withWs = deliveryStore.list().find((e) => e.sessionId === sessionId && e.workspaceId)
+    const workspaceId = withWs?.workspaceId
+    if (!workspaceId) return null
+    try {
+      const file = join(sessionPlanFor(workspaceId, registry.pathOf(workspaceId)).dirFor(sessionId), sessionId + '.jsonl')
+      return existsSync(file) ? (loadSessionLog(file).log.events as unknown as readonly SessionEventDTO[]) : null
+    } catch {
+      return null // 断链 / 读失败 = 本轮跳过（不按「未落链」处理——那是提交结果未知的专门语义）
+    }
+  }
+  function reconcileDeliveriesFor(sessionId: string): void {
+    const pending = deliveryStore.list().filter((e) => e.state === 'pending' && e.sessionId === sessionId)
+    if (pending.length === 0) return
+    void delivery.reconcile(pending, deliveryEventsOf).catch((err) => console.error('[delivery] 对账异常：', err instanceof Error ? err.message : err))
+  }
+  /** 全量对账（UI 连接 / 重连 = DL-2 触发点；渲染层未连接时适配器明确失败，条目留 pending 下轮再试） */
+  function reconcileDeliveriesAll(): void {
+    void delivery.reconcileAll(deliveryEventsOf).catch((err) => console.error('[delivery] 启动对账异常：', err instanceof Error ? err.message : err))
+  }
+  /** VB 批：工作区默认契约 `<workspace>/.car/GOALS.md`（不存在 = null；其他读错误上抛 → 验收门 fail-closed） */
+  function readWorkspaceGoals(root: string): string | null {
+    const file = join(root, '.car', 'GOALS.md')
+    try {
+      return readFileSync(file, 'utf8')
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null
+      throw err
+    }
+  }
+  /**
+   * VB2 批二：第 2 级契约来源——技能随附 GOALS.md（`<workspace>/.car/capabilities/<id>.GOALS.md`，与条目单 JSON 同目录的
+   * 旁文件——零 schema 改动、白盒可编辑；listCapabilities 只认 .json 故不被当成条目）。不存在 = null；id 非法 / 其他读错误上抛。
+   */
+  function readSkillGoals(root: string, id: string): string | null {
+    if (!CAPABILITY_ID_RE.test(id)) throw new Error(`技能 id 非法（${id.slice(0, 32)}）`)
+    const file = join(capabilitiesDirFor(root), id + '.GOALS.md')
+    try {
+      return readFileSync(file, 'utf8')
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null
+      throw err
+    }
+  }
+
   function attachBrowserFor(handle: SessionHandle): void {
     if (!browserStore.get().browserEnabled) return
     handle.attachBrowserTasks(new BrowserTasks({ parentLog: handle.log, userDataDir: opts.userDataDir, cdpPort: BROWSER_CDP_PORT }))
@@ -2043,6 +2196,7 @@ export function createHostService(opts: HostServiceOptions): HostService {
     attachKnowledgeToolFor(workspaceId, handle) // LX-5：知识工具开关开启时挂 knowledge_read（关 = 零变化）
     handle.armFaceTrace() // 0.37.0（清单 F7）：五件套装完——装配期静默，此后工具面的实际变更才落链
     handles.set(key(workspaceId, sessionId), handle)
+    reconcileDeliveriesFor(sessionId) // DL-2：会话打开即对该会话的 pending 交付对账（异步，不阻塞打开）
     return handle
   }
 
@@ -2085,6 +2239,7 @@ export function createHostService(opts: HostServiceOptions): HostService {
         let failureRow: DoctorRow | null = null
         let settlementRowResult: DoctorRow | null = null
         let reconRow: DoctorRow | null = null
+        let gitRow: DoctorRow | null = null
         if (workspaceId) {
           try {
             const root = registry.pathOf(workspaceId)
@@ -2141,6 +2296,13 @@ export function createHostService(opts: HostServiceOptions): HostService {
             const recon = collectChainDiskReconAcross(plan.scanDirs, registry.pathOf(workspaceId))
             reconRow = summarizeChainDiskRecon(recon.rows, recon.sessions, recon.warnings, recon.unavailable)
           } catch { /* 对账面失败不阻塞医生面（无此行容错） */ }
+          // OR-B3（清单 H16 · Q-OR-7）：git 证据面行——只读 status（基线 HEAD，不出 diff：医生面只要计数）；
+          // 非 git 工作区零 git 调用不出行（空态零漂移）；git 失败 = 红行带 git 原话（fail-visible，禁静默空面）
+          try {
+            gitRow = summarizeGitEvidence(await collectGitEvidence(registry.pathOf(workspaceId), { includeDiff: false }))
+          } catch (err) {
+            gitRow = { label: 'git 证据面', ok: false, detail: `git 证据面异常：${err instanceof Error ? err.message : String(err)}` }
+          }
         }
         const rows = [
           ...(configError
@@ -2175,6 +2337,7 @@ export function createHostService(opts: HostServiceOptions): HostService {
           ...(failureRow ? [failureRow] : []),
           ...(settlementRowResult ? [settlementRowResult] : []),
           ...(reconRow ? [reconRow] : []),
+          ...(gitRow ? [gitRow] : []),
           // 0.24.0（ZS-2）：排队消息撤回在位性——钉旧内核（< 1.27.6）= 红行如实陈述（禁静默可用）
           retractDoctorRow(),
           // 0.26.0 CR-5b/c：回合内压缩在位性——钉旧内核（< 1.29）= 红行如实陈述（步前检查不生效、超窗仍以 error 收口）
@@ -2209,6 +2372,16 @@ export function createHostService(opts: HostServiceOptions): HostService {
       case IpcChannel.HostProbe: {
         const probe = probeSeam()
         return probe satisfies HostProbeResult
+      }
+      // OR-A1：宿主优雅收口（main 退出路径独占——在途回合 abort → 有界等待 turnEnd 落盘 → 级联 close）
+      case IpcChannel.HostShutdown: {
+        const timeoutMs = typeof p.timeoutMs === 'number' && p.timeoutMs > 0 ? p.timeoutMs : SHUTDOWN_DRAIN_TIMEOUT_MS
+        return drainForShutdown({
+          handles: () => [...handles.values()],
+          now: () => Date.now(),
+          sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+          timeoutMs,
+        })
       }
       // B-2 §4.7 revoke：浏览器网络授权记录清除（consent 存储单写者 = 宿主——控制面留痕）
       case IpcChannel.BrowserRevokeGrants: {
@@ -2271,6 +2444,33 @@ export function createHostService(opts: HostServiceOptions): HostService {
         const workspaceId = requireString(p.workspaceId, 'workspaceId')
         const query = typeof p.query === 'string' ? p.query : ''
         return { entries: listWorkspaceEntries(registry.pathOf(workspaceId), query) }
+      }
+      // CW-1（清单 H2/H4 = Q-CW1/4）：文件停靠页单层懒加载列举（独立新通道；列举不入链——用户文件系统视图非模型读取）
+      case IpcChannel.WorkspaceFsList: {
+        const workspaceId = requireString(p.workspaceId, 'workspaceId')
+        const dirPath = typeof p.dirPath === 'string' ? p.dirPath : ''
+        const cursor = typeof p.cursor === 'string' ? p.cursor : undefined
+        const limit = typeof p.limit === 'number' ? p.limit : undefined
+        return listDirLevel(registry.pathOf(workspaceId), dirPath, { cursor, limit })
+      }
+      // CW-1（清单 H5 = Q-CW3）：路径子串（缺省）/ 有限内容搜索（contentSearch 显式开关；判定门 = fs_read 同口径 hardReject）
+      case IpcChannel.WorkspaceSearchFiles: {
+        const workspaceId = requireString(p.workspaceId, 'workspaceId')
+        const query = typeof p.query === 'string' ? p.query : ''
+        const root = registry.pathOf(workspaceId)
+        const limit = typeof p.limit === 'number' ? p.limit : undefined
+        if (p.contentSearch === true) {
+          return searchWorkspaceContent(root, query, {
+            hardReject: (rel) => fileSecurity.hardReject('read', rel, root) ?? null,
+            now: () => Date.now(),
+          })
+        }
+        return searchWorkspacePaths(root, query, limit)
+      }
+      // OR-B3（清单 H16）：git 证据面——只读 status / diff（基线 HEAD），读时纯计算不落链；非 git 工作区 = not-git
+      case IpcChannel.WorkspaceGitEvidence: {
+        const workspaceId = requireString(p.workspaceId, 'workspaceId')
+        return collectGitEvidence(registry.pathOf(workspaceId), { includeDiff: true })
       }
       case IpcChannel.SessionOpen: {
         const workspaceId = requireString(p.workspaceId, 'workspaceId')
@@ -2446,6 +2646,10 @@ export function createHostService(opts: HostServiceOptions): HostService {
           // 0.24.0（ZS-1）：「入队并继续」——队列暂停态下发送时解除暂停并按落链序续跑（缺省 = 保持暂停）
           resumeQueue: p.resumeQueue === true,
         })
+        // DL-1 登记入口：开关开启（缺省关）= 每次提交为本 Run 显式登记一条桌面通知交付；关 = 无登记零漂移
+        if (deliverySettings.get().desktopNotify) {
+          delivery.register({ surfaceId: DESKTOP_NOTIFY_SURFACE, chatKey: sessionId, sessionId, workspaceId, runId: sent.turnId })
+        }
         return { ...sent, runtime: runtimeSnapshotOf(handle) }
       }
       case IpcChannel.TurnAbort: {
@@ -2464,7 +2668,10 @@ export function createHostService(opts: HostServiceOptions): HostService {
         const turnId = requireString(p.turnId, 'turnId')
         // reason 可选（≤500 字符 trim——审计面附注；非串 / 空串 = 不带）
         const rawReason = typeof p.reason === 'string' ? p.reason.trim().slice(0, 500) : ''
-        return { ok: true, retracted: true, seq: handle.retractQueuedTurn(turnId, rawReason || undefined).seq }
+        const seq = handle.retractQueuedTurn(turnId, rawReason || undefined).seq
+        // DL-4：/stop（输入已撤回、从未执行）→ 该 Run 的交付条目失效，不再补发
+        delivery.expireWhere((e) => e.runId === turnId, '/stop：输入已撤回（从未执行）')
+        return { ok: true, retracted: true, seq }
       }
       case IpcChannel.AuthzRespond: {
         const requestId = requireString(p.requestId, 'requestId')
@@ -2549,6 +2756,9 @@ export function createHostService(opts: HostServiceOptions): HostService {
           alive.close()
           handles.delete(key(workspaceId, sessionId))
         }
+        // DL-4：会话解绑 = 该会话的交付条目失效；VB：会话级显式契约随会话清除
+        delivery.expireWhere((e) => e.sessionId === sessionId, '会话已删除')
+        acceptanceSpecs.set(sessionId, null)
         // 索引面标 deleted（列表过滤）；JSONL 文件保留不销毁（审计红线：日志不可变）
         // T-K2-4：删除级联——子链留痕保留（文件不动）+ 索引随父标记 deleted（Q-K2-3 子链计入配额同面）
         const idx = readSessionIndex(root)
@@ -2772,27 +2982,59 @@ export function createHostService(opts: HostServiceOptions): HostService {
           requireString(p.pageSha256, 'pageSha256'),
         )
       // ── T-24（D2-S1 / PRD §2）：能力库条目面（CRUD 落链承载 = 活跃会话——memory CRUD 同款链同源） ──
+      // FR-1（2027-01-02，清单 H20 = A）：链即版本库兑现——变更叙事携带全文快照（write.after / edit.before+after /
+      // delete.before），capability:rollback = 撤销当前会话链上最近一次变更（LX-3 同判据：盘面须等于链上 after）；
+      // 对象 payload 不进模型投影，注入文本逐字节不变。判定纯函数 capabilityHistory.ts。
       case IpcChannel.CapabilityList:
         return listCapabilities(registry.pathOf(requireString(p.workspaceId, 'workspaceId')))
       case IpcChannel.CapabilityWrite: {
         const handle = requireAliveHandle(requireString(p.workspaceId, 'workspaceId'), requireString(p.sessionId, 'sessionId'))
         const entry = writeCapability(handle.workspaceRoot, p['entry'])
-        handle.appendNarrative('capability/write', { id: entry.id, kind: entry.kind, name: entry.name })
+        handle.appendNarrative('capability/write', { id: entry.id, kind: entry.kind, name: entry.name, after: entry })
         return entry satisfies CapabilityEntry
       }
       case IpcChannel.CapabilityEdit: {
         const handle = requireAliveHandle(requireString(p.workspaceId, 'workspaceId'), requireString(p.sessionId, 'sessionId'))
         const id = requireString(p.id, 'id')
+        const before = loadCapability(handle.workspaceRoot, id) // FR-1：变更前快照（损坏条目 = null → 该次编辑不可回滚）
         const entry = editCapability(handle.workspaceRoot, id, p['patch'])
-        handle.appendNarrative('capability/edit', { id, name: entry.name, status: entry.status })
+        handle.appendNarrative('capability/edit', { id, name: entry.name, status: entry.status, before, after: entry })
         return entry satisfies CapabilityEntry
       }
       case IpcChannel.CapabilityDelete: {
         const handle = requireAliveHandle(requireString(p.workspaceId, 'workspaceId'), requireString(p.sessionId, 'sessionId'))
         const id = requireString(p.id, 'id')
+        const before = loadCapability(handle.workspaceRoot, id) // FR-1：被删条目全文（同 memory/delete 携带被删正文先例）
         deleteCapability(handle.workspaceRoot, id)
-        handle.appendNarrative('capability/delete', { id })
+        handle.appendNarrative('capability/delete', { id, before })
         return { ok: true }
+      }
+      case IpcChannel.CapabilityRollback: {
+        const handle = requireAliveHandle(requireString(p.workspaceId, 'workspaceId'), requireString(p.sessionId, 'sessionId'))
+        const id = requireString(p.id, 'id')
+        const disk = loadCapability(handle.workspaceRoot, id)
+        const plan = planCapabilityRollback(handle.log.events as unknown as readonly SessionEventDTO[], id, disk, typeof p['toSeq'] === 'number' ? { toSeq: p['toSeq'] as number } : {})
+        if (!plan.ok) throw new Error(`CAR-E-DESKTOP: capability:rollback——${plan.error}`)
+        // LX-3 同序：先上链留底（补偿叙事）→ 再落盘；链写失败即中止，盘面不动。after = null = 回退到删除态
+        handle.appendNarrative(CAPABILITY_ROLLBACK_TYPE, { id, op: 'rollback', fromSeq: plan.fromSeq, before: plan.before, after: plan.after })
+        if (plan.after) {
+          const restored = restoreCapability(handle.workspaceRoot, plan.after)
+          return { id, fromSeq: plan.fromSeq, entry: restored } satisfies CapabilityRollbackResultDTO
+        }
+        deleteCapability(handle.workspaceRoot, id)
+        return { id, fromSeq: plan.fromSeq, entry: null } satisfies CapabilityRollbackResultDTO
+      }
+      // FR-1b（2027-01-02 用户令「FR-1 渲染层回滚按钮」）：版本读模型——只读，零写盘零落链零模型调用。
+      // 含已删除条目（capability:list 读盘面看不到它们）→ 渲染层 undelete 入口的数据源；
+      // canRollback / blockedReason 与 capability:rollback 同源（planCapabilityRollback 单一事实源）。
+      case IpcChannel.CapabilityHistory: {
+        const wid = requireString(p.workspaceId, 'workspaceId')
+        const chain = chainEventsOf(wid, requireString(p.sessionId, 'sessionId'))
+        const root = registry.pathOf(wid)
+        return {
+          writable: chain.writable,
+          entries: capabilityHistoryOf(chain.events, (id) => loadCapability(root, id)),
+        } satisfies CapabilityHistoryDTO
       }
       case IpcChannel.CapabilityRefAdd: {
         const handle = requireAliveHandle(requireString(p.workspaceId, 'workspaceId'), requireString(p.sessionId, 'sessionId'))
@@ -2859,7 +3101,7 @@ export function createHostService(opts: HostServiceOptions): HostService {
             let id = cand.id
             for (let n = 2; loadCapability(handle.workspaceRoot, id) !== null; n++) id = `${cand.id}-${n}`
             const entry = writeCapability(handle.workspaceRoot, { ...cand, id })
-            handle.appendNarrative('capability/write', { id: entry.id, kind: entry.kind, name: entry.name, imported: true, source: file })
+            handle.appendNarrative('capability/write', { id: entry.id, kind: entry.kind, name: entry.name, imported: true, source: file, after: entry })
             return { file, ok: true, id: entry.id, name: entry.name, chars: entry.spec.length }
           } catch (err) {
             return { file, ok: false, error: err instanceof Error ? err.message : String(err) }
@@ -2985,6 +3227,20 @@ export function createHostService(opts: HostServiceOptions): HostService {
         if (patch['wrapup'] !== undefined && typeof patch['wrapup'] !== 'boolean') {
           throw new Error(`CAR-E-DESKTOP: 收尾轮开关必须是布尔（收到 ${typeof patch['wrapup']}）`)
         }
+        // VB 批：验收子设置——enabled 须布尔；retriesMax / holdMaxMs 须正整数且不超硬顶（不 fail-open：字符串 "false" 不回缺省）
+        const acc = (patch['acceptance'] ?? {}) as Record<string, unknown>
+        if (acc['enabled'] !== undefined && typeof acc['enabled'] !== 'boolean') {
+          throw new Error(`CAR-E-DESKTOP: 验收开关必须是布尔（收到 ${typeof acc['enabled']}）`)
+        }
+        for (const k of ['retriesMax', 'holdMaxMs']) {
+          const v = acc[k]
+          if (v !== undefined && !(typeof v === 'number' && Number.isInteger(v) && v > 0)) {
+            throw new Error(`CAR-E-DESKTOP: 验收设置 ${k} 必须是正整数（收到 ${String(v)}）`)
+          }
+        }
+        if (typeof acc['retriesMax'] === 'number' && acc['retriesMax'] > ACCEPTANCE_RETRIES_HARD_CAP) {
+          throw new Error(`CAR-E-DESKTOP: 验收重试上限不得超过 ${ACCEPTANCE_RETRIES_HARD_CAP}（收到 ${String(acc['retriesMax'])}）`)
+        }
         const budget = (patch['budget'] ?? {}) as Record<string, unknown>
         const nums: Record<string, unknown> = { ...budget, stallCheckpoints: patch['stallCheckpoints'], denyBudget: patch['denyBudget'], maxRetries: patch['maxRetries'] }
         for (const [k, v] of Object.entries(nums)) {
@@ -2993,6 +3249,71 @@ export function createHostService(opts: HostServiceOptions): HostService {
           }
         }
         return continuationStore.set(patch as Parameters<typeof continuationStore.set>[0])
+      }
+      // —— VB 批：会话级显式验收契约 + 人工三键 ——
+      case IpcChannel.AcceptanceSpecGet:
+        return { spec: acceptanceSpecs.get(requireString(p.sessionId, 'sessionId')) }
+      case IpcChannel.AcceptanceSpecSet: {
+        const sessionId = requireString(p.sessionId, 'sessionId')
+        if (p.spec !== null && typeof p.spec !== 'string') throw new Error('CAR-E-DESKTOP: acceptance:spec-set 的 spec 须为字符串或 null')
+        const spec = p.spec as string | null
+        // 坏形态 fail-visible：不存一份无法验收的契约（受限 YAML 头解析同验收门）
+        if (spec !== null && spec.trim()) {
+          const parsed = parseAcceptanceSpec(spec)
+          if (!parsed.ok) throw new Error(`CAR-E-DESKTOP: 验收契约无法解析：${parsed.error}`)
+        }
+        return { spec: acceptanceSpecs.set(sessionId, spec) }
+      }
+      case IpcChannel.AcceptanceRetry: {
+        const handle = requireAliveHandle(requireString(p.workspaceId, 'workspaceId'), requireString(p.sessionId, 'sessionId'))
+        return { ok: true, ...handle.acceptanceRetry(requireString(p.runId, 'runId')) }
+      }
+      case IpcChannel.AcceptanceOverride: {
+        const handle = requireAliveHandle(requireString(p.workspaceId, 'workspaceId'), requireString(p.sessionId, 'sessionId'))
+        const reason = typeof p.reason === 'string' ? p.reason.trim().slice(0, 500) : undefined
+        return { ok: true, ...handle.acceptanceOverride(requireString(p.runId, 'runId'), reason || undefined) }
+      }
+      // —— VB2 批二：工作区级独立验收开关（文件类契约来源的闸门；会话显式契约不受约束） ——
+      case IpcChannel.AcceptanceWsGet:
+        return { enabled: workspaceAcceptance.isEnabled(requireString(p.workspaceId, 'workspaceId')) }
+      case IpcChannel.AcceptanceWsSet: {
+        const workspaceId = requireString(p.workspaceId, 'workspaceId')
+        if (typeof p.enabled !== 'boolean') throw new Error('CAR-E-DESKTOP: acceptance:ws-set 的 enabled 须为 boolean')
+        assertSafeId('工作区', workspaceId)
+        return { enabled: workspaceAcceptance.set(workspaceId, p.enabled) }
+      }
+      // —— DL 批：交付登记（显式）/ 失效 / 查询 + 交付设置 ——
+      case IpcChannel.DeliveryRegister: {
+        const workspaceId = requireString(p.workspaceId, 'workspaceId')
+        const sessionId = requireString(p.sessionId, 'sessionId')
+        const runId = requireString(p.runId, 'runId')
+        const surfaceId = requireString(p.surfaceId, 'surfaceId')
+        const chatKey = requireString(p.chatKey, 'chatKey')
+        if (p.turnId !== undefined && typeof p.turnId !== 'string') throw new Error('CAR-E-DESKTOP: delivery:register 的 turnId 须为字符串')
+        assertSafeId('会话', sessionId)
+        return delivery.register({ workspaceId, sessionId, runId, ...(typeof p.turnId === 'string' && p.turnId ? { turnId: p.turnId } : {}), surfaceId, chatKey })
+      }
+      case IpcChannel.DeliveryExpire: {
+        const note = requireString(p.note, 'note').slice(0, 500)
+        const want = (k: string): string | null => (typeof p[k] === 'string' && p[k] ? (p[k] as string) : null)
+        const surfaceId = want('surfaceId'),
+          chatKey = want('chatKey'),
+          sessionId = want('sessionId'),
+          runId = want('runId')
+        if (!surfaceId && !chatKey && !sessionId && !runId) throw new Error('CAR-E-DESKTOP: delivery:expire 至少给出 surfaceId / chatKey / sessionId / runId 之一')
+        return { expired: delivery.expireWhere((e) => (!surfaceId || e.surfaceId === surfaceId) && (!chatKey || e.chatKey === chatKey) && (!sessionId || e.sessionId === sessionId) && (!runId || e.runId === runId), note) }
+      }
+      case IpcChannel.DeliveryList:
+        return deliveryStore.list()
+      case IpcChannel.DeliverySettingsGet:
+        return deliverySettings.get()
+      case IpcChannel.DeliverySettingsSet: {
+        if (p.patch !== undefined && (typeof p.patch !== 'object' || p.patch === null)) throw new Error('CAR-E-DESKTOP: deliverySettings:set 的 patch 须为对象')
+        const patch = (p.patch ?? {}) as Record<string, unknown>
+        if (patch['desktopNotify'] !== undefined && typeof patch['desktopNotify'] !== 'boolean') {
+          throw new Error(`CAR-E-DESKTOP: 交付层桌面通知开关必须是布尔（收到 ${typeof patch['desktopNotify']}）`)
+        }
+        return deliverySettings.set(patch as { desktopNotify?: boolean })
       }
       case IpcChannel.SessionSetPolicy: {
         const handle = requireAliveHandle(requireString(p.workspaceId, 'workspaceId'), requireString(p.sessionId, 'sessionId'))
@@ -3100,6 +3421,7 @@ export function createHostService(opts: HostServiceOptions): HostService {
     dispatch,
     onPush(handler: (m: PushMessage) => void): void {
       pushHandlers.add(handler)
+      reconcileDeliveriesAll() // DL-2 触发点：UI 连接 / 重连 = 批量对账（启动首连接即启动恢复对账；异步不阻塞首帧）
     },
     dispose(): void {
       // 测试/收口面：MCP stdio 子进程收口（不收口 = 存活流钉住事件环）

@@ -1,0 +1,390 @@
+[
+ {
+  "id": "KW01",
+  "file": "src/shared/workbench-context.ts",
+  "find": "    tally(counts, r.read)\n    tally(counts, r.write)\n    tally(counts, r.delete)",
+  "replace": "    tally(counts, r.read)",
+  "count": 1,
+  "pattern": "CW2-1 |CW2-3 |CW2-4 |CW2-2 ",
+  "specs": [
+   "zb83-knowwork-a.spec.ts"
+  ],
+  "targets": [
+   "CW2-1 ",
+   "CW2-3 ",
+   "CW2-4 "
+  ],
+  "controls": [
+   "CW2-2 "
+  ],
+  "desc": "文件规则只计 read 档（漏 write/delete）"
+ },
+ {
+  "id": "KW02",
+  "file": "src/shared/workbench-context.ts",
+  "find": "available: file !== null && command !== null,",
+  "replace": "available: file !== null || command !== null,",
+  "count": 1,
+  "pattern": "CW2-3 |CW2-1 |CW2-4 ",
+  "specs": [
+   "zb83-knowwork-a.spec.ts"
+  ],
+  "targets": [
+   "CW2-3 "
+  ],
+  "controls": [
+   "CW2-1 ",
+   "CW2-4 "
+  ],
+  "desc": "available 与→或（单面失败仍报可用）"
+ },
+ {
+  "id": "KW03",
+  "file": "src/shared/workbench-context.ts",
+  "find": "  if (!summary.available) return '规则不可用'",
+  "replace": "  if (false) return '规则不可用'",
+  "count": 1,
+  "pattern": "CW2-4 |CW2-1 |CW2-3 ",
+  "specs": [
+   "zb83-knowwork-a.spec.ts"
+  ],
+  "targets": [
+   "CW2-4 "
+  ],
+  "controls": [
+   "CW2-1 ",
+   "CW2-3 "
+  ],
+  "desc": "不可用文案不触发"
+ },
+ {
+  "id": "KW04",
+  "file": "src/shared/workbench-context.ts",
+  "find": "policy === 'default' ? '默认安全'",
+  "replace": "policy === 'default' ? 'X'",
+  "count": 1,
+  "pattern": "CW2-4 |CW2-1 ",
+  "specs": [
+   "zb83-knowwork-a.spec.ts"
+  ],
+  "targets": [
+   "CW2-4 "
+  ],
+  "controls": [
+   "CW2-1 "
+  ],
+  "desc": "档位文案漂移"
+ },
+ {
+  "id": "KW05",
+  "file": "src/host-core/workspace-files.ts",
+  "find": "all.sort((a, b) => (a.kind === b.kind ? a.name.localeCompare(b.name) : a.kind === 'dir' ? -1 : 1))",
+  "replace": "all.sort((a, b) => (a.kind === b.kind ? a.name.localeCompare(b.name) : a.kind === 'dir' ? 1 : -1))",
+  "count": 1,
+  "pattern": "CW1-1 |CW1-3 |CW1-4 ",
+  "specs": [
+   "zb83-knowwork-a.spec.ts"
+  ],
+  "targets": [
+   "CW1-1 "
+  ],
+  "controls": [
+   "CW1-3 ",
+   "CW1-4 "
+  ],
+  "desc": "列举排序文件在前（应目录在前）"
+ },
+ {
+  "id": "KW06",
+  "file": "src/host-core/workspace-files.ts",
+  "find": "d.split('/').includes('..')",
+  "replace": "false",
+  "count": 1,
+  "pattern": "CW1-2 |CW1-1 |CW1-3 ",
+  "specs": [
+   "zb83-knowwork-a.spec.ts"
+  ],
+  "targets": [
+   "CW1-2 "
+  ],
+  "controls": [
+   "CW1-1 ",
+   "CW1-3 "
+  ],
+  "desc": "目录守卫漏 .. 段"
+ },
+ {
+  "id": "KW07",
+  "file": "src/host-core/workspace-files.ts",
+  "find": "      lst = lstatSync(child)",
+  "replace": "      lst = statSync(child)",
+  "count": 1,
+  "pattern": "CW1-1 |CW1-3 ",
+  "specs": [
+   "zb83-knowwork-a.spec.ts"
+  ],
+  "targets": [
+   "CW1-1 "
+  ],
+  "controls": [
+   "CW1-3 "
+  ],
+  "desc": "列举用 stat 跟进链接（junction 被当目录列出——应 lstat 不跟进）"
+ },
+ {
+  "id": "KW08",
+  "file": "src/host-core/workspace-files.ts",
+  "find": "      if (SKIP_DIRS.has(name)) continue\n      all.push({ name, path: rel, kind: 'dir' })",
+  "replace": "      all.push({ name, path: rel, kind: 'dir' })",
+  "count": 1,
+  "pattern": "CW1-1 |CW1-7 |CW1-3 ",
+  "specs": [
+   "zb83-knowwork-a.spec.ts"
+  ],
+  "targets": [
+   "CW1-1 ",
+   "CW1-7 "
+  ],
+  "controls": [
+   "CW1-3 "
+  ],
+  "desc": "列举不跳 .car/node_modules"
+ },
+ {
+  "id": "KW09",
+  "file": "src/host-core/workspace-files.ts",
+  "find": "if (q === '' || rel.toLowerCase().includes(q)) {",
+  "replace": "if (q === '' || rel.includes(q)) {",
+  "count": 1,
+  "pattern": "CW1-4 |CW1-5 ",
+  "specs": [
+   "zb83-knowwork-a.spec.ts"
+  ],
+  "targets": [
+   "CW1-4 "
+  ],
+  "controls": [
+   "CW1-5 "
+  ],
+  "desc": "路径搜索大小写敏感"
+ },
+ {
+  "id": "KW10",
+  "file": "src/host-core/workspace-files.ts",
+  "find": "    if (deps.hardReject(rel)) return undefined // 拒的不读不报（不新开第五扇文件门）",
+  "replace": "    void deps.hardReject(rel)",
+  "count": 1,
+  "pattern": "CW1-5 |CW1-6 |CW1-7 ",
+  "specs": [
+   "zb83-knowwork-a.spec.ts"
+  ],
+  "targets": [
+   "CW1-5 "
+  ],
+  "controls": [
+   "CW1-6 ",
+   "CW1-7 "
+  ],
+  "desc": "内容搜索判定门失效（拒的也读）"
+ },
+ {
+  "id": "KW11",
+  "file": "src/host-core/workspace-files.ts",
+  "find": "    if (buf.includes(0)) return undefined // NUL 字节 = 二进制，跳过",
+  "replace": "    void buf.includes(0)",
+  "count": 1,
+  "pattern": "CW1-6 |CW1-5 ",
+  "specs": [
+   "zb83-knowwork-a.spec.ts"
+  ],
+  "targets": [
+   "CW1-6 "
+  ],
+  "controls": [
+   "CW1-5 "
+  ],
+  "desc": "内容搜索不跳二进制"
+ },
+ {
+  "id": "KW12",
+  "file": "src/host-core/workspace-files.ts",
+  "find": "    if (!st.isFile() || st.size > maxFileBytes) return undefined",
+  "replace": "    if (!st.isFile()) return undefined",
+  "count": 1,
+  "pattern": "CW1-6 |CW1-5 ",
+  "specs": [
+   "zb83-knowwork-a.spec.ts"
+  ],
+  "targets": [
+   "CW1-6 "
+  ],
+  "controls": [
+   "CW1-5 "
+  ],
+  "desc": "内容搜索漏 64KB 上限"
+ },
+ {
+  "id": "KW13",
+  "file": "src/host-core/workspace-files.ts",
+  "find": "      if (rows[i]!.toLowerCase().includes(q)) lines.push(i + 1)",
+  "replace": "      if (rows[i]!.toLowerCase().includes(q)) lines.push(i)",
+  "count": 1,
+  "pattern": "CW1-5 |CW1-7 |CW1-6 ",
+  "specs": [
+   "zb83-knowwork-a.spec.ts"
+  ],
+  "targets": [
+   "CW1-5 ",
+   "CW1-7 "
+  ],
+  "controls": [
+   "CW1-6 "
+  ],
+  "desc": "命中行号 0 起（应 1 起）"
+ },
+ {
+  "id": "KW14",
+  "file": "src/host-core/workspace-files.ts",
+  "find": "export const FS_LIST_MAX_LIMIT = 200",
+  "replace": "export const FS_LIST_MAX_LIMIT = 100",
+  "count": 1,
+  "pattern": "CW1-3 |CW1-1 ",
+  "specs": [
+   "zb83-knowwork-a.spec.ts"
+  ],
+  "targets": [
+   "CW1-3 "
+  ],
+  "controls": [
+   "CW1-1 "
+  ],
+  "desc": "列举 limit 上限漂移"
+ },
+ {
+  "id": "KW15",
+  "file": "src/host-core/workspace-files.ts",
+  "find": "    start = i >= 0 ? i + 1 : 0",
+  "replace": "    start = 0",
+  "count": 1,
+  "pattern": "CW1-3 |CW1-1 ",
+  "specs": [
+   "zb83-knowwork-a.spec.ts"
+  ],
+  "targets": [
+   "CW1-3 "
+  ],
+  "controls": [
+   "CW1-1 "
+  ],
+  "desc": "cursor 分页失效"
+ },
+ {
+  "id": "KW16",
+  "file": "src/renderer/right-dock.ts",
+  "find": "      return { id: DOCK_FILES_ID, kind: 'files' }",
+  "replace": "      return null",
+  "count": 1,
+  "pattern": "CW1-8 |CW1-9 |CW1-10 ",
+  "specs": [
+   "zb83-knowwork-a.spec.ts"
+  ],
+  "targets": [
+   "CW1-8 ",
+   "CW1-9 "
+  ],
+  "controls": [
+   "CW1-10 "
+  ],
+  "desc": "normalizeTab 不认 files kind"
+ },
+ {
+  "id": "KW17",
+  "file": "src/host-core/service.ts",
+  "find": "        if (p.contentSearch === true) {",
+  "replace": "        if (false) {",
+  "count": 1,
+  "pattern": "CW1-7 |CW1-4 ",
+  "specs": [
+   "zb83-knowwork-a.spec.ts"
+  ],
+  "targets": [
+   "CW1-7 "
+  ],
+  "controls": [
+   "CW1-4 "
+  ],
+  "desc": "内容搜索分支不触发"
+ },
+ {
+  "id": "KW18",
+  "file": "src/main/main.ts",
+  "find": "    if (!path.isAbsolute(target)) return { ok: false, error: 'CAR-E-DESKTOP: file:reveal 仅绝对路径' }",
+  "replace": "    void path.isAbsolute(target)",
+  "count": 1,
+  "pattern": "CW1-9 |CW1-10 ",
+  "specs": [
+   "zb83-knowwork-a.spec.ts"
+  ],
+  "targets": [
+   "CW1-9 "
+  ],
+  "controls": [
+   "CW1-10 "
+  ],
+  "desc": "file:reveal 漏绝对路径校验"
+ },
+ {
+  "id": "KW19",
+  "file": "src/main/main.ts",
+  "find": "      shell.showItemInFolder(target)",
+  "replace": "      void shell.openPath(target)",
+  "count": 1,
+  "pattern": "CW1-9 |CW1-10 ",
+  "specs": [
+   "zb83-knowwork-a.spec.ts"
+  ],
+  "targets": [
+   "CW1-9 "
+  ],
+  "controls": [
+   "CW1-10 "
+  ],
+  "desc": "file:reveal 误用 openPath（应 showItemInFolder）"
+ },
+ {
+  "id": "KW20",
+  "file": "src/renderer/WorkbenchContextBar.tsx",
+  "find": "className=\"ctx-pop policy-menu\"",
+  "replace": "className=\"ctx-pop\"",
+  "count": 1,
+  "pattern": "CW2-5 |CW2-4 ",
+  "specs": [
+   "zb83-knowwork-a.spec.ts"
+  ],
+  "targets": [
+   "CW2-5 "
+  ],
+  "controls": [
+   "CW2-4 "
+  ],
+  "desc": "上下文条策略菜单丢 .policy-menu 类（/policy 与 e2e 选择器）"
+ },
+ {
+  "id": "KW21",
+  "file": "src/renderer/App.tsx",
+  "find": "data-testid=\"files-toggle\"",
+  "replace": "data-testid=\"files-toggle-x\"",
+  "count": 1,
+  "pattern": "CW1-9 |CW1-10 ",
+  "specs": [
+   "zb83-knowwork-a.spec.ts"
+  ],
+  "targets": [
+   "CW1-9 "
+  ],
+  "controls": [
+   "CW1-10 "
+  ],
+  "desc": "文件入口按钮 testid 漂移"
+ }
+]

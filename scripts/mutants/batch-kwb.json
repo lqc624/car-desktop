@@ -1,0 +1,272 @@
+[
+ {
+  "id": "KB01",
+  "file": "src/renderer/workbench-nav.ts",
+  "find": "workbench: parsed['workbench'] === true,",
+  "replace": "workbench: parsed['workbench'] !== false,",
+  "count": 1,
+  "pattern": "CW5-1 |CW5-2 ",
+  "specs": [
+   "zb84-knowwork-b.spec.ts"
+  ],
+  "targets": [
+   "CW5-1 "
+  ],
+  "controls": [
+   "CW5-2 "
+  ],
+  "desc": "折叠态非布尔不回退展开"
+ },
+ {
+  "id": "KB02",
+  "file": "src/renderer/workbench-nav.ts",
+  "find": "return { ...state, [group]: !state[group] }",
+  "replace": "return { ...state, [group]: state[group] }",
+  "count": 1,
+  "pattern": "CW5-2 |CW5-1 ",
+  "specs": [
+   "zb84-knowwork-b.spec.ts"
+  ],
+  "targets": [
+   "CW5-2 "
+  ],
+  "controls": [
+   "CW5-1 "
+  ],
+  "desc": "toggleNavGroup 不切换"
+ },
+ {
+  "id": "KB03",
+  "file": "src/renderer/workbench-nav.ts",
+  "find": "workbench: '工作台',",
+  "replace": "workbench: 'X',",
+  "count": 1,
+  "pattern": "CW5-2 |CW5-1 ",
+  "specs": [
+   "zb84-knowwork-b.spec.ts"
+  ],
+  "targets": [
+   "CW5-2 "
+  ],
+  "controls": [
+   "CW5-1 "
+  ],
+  "desc": "工作台组标签漂移"
+ },
+ {
+  "id": "KB04",
+  "file": "src/renderer/workbench-nav.ts",
+  "find": "JSON.stringify({ workbench: state.workbench === true, manage: state.manage === true })",
+  "replace": "JSON.stringify({ workbench: true, manage: state.manage === true })",
+  "count": 1,
+  "pattern": "CW5-2 |CW5-1 ",
+  "specs": [
+   "zb84-knowwork-b.spec.ts"
+  ],
+  "targets": [
+   "CW5-2 "
+  ],
+  "controls": [
+   "CW5-1 "
+  ],
+  "desc": "write 折叠态 workbench 恒 true"
+ },
+ {
+  "id": "KB05",
+  "file": "src/renderer/App.tsx",
+  "find": "data-testid=\"nav-group-workbench\"",
+  "replace": "data-testid=\"nav-group-workbench-x\"",
+  "count": 1,
+  "pattern": "CW5-3 |CW4-1 ",
+  "specs": [
+   "zb84-knowwork-b.spec.ts"
+  ],
+  "targets": [
+   "CW5-3 "
+  ],
+  "controls": [
+   "CW4-1 "
+  ],
+  "desc": "工作台组头 testid 漂移"
+ },
+ {
+  "id": "KB06",
+  "file": "src/renderer/App.tsx",
+  "find": "{!navGroupCollapsed.workbench && (<>",
+  "replace": "{false && (<>",
+  "count": 1,
+  "pattern": "CW5-3 |CW4-1 ",
+  "specs": [
+   "zb84-knowwork-b.spec.ts"
+  ],
+  "targets": [
+   "CW5-3 "
+  ],
+  "controls": [
+   "CW4-1 "
+  ],
+  "desc": "工作台组永不展开"
+ },
+ {
+  "id": "KB07",
+  "file": "src/renderer/App.tsx",
+  "find": "const locateInFilePanel = (rawPath: string): void =>",
+  "replace": "const locateInFilePanelX = (rawPath: string): void =>",
+  "count": 1,
+  "pattern": "CW4-1 |CW3-1 ",
+  "specs": [
+   "zb84-knowwork-b.spec.ts"
+  ],
+  "targets": [
+   "CW4-1 "
+  ],
+  "controls": [
+   "CW3-1 "
+  ],
+  "desc": "定位函数改名（接线断）"
+ },
+ {
+  "id": "KB08",
+  "file": "src/renderer/WorkspaceFilePanel.tsx",
+  "find": "flashPath === entry.path ? ' flash' : ''",
+  "replace": "''",
+  "count": 1,
+  "pattern": "CW4-1 |CW3-1 ",
+  "specs": [
+   "zb84-knowwork-b.spec.ts"
+  ],
+  "targets": [
+   "CW4-1 "
+  ],
+  "controls": [
+   "CW3-1 "
+  ],
+  "desc": "面板定位行不闪烁"
+ },
+ {
+  "id": "KB09",
+  "file": "src/renderer/ProducedPane.tsx",
+  "find": "data-testid=\"produced-locate\"",
+  "replace": "data-testid=\"produced-locate-x\"",
+  "count": 1,
+  "pattern": "CW4-1 |CW3-1 ",
+  "specs": [
+   "zb84-knowwork-b.spec.ts"
+  ],
+  "targets": [
+   "CW4-1 "
+  ],
+  "controls": [
+   "CW3-1 "
+  ],
+  "desc": "产出定位按钮 testid 漂移"
+ },
+ {
+  "id": "KB10",
+  "file": "src/renderer/ChangesList.tsx",
+  "find": "data-testid=\"change-locate\"",
+  "replace": "data-testid=\"change-locate-x\"",
+  "count": 1,
+  "pattern": "CW4-1 |CW3-1 ",
+  "specs": [
+   "zb84-knowwork-b.spec.ts"
+  ],
+  "targets": [
+   "CW4-1 "
+  ],
+  "controls": [
+   "CW3-1 "
+  ],
+  "desc": "变更定位按钮 testid 漂移"
+ },
+ {
+  "id": "KB11",
+  "file": "src/renderer/EmptySessionHero.tsx",
+  "find": "data-testid=\"workbench-home\"",
+  "replace": "data-testid=\"workbench-home-x\"",
+  "count": 1,
+  "pattern": "CW3-1 |CW4-1 ",
+  "specs": [
+   "zb84-knowwork-b.spec.ts"
+  ],
+  "targets": [
+   "CW3-1 "
+  ],
+  "controls": [
+   "CW4-1 "
+  ],
+  "desc": "首页三卡容器 testid 漂移"
+ },
+ {
+  "id": "KB12",
+  "file": "src/renderer/EmptySessionHero.tsx",
+  "find": "onClick={() => onStartWithFile?.(ws, f.path)}",
+  "replace": "onClick={() => {}}",
+  "count": 1,
+  "pattern": "CW3-1 |CW4-1 ",
+  "specs": [
+   "zb84-knowwork-b.spec.ts"
+  ],
+  "targets": [
+   "CW3-1 "
+  ],
+  "controls": [
+   "CW4-1 "
+  ],
+  "desc": "「用此文件开始」不触发"
+ },
+ {
+  "id": "KB13",
+  "file": "src/renderer/EmptySessionHero.tsx",
+  "find": "disabled={f.kind === 'dir'}",
+  "replace": "disabled={false}",
+  "count": 1,
+  "pattern": "CW3-1 |CW4-1 ",
+  "specs": [
+   "zb84-knowwork-b.spec.ts"
+  ],
+  "targets": [
+   "CW3-1 "
+  ],
+  "controls": [
+   "CW4-1 "
+  ],
+  "desc": "目录也可「用此文件开始」（应禁）"
+ },
+ {
+  "id": "KB14",
+  "file": "src/renderer/App.tsx",
+  "find": "const startWithFile = async (ws: WorkspaceInfo, relPath: string): Promise<void> =>",
+  "replace": "const startWithFileX = async (ws: WorkspaceInfo, relPath: string): Promise<void> =>",
+  "count": 1,
+  "pattern": "CW3-1 |CW4-1 ",
+  "specs": [
+   "zb84-knowwork-b.spec.ts"
+  ],
+  "targets": [
+   "CW3-1 "
+  ],
+  "controls": [
+   "CW4-1 "
+  ],
+  "desc": "显式建会话+预览函数改名"
+ },
+ {
+  "id": "KB15",
+  "file": "src/renderer/App.tsx",
+  "find": "const pendingCountOf = (wsId: string): number =>",
+  "replace": "const pendingCountOfX = (wsId: string): number =>",
+  "count": 1,
+  "pattern": "CW3-1 |CW4-1 ",
+  "specs": [
+   "zb84-knowwork-b.spec.ts"
+  ],
+  "targets": [
+   "CW3-1 "
+  ],
+  "controls": [
+   "CW4-1 "
+  ],
+  "desc": "待你处理聚合函数改名"
+ }
+]

@@ -19,12 +19,15 @@ export const DOCK_CHANGES_ID = 'changes'
 export const DOCK_LINEAGE_ID = 'lineage'
 // 0.34.0 P1-9：Plan 模式计划审阅（右栏 dock tab）
 export const DOCK_PLAN_ID = 'plan'
+// CW-1（清单 H2 = Q-CW1）：工作区文件停靠页（右栏 dock tab；不默认打开，按会话持久）
+export const DOCK_FILES_ID = 'files'
 
 export type DockTab =
   | { id: typeof DOCK_PRODUCED_ID; kind: 'produced' }
   | { id: typeof DOCK_CHANGES_ID; kind: 'changes' }
   | { id: typeof DOCK_LINEAGE_ID; kind: 'lineage' }
   | { id: typeof DOCK_PLAN_ID; kind: 'plan' }
+  | { id: typeof DOCK_FILES_ID; kind: 'files' }
   | {
       id: string
       kind: 'file'
@@ -62,6 +65,9 @@ export function lineageTab(): DockTab {
 export function planTab(): DockTab {
   return { id: DOCK_PLAN_ID, kind: 'plan' }
 }
+export function filesTab(): DockTab {
+  return { id: DOCK_FILES_ID, kind: 'files' }
+}
 export function fileTab(params: { path: string; source: 'produced' | 'attach'; changeSeq?: number; openDiffTab?: boolean }): DockTab {
   return {
     id: `file:${params.path}`,
@@ -90,6 +96,8 @@ export function dockTabTitle(tab: DockTab): string {
       return dockKindLabel('lineage', '谱系')
     case 'plan':
       return dockKindLabel('plan', '计划')
+    case 'files':
+      return dockKindLabel('files', '文件')
     case 'file': {
       const name = baseName(tab.path)
       return tab.openDiffTab ? `${name} · 变更` : name
@@ -189,6 +197,8 @@ function normalizeTab(raw: unknown): DockTab | null {
       return { id: DOCK_LINEAGE_ID, kind: 'lineage' }
     case 'plan':
       return { id: DOCK_PLAN_ID, kind: 'plan' }
+    case 'files':
+      return { id: DOCK_FILES_ID, kind: 'files' }
     case 'file': {
       const path = r['path']
       if (typeof path !== 'string' || path === '') return null

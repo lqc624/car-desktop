@@ -167,8 +167,8 @@
   {
     "id": "M13 拒绝熔断边界 >= → >",
     "file": "src/host-core/continuation-run.ts",
-    "find": "settings.denyBudget > 0 && run.denies >= settings.denyBudget",
-    "replace": "settings.denyBudget > 0 && run.denies > settings.denyBudget",
+    "find": "settings.denyBudget > 0 && run.denies >= settings.denyBudget) return stop('deny-budget', reason)",
+    "replace": "settings.denyBudget > 0 && run.denies > settings.denyBudget) return stop('deny-budget', reason)",
     "count": 1,
     "specs": [
       "zb34-continuation-run.spec.ts"
@@ -476,8 +476,8 @@
   {
     "id": "M33 续轮裁决不执行",
     "file": "src/host-core/session-handle.ts",
-    "find": "        if (verdict?.kind === 'continue') {\r\n          this.scheduleRound(verdict)",
-    "replace": "        if (verdict?.kind === 'continue' && false) {\r\n          this.scheduleRound(verdict)",
+    "find": "        this.guardContinuation(close, verdict)\r\n",
+    "replace": "",
     "count": 1,
     "specs": [
       "zb34-continuation-run.spec.ts"
@@ -486,13 +486,13 @@
     "targets": [
       "zb34-12"
     ],
-    "desc": "continue → 排入下一轮"
+    "desc": "continue → 排入下一轮（2027-01-02 重锚：VB 批把 continue 分支改走 guardContinuation → proceed → scheduleRound，锚点从旧 if 头移到守卫调用点；删调用 = 续轮裁决不执行，语义不变）"
   },
   {
     "id": "M34 止损裁决不落叙事",
     "file": "src/host-core/session-handle.ts",
-    "find": "        } else if (verdict?.kind === 'stop') {\r\n          if (verdict.wrapup && pendingBefore === 0 && !this.queuePaused) {",
-    "replace": "        } else if (verdict?.kind === 'stop' && false) {\r\n          if (verdict.wrapup && pendingBefore === 0 && !this.queuePaused) {",
+    "find": "    } else if (verdict?.kind === 'stop') {\r\n      if (verdict.wrapup && pendingBefore === 0 && !this.queuePaused) {",
+    "replace": "    } else if (verdict?.kind === 'stop' && false) {\r\n      if (verdict.wrapup && pendingBefore === 0 && !this.queuePaused) {",
     "count": 1,
     "specs": [
       "zb34-continuation-run.spec.ts"
@@ -503,7 +503,7 @@
       "zb34-13",
       "zb34-14"
     ],
-    "desc": "stop → stopped 叙事"
+    "desc": "stop → stopped 叙事（2027-01-02 重锚：裁决三分支搬进 applyCheckpoint，缩进 8/10 → 4/6，语义不变）"
   },
   {
     "id": "M35 裁决续轮后仍因 error 暂停队列（回退修复）",

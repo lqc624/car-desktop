@@ -12,7 +12,7 @@
  * S2：请求/响应（ipcMain.handle ↔ reqId 映射）+ 推送转发（宿主 push → 全部窗口
  * webContents.send，主题白名单 = IpcPushTopic）。
  */
-import { app, BrowserWindow, dialog, ipcMain, Notification, shell, session, utilityProcess } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, Notification, shell, session, Tray, utilityProcess } from 'electron'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { randomUUID } from 'node:crypto'
@@ -22,9 +22,11 @@ import { activateEndpoint, clearEndpoint, listEndpoints, loadEndpointMeta, remov
 import { checkForUpdates, downloadUpdate, initUpdater, installUpdate, openReleases } from './updater.ts'
 import { IpcChannel, IpcPushTopic, type HostStatusPush, type IpcChannelName, type NavigateSessionPush, type NotifyShowRequest, type ViewerStateDTO, type WorkspaceInfo, type CapabilityImportPickResult } from '../shared/ipc-contract.ts'
 import { createHostSupervisor, type HostProcessLike } from './host-supervisor.ts'
-import { isOpenableInBrowser, isExecutableOpenBlocked } from '../shared/file-preview.ts'
+import { isOpenableInBrowser, isExecutableOpenBlocked, isDangerousPathShape } from '../shared/file-preview.ts'
 import { fetchReleases } from './deployInfo.ts'
 import { createBrowserStore } from '../host-core/browserStore.ts'
+import { createKeepAliveStore } from '../host-core/keepAliveStore.ts'
+import { aggregateRunInFlight, createKeepAliveController, type KeepAliveController, type TrayIcon } from './keepAlive.ts'
 import { createSessionStorageStore } from '../host-core/sessionStorageStore.ts'
 import { BROWSER_CDP_PORT } from '../host-core/browserTasks.ts'
 import { clearEvidence, readShotIndex } from '../host-core/evidence.ts'
@@ -55,6 +57,12 @@ if (process.env.CAR_USER_DATA_OVERRIDE) {
 // ── C3-B1：受控浏览器（提案模块 A——缺省关 D-V10-2；main 进程窗口面） ─────────────
 const browserStore = createBrowserStore(app.getPath('userData'))
 const browserEnabledAtBoot = browserStore.get().browserEnabled
+// ── OR-A1：关窗保活（清单 H10 = Q-OR-1 立项最小；缺省关 = 空态零漂移；main 进程生命周期面） ──
+const keepAliveStore = createKeepAliveStore(app.getPath('userData'))
+// 会话运行时 phase 跟踪（SessionRuntime 推送喂入）→ 托盘 running/idle 图标判据（aggregateRunInFlight）
+const sessionPhases = new Map<string, string>()
+let tray: Tray | null = null
+let keepAlive: KeepAliveController | null = null
 // CDP 端口 = 启动期开关（Chromium 缺省仅绑 loopback；设置切换后须重启宿主生效——Get 面 restartRequired 标注）。
 // M-5（安全复核 2026-11-29 P2）：**随机端口**（'0' + 启动后读 userData/DevToolsActivePort 得真值——
 // 固定 9333 = 本机任意进程可扫面）；CAR_CDP_PORT env = 终验/取证配方固定端口兼容缝（缺省随机）。
@@ -276,10 +284,21 @@ const supervisor = createHostSupervisor({
       ensureControlledBrowserWindow()
       return
     }
+    // OR-A1：会话运行时 phase 喂入托盘图标判据（保活态 running/idle；关闭态无托盘 = no-op）
+    if (topic === IpcPushTopic.SessionRuntime) {
+      const rt = payload as { sessionId?: string; phase?: string } | null
+      if (rt && typeof rt.sessionId === 'string' && typeof rt.phase === 'string') {
+        sessionPhases.set(rt.sessionId, rt.phase)
+        keepAlive?.refreshTray()
+      }
+    }
     broadcastToMainWindows(topic, payload)
   },
   onStatus: (p) => {
     hostStatusLog.push(p)
+    // OR-A1：新代次拉起 = 清旧会话 phase（旧代次快照不再代表当前宿主）；托盘图标随宿主状态刷新
+    if (p.status === 'starting') sessionPhases.clear()
+    keepAlive?.refreshTray()
     broadcastToMainWindows(IpcPushTopic.HostStatus, p)
   },
   timeoutMsFor: (channel) => HOST_TIMEOUT_OVERRIDES[channel as IpcChannelName] ?? HOST_TIMEOUT_MS,
@@ -288,6 +307,73 @@ const supervisor = createHostSupervisor({
 function callHost<T>(channel: string, payload?: unknown): Promise<T> {
   return supervisor.call<T>(channel, payload)
 }
+
+// ── OR-A1：托盘图标 + 生命周期控制器接线（纯逻辑在 keepAlive.ts；此处只做 Electron 接线） ──
+/** 16×16 圆点托盘图标（BGRA 位图生成——无外部资产依赖）：running = 绿点 / idle = 灰点 */
+function trayIconImage(state: TrayIcon): Electron.NativeImage {
+  const size = 16
+  const buf = Buffer.alloc(size * size * 4)
+  const [b, g, r] = state === 'running' ? [80, 170, 60] : [130, 130, 130]
+  const cx = (size - 1) / 2
+  const cy = (size - 1) / 2
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const i = (y * size + x) * 4
+      const inside = (x - cx) ** 2 + (y - cy) ** 2 <= 30
+      buf[i] = inside ? b : 0
+      buf[i + 1] = inside ? g : 0
+      buf[i + 2] = inside ? r : 0
+      buf[i + 3] = inside ? 255 : 0
+    }
+  }
+  return nativeImage.createFromBitmap(buf, { width: size, height: size })
+}
+
+function ensureTray(icon: TrayIcon): void {
+  if (tray) {
+    tray.setImage(trayIconImage(icon))
+    return
+  }
+  tray = new Tray(trayIconImage(icon))
+  tray.setToolTip('CAR Desktop（关窗保活中——宿主仍在运行）')
+  tray.setContextMenu(
+    Menu.buildFromTemplate([
+      { label: '打开主窗口', click: () => keepAlive?.onOpenMainWindow() },
+      { type: 'separator' },
+      { label: '退出', click: () => keepAlive?.onExplicitQuit() },
+    ]),
+  )
+  tray.on('click', () => keepAlive?.onOpenMainWindow())
+}
+
+keepAlive = createKeepAliveController({
+  isEnabled: () => keepAliveStore.get().keepAliveEnabled,
+  hostState: () => supervisor.status().state,
+  runInFlight: () => aggregateRunInFlight(sessionPhases.values()),
+  // 宿主从未拉起 / 已 exited = 无活句柄，不必为收口拉起宿主（避免退出时 fork 空宿主）
+  drainHost: async () => {
+    const st = supervisor.status().state
+    if (st === 'idle' || st === 'exited') return { aborted: 0, closed: 0, idle: true, timedOut: false }
+    return callHost(IpcChannel.HostShutdown, {})
+  },
+  quitApp: () => app.quit(),
+  ensureTray,
+  setTrayIcon: (icon) => tray?.setImage(trayIconImage(icon)),
+  destroyTray: () => {
+    tray?.destroy()
+    tray = null
+  },
+  openMainWindow: () => {
+    const wins = BrowserWindow.getAllWindows()
+    if (wins.length > 0) {
+      wins[0]!.show()
+      wins[0]!.focus()
+    } else {
+      void createWindow(true)
+    }
+  },
+  onError: (err) => console.error('[main] OR-A1 优雅收口异常（仍退出，未收口回合走恢复补记）：', err instanceof Error ? err.message : err),
+})
 
 /** M-6（安全复核 2026-11-29 P2）：push 只发带桥主窗口——受控浏览器窗口无 preload（现态无害，
  * 一旦有人加 preload 即会话内容外泄面）；受控窗口按 title 常量排除 */
@@ -300,6 +386,10 @@ function broadcastToMainWindows(topic: string, payload: unknown): void {
 
 function registerIpc(): void {
   ipcMain.handle(IpcChannel.HostProbe, () => callHost(IpcChannel.HostProbe))
+  // OR-A1：宿主优雅收口（main 退出路径独占——渲染层桥虽在但正常流不调；在途回合 turnEnd 先落盘）
+  ipcMain.handle(IpcChannel.HostShutdown, (_event, payload: { timeoutMs?: number }) =>
+    callHost(IpcChannel.HostShutdown, typeof payload?.timeoutMs === 'number' ? { timeoutMs: payload.timeoutMs } : {}),
+  )
 
   // Z-7（D-V12-2）：FileViewer 反向感知上报——main 持态 + 防抖 300ms 原子写（纯 main 侧面，不经宿主）
   ipcMain.handle(IpcChannel.FileviewerReport, (_event, state: ViewerStateDTO) => {
@@ -342,6 +432,17 @@ function registerIpc(): void {
   )
   ipcMain.handle(IpcChannel.WorkspaceListFiles, (_event, payload: { workspaceId: string; query?: string }) =>
     callHost(IpcChannel.WorkspaceListFiles, payload),
+  )
+  // CW-1（清单 H2/H4/H5）：文件停靠页列举 / 搜索（宿主侧只读；列举不入链）
+  ipcMain.handle(IpcChannel.WorkspaceFsList, (_event, payload: { workspaceId: string; dirPath: string; cursor?: string; limit?: number }) =>
+    callHost(IpcChannel.WorkspaceFsList, payload),
+  )
+  ipcMain.handle(IpcChannel.WorkspaceSearchFiles, (_event, payload: { workspaceId: string; query: string; limit?: number; contentSearch?: boolean }) =>
+    callHost(IpcChannel.WorkspaceSearchFiles, payload),
+  )
+  // OR-B3（清单 H16）：git 证据面（只读 status / diff 基线 HEAD；读时纯计算不落链）
+  ipcMain.handle(IpcChannel.WorkspaceGitEvidence, (_event, payload: { workspaceId: string }) =>
+    callHost(IpcChannel.WorkspaceGitEvidence, payload),
   )
   ipcMain.handle(IpcChannel.SessionOpen, (_event, payload: { workspaceId: string; sessionId: string }) =>
     callHost(IpcChannel.SessionOpen, payload),
@@ -431,6 +532,8 @@ function registerIpc(): void {
   ipcMain.handle(IpcChannel.CapabilityWrite, (_event, payload: unknown) => callHost(IpcChannel.CapabilityWrite, payload))
   ipcMain.handle(IpcChannel.CapabilityEdit, (_event, payload: unknown) => callHost(IpcChannel.CapabilityEdit, payload))
   ipcMain.handle(IpcChannel.CapabilityDelete, (_event, payload: unknown) => callHost(IpcChannel.CapabilityDelete, payload))
+  ipcMain.handle(IpcChannel.CapabilityRollback, (_event, payload: unknown) => callHost(IpcChannel.CapabilityRollback, payload)) // FR-1（清单 H20）：链即版本库回滚
+  ipcMain.handle(IpcChannel.CapabilityHistory, (_event, payload: unknown) => callHost(IpcChannel.CapabilityHistory, payload)) // FR-1b：版本读模型（只读，含已删除条目）
   ipcMain.handle(IpcChannel.CapabilityRefAdd, (_event, payload: unknown) => callHost(IpcChannel.CapabilityRefAdd, payload))
   ipcMain.handle(IpcChannel.CapabilityRefRemove, (_event, payload: unknown) => callHost(IpcChannel.CapabilityRefRemove, payload))
   // —— SKILL.md 导入互认（M-8：pick 签发交接令牌；import/preview 只收令牌——main 解析为真实路径后转发宿主） ——
@@ -461,6 +564,19 @@ function registerIpc(): void {
   ipcMain.handle(IpcChannel.SecuritySettingsSet, (_event, payload: unknown) => callHost(IpcChannel.SecuritySettingsSet, payload))
   ipcMain.handle(IpcChannel.ContinuationSettingsGet, () => callHost(IpcChannel.ContinuationSettingsGet))
   ipcMain.handle(IpcChannel.ContinuationSettingsSet, (_event, payload: unknown) => callHost(IpcChannel.ContinuationSettingsSet, payload))
+  // VB / DL 批：验收契约 + 人工三键 + 交付层（纯 passthrough——语义全在宿主）
+  ipcMain.handle(IpcChannel.AcceptanceSpecGet, (_event, payload: unknown) => callHost(IpcChannel.AcceptanceSpecGet, payload))
+  ipcMain.handle(IpcChannel.AcceptanceSpecSet, (_event, payload: unknown) => callHost(IpcChannel.AcceptanceSpecSet, payload))
+  ipcMain.handle(IpcChannel.AcceptanceRetry, (_event, payload: unknown) => callHost(IpcChannel.AcceptanceRetry, payload))
+  ipcMain.handle(IpcChannel.AcceptanceOverride, (_event, payload: unknown) => callHost(IpcChannel.AcceptanceOverride, payload))
+  // VB2 批二：工作区级独立验收开关（纯 passthrough）
+  ipcMain.handle(IpcChannel.AcceptanceWsGet, (_event, payload: unknown) => callHost(IpcChannel.AcceptanceWsGet, payload))
+  ipcMain.handle(IpcChannel.AcceptanceWsSet, (_event, payload: unknown) => callHost(IpcChannel.AcceptanceWsSet, payload))
+  ipcMain.handle(IpcChannel.DeliveryRegister, (_event, payload: unknown) => callHost(IpcChannel.DeliveryRegister, payload))
+  ipcMain.handle(IpcChannel.DeliveryExpire, (_event, payload: unknown) => callHost(IpcChannel.DeliveryExpire, payload))
+  ipcMain.handle(IpcChannel.DeliveryList, (_event, payload: unknown) => callHost(IpcChannel.DeliveryList, payload))
+  ipcMain.handle(IpcChannel.DeliverySettingsGet, (_event, payload: unknown) => callHost(IpcChannel.DeliverySettingsGet, payload))
+  ipcMain.handle(IpcChannel.DeliverySettingsSet, (_event, payload: unknown) => callHost(IpcChannel.DeliverySettingsSet, payload))
   ipcMain.handle(IpcChannel.SessionSetPolicy, (_event, payload: unknown) => callHost(IpcChannel.SessionSetPolicy, payload))
   // 打开备份目录：main 侧 shell 能力（同 workspace:pick 先例——host-core 零 Electron）
   ipcMain.handle(IpcChannel.BackupOpenDir, async () => {
@@ -519,6 +635,22 @@ function registerIpc(): void {
     }
     const err = await shell.openPath(target)
     return err ? { ok: false, error: err } : { ok: true }
+  })
+  // CW-1（清单 H2 = Q-CW1）：在资源管理器中显示——仅展示位置（shell.showItemInFolder），不执行不打开；
+  // 仅绝对路径 + 危险形态拒（复用 isDangerousPathShape）+ 存在性校验。H-2 系统打开白名单一行不动（reveal 不打开文件）。
+  ipcMain.handle(IpcChannel.FileReveal, (_event, payload: unknown) => {
+    const p = (payload ?? {}) as { path?: unknown }
+    const target = typeof p.path === 'string' ? p.path : ''
+    if (!target) return { ok: false, error: 'CAR-E-DESKTOP: file:reveal 缺少 path（string）' }
+    if (!path.isAbsolute(target)) return { ok: false, error: 'CAR-E-DESKTOP: file:reveal 仅绝对路径' }
+    if (isDangerousPathShape(target)) return { ok: false, error: 'CAR-E-DESKTOP: file:reveal 危险路径形态拒（尾点/UNC/ADS/协议串）' }
+    if (!existsSync(target)) return { ok: false, error: `CAR-E-DESKTOP: file:reveal 路径不存在（${target.split(/[\\/]/).pop()}）` }
+    try {
+      shell.showItemInFolder(target)
+      return { ok: true }
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) }
+    }
   })
   // —— T-FV-2：任务控制面（宿主动作不过授权门，turn:abort 同口径——宿主 dispatch 直消化） ——
   ipcMain.handle(IpcChannel.SubagentKill, (_event, payload: unknown) => callHost(IpcChannel.SubagentKill, payload))
@@ -690,6 +822,14 @@ function registerIpc(): void {
     browserStore.set({ browserEnabled: enabled })
     return browserStateDTO() // 切换后 restartRequired 标注（CDP 端口 = 启动期开关，重启宿主生效）
   })
+  // —— OR-A1：关窗保活设置（main 侧；缺省关；Set 即时生效——创建/销毁托盘） ——
+  ipcMain.handle(IpcChannel.KeepAliveGet, () => ({ enabled: keepAliveStore.get().keepAliveEnabled }))
+  ipcMain.handle(IpcChannel.KeepAliveSet, (_event, payload: unknown) => {
+    const enabled = (payload as { enabled?: unknown } | null)?.['enabled'] === true
+    keepAliveStore.set({ keepAliveEnabled: enabled })
+    keepAlive?.onSettingsChanged() // 开 = 创建托盘常驻；关 = 销毁托盘（window-all-closed 恢复现状退出）
+    return { enabled: keepAliveStore.get().keepAliveEnabled }
+  })
   ipcMain.handle(IpcChannel.BrowserClearData, async (_event, payload: unknown) => {
     const p = (payload ?? {}) as { cookies?: unknown; cache?: unknown }
     const parted = session.fromPartition('persist:car-browser')
@@ -782,6 +922,8 @@ async function createWindow(show: boolean): Promise<BrowserWindow> {
 
 app.whenReady().then(async () => {
   registerIpc()
+  // OR-A1：保活开关在 boot 已开 = 立即创建托盘常驻（冒烟形态不创建——无头自隔离，app.exit 退出）
+  if (process.env.CAR_SMOKE !== '1') keepAlive?.onSettingsChanged()
   // C3-B1/B-2：受控浏览器窗口（缺省关——启用态才创建；窗口可见可并存操作 T-B1，宿主退出销毁/partition 落盘保留）
   if (browserEnabledAtBoot && process.env.CAR_SMOKE !== '1') void createControlledWindow()
   else reapOrphanBrowserTarget() // B-2（D-B2-6）：非启用态启动 = 上一运行孤儿发现文件清理
@@ -873,5 +1015,11 @@ app.whenReady().then(async () => {
 })
 
 app.on('window-all-closed', () => {
-  app.quit()
+  // OR-A1：保活态（开关开 + 宿主未 exited）= 不退出托盘常驻；否则 = 现状退出（缺省关零漂移）
+  keepAlive?.onWindowAllClosed()
+})
+
+// OR-A1：保活态显式退出（应用菜单 Quit）走优雅收口——拦截一次，drain 后再 quit；关闭态放行（零漂移）
+app.on('before-quit', (e) => {
+  keepAlive?.onBeforeQuit(e)
 })

@@ -449,7 +449,7 @@ test('zb37-12b 宿主接线静态门：service 给句柄接进度推送；链事
   const handle = read('../src/host-core/session-handle.ts')
   assert.match(service, /onProgressChange: \(\) => emitRuntimeFor\(sessionId\),/, '进度推送与既有快照推送同一出口')
   assert.match(handle, /this\.deps\.emitEvent\(this\.sessionId, event\)\r?\n\s*this\.onChainEvent\(event\)/, '链事件落链后即进度变更点')
-  assert.match(handle, /if \(!this\.busy && this\.queuedContinuation\(\) === null\) return undefined/, '两轮之间仍出投影')
+  assert.match(handle, /if \(!this\.busy && this\.queuedContinuation\(\) === null && !this\.acceptanceInFlight && !this\.boundaryHold\) return undefined/, '两轮之间仍出投影（VB 批：验收在途 / 边界 hold 期间同样出投影）')
   assert.match(handle, /if \(!this\.busy && !this\.queuePaused\) void this\.pump\(\)/, '（既有）退避到期起泵不变')
   assert.match(handle, /this\.modelFn = \(\) => \{\r?\n\s*const token = \+\+this\.requestToken\r?\n\s*this\.requestSince = Date\.now\(\)\r?\n\s*this\.requestProgressChange\(\)/, '请求起点登记在模型回调包装里并推进度')
   assert.match(handle, /const clear = \(\): void => this\.clearRequest\(token\)\r?\n\s*pending\.then\(clear, clear\)\r?\n\s*return pending/, '包装只观察：清除挂在 promise 上，返回的仍是模型自己的 promise')

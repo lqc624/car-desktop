@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// CAR Desktop 一键验收：typecheck → secrets-scan → test → build → smoke（→ e2e，除非 --quick）
+// CAR Desktop 一键验收：typecheck → dep-gate → secrets-scan → test → build → smoke（→ e2e，除非 --quick）
 // 每步 stdout/stderr 落 .e2e/artifacts/verify-<runId>/<step>.log；任何一步非 0 即停并按该步退出码退出。
 // 用法：node scripts/verify.mjs [--quick] [--only <scenario>] [--no-e2e]
 import { spawnSync } from 'node:child_process'
@@ -15,6 +15,7 @@ mkdirSync(dir, { recursive: true })
 
 const steps = [
   { name: 'typecheck', cmd: ['run', 'typecheck'] },
+  { name: 'dep-gate', cmd: ['run', 'dep-gate'] }, // DF-N1（清单 H32）：桌面消费内核的分层门禁——内核只经 host-core、禁深导入、产物无反向依赖
   { name: 'secrets-scan', cmd: ['run', 'secrets-scan'] },
   { name: 'test', cmd: ['run', 'test'] },
   { name: 'build', cmd: ['run', 'build'] },

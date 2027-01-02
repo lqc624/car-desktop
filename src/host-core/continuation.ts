@@ -20,8 +20,10 @@ import type { SessionEventDTO } from '../shared/ipc-contract.ts'
 /**
  * 续轮成因。max-steps / incomplete-todos 是 v0 的两种；retryable-failure / context-limit 是 CR-1 的重试类
  * （按 Run 的自动重试次数计——continuation-run.ts）。max-tokens 不在其中（Q-CR7）。
+ * acceptance-retry（VB 批 §5.4 / §7.1）：验收 fail 后的反馈续轮——只由验收门显式构造裁决时传入，不参与
+ * continuationFor 的自动推导，也**不进 RETRY_REASONS**（验收次数由 acceptanceRetries 独立计数，与可续失败重试的账目互不污染）。
  */
-export type ContinuationReason = 'max-steps' | 'incomplete-todos' | 'retryable-failure' | 'context-limit'
+export type ContinuationReason = 'max-steps' | 'incomplete-todos' | 'retryable-failure' | 'context-limit' | 'acceptance-retry'
 
 export interface TurnCloseFact {
   turnId: string

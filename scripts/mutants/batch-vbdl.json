@@ -1,0 +1,944 @@
+[
+ {
+  "id": "VB01",
+  "file": "src/host-core/boundary-gate.ts",
+  "find": "if (close.reason === 'aborted' || (probes.abortSignalAborted && probes.chainActive)) {",
+  "replace": "if (probes.abortSignalAborted && probes.chainActive) {",
+  "count": 1,
+  "pattern": "zb72-2 |zb72-1 ",
+  "specs": [
+   "zb72-boundary-gate.spec.ts"
+  ],
+  "targets": [
+   "zb72-2"
+  ],
+  "controls": [
+   "zb72-1"
+  ],
+  "desc": "R1：丢掉 close.reason aborted 判定"
+ },
+ {
+  "id": "VB02",
+  "file": "src/host-core/boundary-gate.ts",
+  "find": "return mode === 'acceptance' ? hold('queue-paused', f)",
+  "replace": "return mode === 'continuation' ? hold('queue-paused', f)",
+  "count": 1,
+  "pattern": "zb72-3 |zb72-1 ",
+  "specs": [
+   "zb72-boundary-gate.spec.ts"
+  ],
+  "targets": [
+   "zb72-3"
+  ],
+  "controls": [
+   "zb72-1"
+  ],
+  "desc": "R2：验收 / 续轮的暂停位处置对调"
+ },
+ {
+  "id": "VB03",
+  "file": "src/host-core/boundary-gate.ts",
+  "find": "(probes.authzWaiterCount ?? 0) > 0) return hold",
+  "replace": "(probes.authzWaiterCount ?? 1) > 0) return hold",
+  "count": 1,
+  "pattern": "zb72-4 |zb72-1 ",
+  "specs": [
+   "zb72-boundary-gate.spec.ts"
+  ],
+  "targets": [
+   "zb72-4"
+  ],
+  "controls": [
+   "zb72-1"
+  ],
+  "desc": "R3：authz 无只读口（null）也当有人在等（?? 1 只动 null，0 仍放行——不波及 control）"
+ },
+ {
+  "id": "VB04",
+  "file": "src/host-core/boundary-gate.ts",
+  "find": "if (f.bg.unpairedToolCalls > 0) return",
+  "replace": "if (f.bg.unpairedToolCalls > 1) return",
+  "count": 1,
+  "pattern": "zb72-5 |zb72-1 ",
+  "specs": [
+   "zb72-boundary-gate.spec.ts"
+  ],
+  "targets": [
+   "zb72-5"
+  ],
+  "controls": [
+   "zb72-1"
+  ],
+  "desc": "R4：链残缺阈值挪一位"
+ },
+ {
+  "id": "VB05",
+  "file": "src/host-core/boundary-gate.ts",
+  "find": "if (mode === 'acceptance' && running && !policy.detachTasks) return hold('background-running', f)",
+  "replace": "if (mode === 'acceptance' && running && policy.detachTasks) return hold('background-running', f)",
+  "count": 1,
+  "pattern": "zb72-7 |zb72-6 |zb72-1 ",
+  "specs": [
+   "zb72-boundary-gate.spec.ts"
+  ],
+  "targets": [
+   "zb72-7",
+   "zb72-6"
+  ],
+  "controls": [
+   "zb72-1"
+  ],
+  "desc": "R5：detachTasks 取反"
+ },
+ {
+  "id": "VB07",
+  "file": "src/host-core/boundary-gate.ts",
+  "find": "f.bg.bash.some((b) => b.exitSeq !== null && !b.notified && !b.stopped)",
+  "replace": "f.bg.bash.some((b) => b.exitSeq !== null && !b.notified)",
+  "count": 1,
+  "pattern": "zb72-8 |zb72-1 ",
+  "specs": [
+   "zb72-boundary-gate.spec.ts"
+  ],
+  "targets": [
+   "zb72-8"
+  ],
+  "controls": [
+   "zb72-1"
+  ],
+  "desc": "R6：被停止的任务也算「结果未送达」"
+ },
+ {
+  "id": "VB08",
+  "file": "src/host-core/boundary-gate.ts",
+  "find": "probes.queuedTurns.some(isC7Notice) || ",
+  "replace": "",
+  "count": 1,
+  "pattern": "zb72-8 |zb72-1 ",
+  "specs": [
+   "zb72-boundary-gate.spec.ts"
+  ],
+  "targets": [
+   "zb72-8"
+  ],
+  "controls": [
+   "zb72-1"
+  ],
+  "desc": "R6：队列里未消费的完成引导不算未送达"
+ },
+ {
+  "id": "VB09",
+  "file": "src/host-core/boundary-gate.ts",
+  "find": "if (f.humanQueuedCount > 0 && mode !== 'continuation') return hold",
+  "replace": "if (f.humanQueuedCount > 0 && false) return hold",
+  "count": 1,
+  "pattern": "zb72-9 |zb72-1 ",
+  "specs": [
+   "zb72-boundary-gate.spec.ts"
+  ],
+  "targets": [
+   "zb72-9"
+  ],
+  "controls": [
+   "zb72-1"
+  ],
+  "desc": "R7：队列里有人类新消息不再 hold"
+ },
+ {
+  "id": "VB10",
+  "file": "src/host-core/boundary-gate.ts",
+  "find": "!isAutoTurn(q) && !isC7Notice(q)).length",
+  "replace": "!isAutoTurn(q)).length",
+  "count": 1,
+  "pattern": "zb72-9 |zb72-1 ",
+  "specs": [
+   "zb72-boundary-gate.spec.ts"
+  ],
+  "targets": [
+   "zb72-9"
+  ],
+  "controls": [
+   "zb72-1"
+  ],
+  "desc": "R7：C7 引导被算成人类消息"
+ },
+ {
+  "id": "VB11",
+  "file": "src/host-core/boundary-gate.ts",
+  "find": "if (mode === 'acceptance' && probes.acceptanceInFlightToken !== null) return hold",
+  "replace": "if (mode === 'acceptance' && probes.acceptanceInFlightToken === null) return hold",
+  "count": 1,
+  "pattern": "zb72-10 |zb72-7 |zb72-1 ",
+  "specs": [
+   "zb72-boundary-gate.spec.ts"
+  ],
+  "targets": [
+   "zb72-10",
+   "zb72-7"
+  ],
+  "controls": [
+   "zb72-1"
+  ],
+  "desc": "R8：在途判定取反"
+ },
+ {
+  "id": "VB12",
+  "file": "src/host-core/boundary-gate.ts",
+  "find": "if (p['subagentType'] !== 'verifier' && typeof p['parentTurnId'] === 'string'",
+  "replace": "if (typeof p['parentTurnId'] === 'string'",
+  "count": 1,
+  "pattern": "zb72-12 |zb72-1 ",
+  "specs": [
+   "zb72-boundary-gate.spec.ts"
+  ],
+  "targets": [
+   "zb72-12"
+  ],
+  "controls": [
+   "zb72-1"
+  ],
+  "desc": "验收器被算成 Run 的后台任务"
+ },
+ {
+  "id": "VB13",
+  "file": "src/host-core/boundary-gate.ts",
+  "find": "return Math.min(now + holdMaxMs, run.startTs + maxWallClockMs)",
+  "replace": "return Math.max(now + holdMaxMs, run.startTs + maxWallClockMs)",
+  "count": 1,
+  "pattern": "zb72-12 |zb72-1 ",
+  "specs": [
+   "zb72-boundary-gate.spec.ts"
+  ],
+  "targets": [
+   "zb72-12"
+  ],
+  "controls": [
+   "zb72-1"
+  ],
+  "desc": "hold 兜底突破 Run 墙钟预算"
+ },
+ {
+  "id": "VB14",
+  "file": "src/host-core/boundary-gate.ts",
+  "find": "if (mode === 'acceptance' && undelivered && !policy.detachTasks)",
+  "replace": "if (undelivered && !policy.detachTasks)",
+  "count": 1,
+  "pattern": "zb72-8 |zb72-1 ",
+  "specs": [
+   "zb72-boundary-gate.spec.ts"
+  ],
+  "targets": [
+   "zb72-8"
+  ],
+  "controls": [
+   "zb72-1"
+  ],
+  "desc": "R6：续轮入口也拦未送达"
+ },
+ {
+  "id": "VB20",
+  "file": "src/host-core/acceptance-verdict.ts",
+  "find": "if (specRequiresVerification(spec)) return null",
+  "replace": "if (false) return null",
+  "count": 1,
+  "pattern": "zb73-2 |zb73-1 ",
+  "specs": [
+   "zb73-acceptance-verdict.spec.ts"
+  ],
+  "targets": [
+   "zb73-2"
+  ],
+  "controls": [
+   "zb73-1"
+  ],
+  "desc": "确定性跳过：声明了硬指标的契约也能 skip（zb74-5 不踩此分支——其夹具 writes>0，skip 在写入检查即返回 null，故只留 zb73-2 零写入靶）"
+ },
+ {
+  "id": "VB21",
+  "file": "src/host-core/acceptance-verdict.ts",
+  "find": "if (parsed.checks.some((c) => c.status !== 'met')) return { ok: false, kind: 'unparsed', detail: 'pass 但存在非 met 的 check' }",
+  "replace": "if (false) return { ok: false, kind: \"unparsed\" as const, detail: \"\" }",
+  "count": 1,
+  "pattern": "zb73-5 |zb73-4 ",
+  "specs": [
+   "zb73-acceptance-verdict.spec.ts"
+  ],
+  "targets": [
+   "zb73-5"
+  ],
+  "controls": [
+   "zb73-4"
+  ],
+  "desc": "pass 带 unmet 也放行"
+ },
+ {
+  "id": "VB22",
+  "file": "src/host-core/acceptance-verdict.ts",
+  "find": "if (empty.length) return { ok: false",
+  "replace": "if (empty.length && false) return { ok: false",
+  "count": 1,
+  "pattern": "zb73-5 |zb73-4 ",
+  "specs": [
+   "zb73-acceptance-verdict.spec.ts"
+  ],
+  "targets": [
+   "zb73-5"
+  ],
+  "controls": [
+   "zb73-4"
+  ],
+  "desc": "pass 带空 evidenceRefs 也放行"
+ },
+ {
+  "id": "VB23",
+  "file": "src/host-core/acceptance-verdict.ts",
+  "find": "if (missing.length) return { ok: false",
+  "replace": "if (missing.length && false) return { ok: false",
+  "count": 1,
+  "pattern": "zb73-5 |zb73-4 ",
+  "specs": [
+   "zb73-acceptance-verdict.spec.ts"
+  ],
+  "targets": [
+   "zb73-5"
+  ],
+  "controls": [
+   "zb73-4"
+  ],
+  "desc": "pass 未覆盖契约条款也放行"
+ },
+ {
+  "id": "VB24",
+  "file": "src/host-core/acceptance-verdict.ts",
+  "find": "if (facts.pack.noIndependentVerification) {",
+  "replace": "if (false) {",
+  "count": 1,
+  "pattern": "zb73-5 |zb74-5 |zb73-4 ",
+  "specs": [
+   "zb73-acceptance-verdict.spec.ts",
+   "zb74-acceptance-gate.spec.ts"
+  ],
+  "targets": [
+   "zb73-5",
+   "zb74-5"
+  ],
+  "controls": [
+   "zb73-4"
+  ],
+  "desc": "契约要求测试而无独立证据时不驳回 pass"
+ },
+ {
+  "id": "VB25",
+  "file": "src/host-core/acceptance-verdict.ts",
+  "find": "if (!parsed.feedback || !parsed.feedback.trim()) return { ok: false, kind: 'unparsed', detail: 'fail 但 feedback 为空' }",
+  "replace": "if (false) return { ok: false, kind: \"unparsed\" as const, detail: \"\" }",
+  "count": 1,
+  "pattern": "zb73-6 |zb73-4 ",
+  "specs": [
+   "zb73-acceptance-verdict.spec.ts"
+  ],
+  "targets": [
+   "zb73-6"
+  ],
+  "controls": [
+   "zb73-4"
+  ],
+  "desc": "fail 无 feedback 也放行"
+ },
+ {
+  "id": "VB26",
+  "file": "src/host-core/acceptance-verdict.ts",
+  "find": "return t && t.exitCode === 0 && !t.stopped ? { ok: true }",
+  "replace": "return t && t.exitCode !== null ? { ok: true }",
+  "count": 1,
+  "pattern": "zb73-5 |zb73-4 ",
+  "specs": [
+   "zb73-acceptance-verdict.spec.ts"
+  ],
+  "targets": [
+   "zb73-5"
+  ],
+  "controls": [
+   "zb73-4"
+  ],
+  "desc": "task 锚点：退出码非 0 也算可引用"
+ },
+ {
+  "id": "VB27",
+  "file": "src/host-core/acceptance-verdict.ts",
+  "find": "return facts.pack.changedFiles.includes(p) || facts.readFiles.has(p) ? { ok: true }",
+  "replace": "return true ? { ok: true }",
+  "count": 1,
+  "pattern": "zb73-5 |zb73-4 ",
+  "specs": [
+   "zb73-acceptance-verdict.spec.ts"
+  ],
+  "targets": [
+   "zb73-5"
+  ],
+  "controls": [
+   "zb73-4"
+  ],
+  "desc": "file 锚点不校验"
+ },
+ {
+  "id": "VB28",
+  "file": "src/host-core/acceptance-verdict.ts",
+  "find": "if (typeof r['evidence'] !== 'string' || !r['evidence'].trim()) return null",
+  "replace": "if (typeof r['evidence'] !== 'string') return null",
+  "count": 1,
+  "pattern": "zb73-4 |zb73-2 ",
+  "specs": [
+   "zb73-acceptance-verdict.spec.ts"
+  ],
+  "targets": [
+   "zb73-4"
+  ],
+  "controls": [
+   "zb73-2"
+  ],
+  "desc": "verdict 形状：空 evidence 也算合法"
+ },
+ {
+  "id": "VB29",
+  "file": "src/host-core/acceptance-verdict.ts",
+  "find": "update(content.replace(/\\r\\n/g, '\\n').trim(), 'utf8')",
+  "replace": "update(content, 'utf8')",
+  "count": 1,
+  "pattern": "zb73-2 |zb73-1 ",
+  "specs": [
+   "zb73-acceptance-verdict.spec.ts"
+  ],
+  "targets": [
+   "zb73-2"
+  ],
+  "controls": [
+   "zb73-1"
+  ],
+  "desc": "specHash 不规范化"
+ },
+ {
+  "id": "VB30",
+  "file": "src/host-core/acceptance-verdict.ts",
+  "find": "const verified = testRuns.filter((t) => t.afterLastWrite && t.exitCode === 0 && !t.stopped).length",
+  "replace": "const verified = testRuns.filter((t) => t.exitCode === 0 && !t.stopped).length",
+  "count": 1,
+  "pattern": "zb73-3 |zb73-2 ",
+  "specs": [
+   "zb73-acceptance-verdict.spec.ts"
+  ],
+  "targets": [
+   "zb73-3"
+  ],
+  "controls": [
+   "zb73-2"
+  ],
+  "desc": "独立验证证据不看「最后一次写入之后」"
+ },
+ {
+  "id": "VB31",
+  "file": "src/host-core/acceptance-verdict.ts",
+  "find": "if (top === 'requireAfterLastWrite' || top === 'commands') throw new Error(`${top} 须写在 verify 下（缩进两级）`)",
+  "replace": "if (false) throw new Error(\"x\")",
+  "count": 1,
+  "pattern": "zb73-1 |zb73-2 ",
+  "specs": [
+   "zb73-acceptance-verdict.spec.ts"
+  ],
+  "targets": [
+   "zb73-1"
+  ],
+  "controls": [
+   "zb73-2"
+  ],
+  "desc": "已知键写错层级被静默忽略（硬指标失效）"
+ },
+ {
+  "id": "VB32",
+  "file": "src/host-core/acceptance-verdict.ts",
+  "find": "        } else if (top === 'acceptance') {\n          listOpen = true",
+  "replace": "        } else if (false) {\n          listOpen = true",
+  "count": 1,
+  "pattern": "zb73-1 |zb73-4 ",
+  "specs": [
+   "zb73-acceptance-verdict.spec.ts"
+  ],
+  "targets": [
+   "zb73-1"
+  ],
+  "controls": [
+   "zb73-4"
+  ],
+  "desc": "acceptance 直接跟列表的形态不认（对照换 zb73-4——zb73-2/3/5/6/7 都解析 SPEC 的 acceptance 列表，会被同一变异波及）"
+ },
+ {
+  "id": "VB33",
+  "file": "src/host-core/acceptance-verdict.ts",
+  "find": "feedback: parsed.feedback.slice(0, FEEDBACK_MAX_CHARS)",
+  "replace": "feedback: parsed.feedback",
+  "count": 1,
+  "pattern": "zb73-6 |zb73-4 ",
+  "specs": [
+   "zb73-acceptance-verdict.spec.ts"
+  ],
+  "targets": [
+   "zb73-6"
+  ],
+  "controls": [
+   "zb73-4"
+  ],
+  "desc": "feedback 不截上限"
+ },
+ {
+  "id": "DL01",
+  "file": "src/host-core/delivery.ts",
+  "find": "if (e.state !== 'pending') return e",
+  "replace": "if (false) return e",
+  "count": 1,
+  "pattern": "zb71-4 |zb71-1 ",
+  "specs": [
+   "zb71-delivery.spec.ts"
+  ],
+  "targets": [
+   "zb71-4"
+  ],
+  "controls": [
+   "zb71-1"
+  ],
+  "desc": "at-most-once：非 pending 条目也补发"
+ },
+ {
+  "id": "DL02",
+  "file": "src/host-core/delivery.ts",
+  "find": "if (result === 'unknown') {",
+  "replace": "if (result === 'unknown' && false) {",
+  "count": 1,
+  "pattern": "zb71-5 |zb71-1 ",
+  "specs": [
+   "zb71-delivery.spec.ts"
+  ],
+  "targets": [
+   "zb71-5"
+  ],
+  "controls": [
+   "zb71-1"
+  ],
+  "desc": "unknown 被当成明确失败继续重试"
+ },
+ {
+  "id": "DL03",
+  "file": "src/host-core/delivery.ts",
+  "find": "if (attempts >= DELIVERY_MAX_ATTEMPTS) {",
+  "replace": "if (attempts > DELIVERY_MAX_ATTEMPTS) {",
+  "count": 1,
+  "pattern": "zb71-5 |zb71-1 ",
+  "specs": [
+   "zb71-delivery.spec.ts"
+  ],
+  "targets": [
+   "zb71-5"
+  ],
+  "controls": [
+   "zb71-1"
+  ],
+  "desc": "失败上限多试一次"
+ },
+ {
+  "id": "DL04",
+  "file": "src/host-core/delivery.ts",
+  "find": "if (existing) return existing",
+  "replace": "if (existing && false) return existing",
+  "count": 1,
+  "pattern": "zb71-4 |zb71-1 ",
+  "specs": [
+   "zb71-delivery.spec.ts"
+  ],
+  "targets": [
+   "zb71-4"
+  ],
+  "controls": [
+   "zb71-1"
+  ],
+  "desc": "登记幂等失效（同键重复建条）"
+ },
+ {
+  "id": "DL05",
+  "file": "src/host-core/delivery.ts",
+  "find": "return settleEntry(e, 'gave-up', { lastResult: 'unknown', note: `提交结果未知",
+  "replace": "return settleEntry(e, 'pending', { lastResult: 'unknown', note: `提交结果未知",
+  "count": 1,
+  "pattern": "zb71-5 |zb71-1 ",
+  "specs": [
+   "zb71-delivery.spec.ts"
+  ],
+  "targets": [
+   "zb71-5"
+  ],
+  "controls": [
+   "zb71-1"
+  ],
+  "desc": "未落链提交留在自动重试态"
+ },
+ {
+  "id": "DL06",
+  "file": "src/host-core/deliveryReconcile.ts",
+  "find": "if (specSeen && acceptanceClosed === null && terminal === null) return { state: 'running'",
+  "replace": "if (false) return { state: 'running'",
+  "count": 1,
+  "pattern": "zb71-3 |zb71-1 ",
+  "specs": [
+   "zb71-delivery.spec.ts"
+  ],
+  "targets": [
+   "zb71-3"
+  ],
+  "controls": [
+   "zb71-1"
+  ],
+  "desc": "验收未闭合也补发"
+ },
+ {
+  "id": "DL07",
+  "file": "src/host-core/deliveryReconcile.ts",
+  "find": "if (holdOpen) return { state: 'running'",
+  "replace": "if (false) return { state: 'running'",
+  "count": 1,
+  "pattern": "zb71-3 |zb71-1 ",
+  "specs": [
+   "zb71-delivery.spec.ts"
+  ],
+  "targets": [
+   "zb71-3"
+  ],
+  "controls": [
+   "zb71-1"
+  ],
+  "desc": "hold 未解除也补发"
+ },
+ {
+  "id": "DL08",
+  "file": "src/host-core/deliveryReconcile.ts",
+  "find": "if (closedRounds > 1) return { state: 'running'",
+  "replace": "if (false) return { state: 'running'",
+  "count": 1,
+  "pattern": "zb71-3 |zb71-1 ",
+  "specs": [
+   "zb71-delivery.spec.ts"
+  ],
+  "targets": [
+   "zb71-3"
+  ],
+  "controls": [
+   "zb71-1"
+  ],
+  "desc": "多轮 Run 缺收口叙事按单轮 turnEnd 补发"
+ },
+ {
+  "id": "DL09",
+  "file": "src/host-core/deliveryReconcile.ts",
+  "find": "${ACCEPTANCE_PAUSED_PREFIX}${message || cause || '验收器未能给出通过结论'}",
+  "replace": "${message || cause || '验收器未能给出通过结论'}",
+  "count": 1,
+  "pattern": "zb71-3 |zb71-1 ",
+  "specs": [
+   "zb71-delivery.spec.ts"
+  ],
+  "targets": [
+   "zb71-3"
+  ],
+  "controls": [
+   "zb71-1"
+  ],
+  "desc": "验收挂起对外文字不带状态提示"
+ },
+ {
+  "id": "DL10",
+  "file": "src/host-core/deliveryStore.ts",
+  "find": "if (!e || seen.has(e.deliveryId)) continue",
+  "replace": "if (seen.has(e.deliveryId)) continue",
+  "count": 1,
+  "pattern": "zb71-8 |zb71-1 ",
+  "specs": [
+   "zb71-delivery.spec.ts"
+  ],
+  "targets": [
+   "zb71-8"
+  ],
+  "controls": [
+   "zb71-1"
+  ],
+  "desc": "坏条目不丢弃"
+ },
+ {
+  "id": "DL11",
+  "file": "src/host-core/service.ts",
+  "find": "if (deliverySettings.get().desktopNotify) {",
+  "replace": "if (true) {",
+  "count": 1,
+  "pattern": "zb71-9 |zb71-1 ",
+  "specs": [
+   "zb71-delivery.spec.ts"
+  ],
+  "targets": [
+   "zb71-9"
+  ],
+  "controls": [
+   "zb71-1"
+  ],
+  "desc": "登记入口不受缺省关开关门控"
+ },
+ {
+  "id": "VB40",
+  "file": "src/host-core/session-handle.ts",
+  "find": "if (armed && close.reason === 'completed' && !this.isNoticeTurn(close.turnId)) {",
+  "replace": "if (armed) {",
+  "count": 1,
+  "pattern": "zb74-13 |zb74-2 ",
+  "specs": [
+   "zb74-acceptance-gate.spec.ts"
+  ],
+  "targets": [
+   "zb74-13"
+  ],
+  "controls": [
+   "zb74-2"
+  ],
+  "desc": "验收门不卡「自然收尾」——被停止 / 出错的回合也进验收"
+ },
+ {
+  "id": "VB41",
+  "file": "src/host-core/session-handle.ts",
+  "find": "this.acceptanceToken !== fl.token ? this.acceptanceSupersede ?? 'token-stale' : this.humanTakeoverAfter(fl.spawnSeq) ? 'human-first' : null",
+  "replace": "null",
+  "count": 1,
+  "pattern": "zb74-8 |zb74-9 |zb74-3 ",
+  "specs": [
+   "zb74-acceptance-gate.spec.ts"
+  ],
+  "targets": [
+   "zb74-8",
+   "zb74-9"
+  ],
+  "controls": [
+   "zb74-3"
+  ],
+  "desc": "迟到 / 取代检查失效"
+ },
+ {
+  "id": "VB42",
+  "file": "src/host-core/session-handle.ts",
+  "find": "if (fl.attempt >= settings.acceptance.retriesMax) {",
+  "replace": "if (fl.attempt > settings.acceptance.retriesMax) {",
+  "count": 1,
+  "pattern": "zb74-4 |zb74-3 ",
+  "specs": [
+   "zb74-acceptance-gate.spec.ts"
+  ],
+  "targets": [
+   "zb74-4"
+  ],
+  "controls": [
+   "zb74-3"
+  ],
+  "desc": "反馈续轮多试一次"
+ },
+ {
+  "id": "VB43",
+  "file": "src/host-core/session-handle.ts",
+  "find": "Date.now(), acceptance ? { force: true } : {})",
+  "replace": "Date.now(), acceptance ? {} : {})",
+  "count": 1,
+  "pattern": "zb74-2 |zb74-3 |zb74-1 ",
+  "specs": [
+   "zb74-acceptance-gate.spec.ts"
+  ],
+  "targets": [
+   "zb74-2",
+   "zb74-3"
+  ],
+  "controls": [
+   "zb74-1"
+  ],
+  "desc": "单轮 Run 的验收收口不落 finished"
+ },
+ {
+  "id": "VB44",
+  "file": "src/host-core/session-handle.ts",
+  "find": "hold.close, 'boundary-hold-timeout', settings, Date.now()",
+  "replace": "hold.close, 'acceptance-paused', settings, Date.now()",
+  "count": 1,
+  "pattern": "zb74-7 |zb74-5 ",
+  "specs": [
+   "zb74-acceptance-gate.spec.ts"
+  ],
+  "targets": [
+   "zb74-7"
+  ],
+  "controls": [
+   "zb74-5"
+  ],
+  "desc": "hold 超时止损码错"
+ },
+ {
+  "id": "VB45",
+  "file": "src/host-core/session-handle.ts",
+  "find": "return Math.max(acceptanceRetriesOf(this.knownEvents(), run), this.verdictCountOf(run.runId, closeTurnId))",
+  "replace": "return acceptanceRetriesOf(this.knownEvents(), run)",
+  "count": 1,
+  "pattern": "zb74-11 |zb74-4 ",
+  "specs": [
+   "zb74-acceptance-gate.spec.ts"
+  ],
+  "targets": [
+   "zb74-11"
+  ],
+  "controls": [
+   "zb74-4"
+  ],
+  "desc": "验收序号不计已有 verdict——人工重试撞幂等重放"
+ },
+ {
+  "id": "VB46",
+  "file": "src/host-core/session-handle.ts",
+  "find": "'verifier', { exemptCumulative: true, verifyEvidenceDir: evidenceDir })",
+  "replace": "'verifier', { exemptCumulative: false, verifyEvidenceDir: evidenceDir })",
+  "count": 1,
+  "pattern": "zb74-15 |zb74-3 ",
+  "specs": [
+   "zb74-acceptance-gate.spec.ts"
+  ],
+  "targets": [
+   "zb74-15"
+  ],
+  "controls": [
+   "zb74-3"
+  ],
+  "desc": "验收器占模型扇出累计名额"
+ },
+ {
+  "id": "VB47",
+  "file": "src/host-core/session-handle.ts",
+  "find": "if (source === 'continuation' || source === 'wrapup' || isC7NoticeText(e.payload)) continue",
+  "replace": "if (source === 'continuation' || source === 'wrapup') continue",
+  "count": 1,
+  "pattern": "zb74-14 |zb74-8 ",
+  "specs": [
+   "zb74-acceptance-gate.spec.ts"
+  ],
+  "targets": [
+   "zb74-14"
+  ],
+  "controls": [
+   "zb74-8"
+  ],
+  "desc": "C7 完成引导被当成人类接管"
+ },
+ {
+  "id": "VB48",
+  "file": "src/host-core/session-handle.ts",
+  "find": "overridden: true } : undefined)",
+  "replace": "overridden: false } : undefined)",
+  "count": 1,
+  "pattern": "zb74-11 |zb74-5 ",
+  "specs": [
+   "zb74-acceptance-gate.spec.ts"
+  ],
+  "targets": [
+   "zb74-11"
+  ],
+  "controls": [
+   "zb74-5"
+  ],
+  "desc": "人工按现状收口不打 overridden 标"
+ },
+ {
+  "id": "CR01",
+  "file": "src/host-core/continuation-run.ts",
+  "find": "if (snapshot.rounds.used >= snapshot.rounds.max) return stop('budget-rounds')",
+  "replace": "if (false) return stop('budget-rounds')",
+  "count": 1,
+  "pattern": "zb74-4 |zb74-3 ",
+  "specs": [
+   "zb74-acceptance-gate.spec.ts"
+  ],
+  "targets": [
+   "zb74-4"
+  ],
+  "controls": [
+   "zb74-3"
+  ],
+  "desc": "验收重试绕过 Run 轮次预算"
+ },
+ {
+  "id": "CR02",
+  "file": "src/host-core/continuation-run.ts",
+  "find": "holdMaxMs: positiveInt(a['holdMaxMs'], d.acceptance.holdMaxMs, ACCEPTANCE_HOLD_MAX_MS)",
+  "replace": "holdMaxMs: positiveInt(a['holdMaxMs'], d.acceptance.holdMaxMs)",
+  "count": 1,
+  "pattern": "zb34-1b |zb34-1 ",
+  "specs": [
+   "zb34-continuation-run.spec.ts"
+  ],
+  "targets": [
+   "zb34-1b"
+  ],
+  "controls": [
+   "zb34-1"
+  ],
+  "desc": "hold 上限不封顶 10 分钟"
+ },
+ {
+  "id": "CR03",
+  "file": "src/host-core/continuation-run.ts",
+  "find": "retriesMax: positiveInt(a['retriesMax'], d.acceptance.retriesMax, ACCEPTANCE_RETRIES_HARD_CAP)",
+  "replace": "retriesMax: positiveInt(a['retriesMax'], d.acceptance.retriesMax)",
+  "count": 1,
+  "pattern": "zb34-1b |zb34-1 ",
+  "specs": [
+   "zb34-continuation-run.spec.ts"
+  ],
+  "targets": [
+   "zb34-1b"
+  ],
+  "controls": [
+   "zb34-1"
+  ],
+  "desc": "验收重试上限不封顶 3"
+ },
+ {
+  "id": "CR04",
+  "file": "src/host-core/continuation-run.ts",
+  "find": "enabled: a['enabled'] === true",
+  "replace": "enabled: Boolean(a['enabled'])",
+  "count": 1,
+  "pattern": "zb34-1b |zb34-1 ",
+  "specs": [
+   "zb34-continuation-run.spec.ts"
+  ],
+  "targets": [
+   "zb34-1b"
+  ],
+  "controls": [
+   "zb34-1"
+  ],
+  "desc": "验收开关字符串也当开（fail-open）——Boolean 只动非布尔真值，undefined 仍 false（不波及缺省档 control）"
+ },
+ {
+  "id": "VB50",
+  "file": "src/renderer/run-progress.ts",
+  "find": "if (fact.outcome === 'finished' && fact.acceptance?.skipped && fact.round <= 1) return null",
+  "replace": "if (false) return null",
+  "count": 1,
+  "pattern": "zb74-16 |zb74-13 ",
+  "specs": [
+   "zb74-acceptance-gate.spec.ts"
+  ],
+  "targets": [
+   "zb74-16"
+  ],
+  "controls": [
+   "zb74-13"
+  ],
+  "desc": "单轮确定性跳过也出收口行（纯问答噪音）"
+ }
+]

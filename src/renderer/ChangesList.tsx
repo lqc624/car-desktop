@@ -2,11 +2,14 @@
  * 0.30.0 批 E（ZS-16 / E1）：文件变更摘要面——回合级摘要行（消息流内）与会话级「全部变更」清单。
  * 数据 = file-changes 纯派生（与工具组「修改 N 个文件」同源）；行上动作 = 打开该次变更的 diff
  * （file:diff / file:restore 在 DiffPane）。纯展示组件：零 IPC、不落链。
+ *  - OR-B3（清单 H16）：会话级清单尾部可挂 git 证据面区（GitEvidenceSection，传 workspaceId 即出）——该区自身有
+ *    只读 IPC（workspace:git-evidence），链上 fs 账本盖不到的 bash / 外部进程改动在那里看。
  */
 import { useState, type ReactElement } from 'react'
 import { formatBytes } from '../shared/file-preview'
 import { changeStatsOf, changeStatsText, type FileChange } from './file-changes'
 import { CHANGE_KIND_LABEL } from './line-diff'
+import { GitEvidenceSection } from './GitEvidence'
 
 export interface TurnChangesRowProps {
   turnId: string
@@ -48,9 +51,13 @@ export interface SessionChangesModalProps {
   onClose: () => void
   /** 0.33.0 会话窗口 P0-3：嵌入右栏 dock（保留 .fv-mask / data-testid 语义，去掉全屏 fixed 遮罩） */
   embedded?: boolean
+  /** OR-B3（清单 H16）：在场 = 面板尾部出 git 证据面区（只读 status / diff，显式按钮触发；不落链） */
+  workspaceId?: string
+  /** CW-4：在文件面板中定位（开 files tab + 逐级展开到该文件） */
+  onLocate?: (path: string) => void
 }
 
-export function SessionChangesModal({ changes, onOpen, onClose, embedded = false }: SessionChangesModalProps): ReactElement {
+export function SessionChangesModal({ changes, onOpen, onClose, embedded = false, workspaceId, onLocate }: SessionChangesModalProps): ReactElement {
   const stats = changeStatsOf(changes)
   return (
     <div
@@ -63,7 +70,7 @@ export function SessionChangesModal({ changes, onOpen, onClose, embedded = false
         <div className="fv-head">
           <div>
             <div className="fv-name">本会话全部文件变更</div>
-            <div className="fv-meta">{changeStatsText(stats)} · 按链序 · bash / 外部进程的改动不在范围内</div>
+            <div className="fv-meta">{changeStatsText(stats)} · 按链序 · bash / 外部进程的改动不在链上（见下方 git 证据面）</div>
           </div>
           <button className="fv-close" title="关闭" onClick={onClose}>
             ✕
@@ -78,9 +85,15 @@ export function SessionChangesModal({ changes, onOpen, onClose, embedded = false
               <button className="link-btn" data-testid="change-open" onClick={() => onOpen(c.seq)}>
                 查看变更
               </button>
+              {onLocate && (
+                <button className="link-btn" data-testid="change-locate" title="在文件面板中定位" onClick={() => onLocate(c.path)}>
+                  定位
+                </button>
+              )}
             </div>
           ))}
         </div>
+        {workspaceId != null && <GitEvidenceSection workspaceId={workspaceId} />}
         <div className="fv-foot">
           <button className="btn sm" onClick={onClose}>
             关闭

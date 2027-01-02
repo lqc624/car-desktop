@@ -2,8 +2,8 @@
   {
     "id": "C01 收尾轮缺省关",
     "file": "src/host-core/continuation-run.ts",
-    "find": "    wrapup: true,\n  }\n}",
-    "replace": "    wrapup: false,\n  }\n}",
+    "find": "    wrapup: true,\n    acceptance: factoryAcceptanceSettings(),\n  }\n}",
+    "replace": "    wrapup: false,\n    acceptance: factoryAcceptanceSettings(),\n  }\n}",
     "count": 1,
     "specs": [
       "zb39-wrapup-continue.spec.ts"
@@ -302,8 +302,8 @@
   {
     "id": "S01 队列非空也追加收尾轮",
     "file": "src/host-core/session-handle.ts",
-    "find": "          if (verdict.wrapup && pendingBefore === 0 && !this.queuePaused) {\r\n            this.enqueueWrapup(verdict)\r\n          } else {\r\n            this.stopRun(verdict)\r\n          }",
-    "replace": "          if (verdict.wrapup && !this.queuePaused) {\r\n            this.enqueueWrapup(verdict)\r\n          } else {\r\n            this.stopRun(verdict)\r\n          }",
+    "find": "      if (verdict.wrapup && pendingBefore === 0 && !this.queuePaused) {\r\n        this.enqueueWrapup(verdict)\r\n      } else {\r\n        this.stopRun(verdict)\r\n      }",
+    "replace": "      if (verdict.wrapup && !this.queuePaused) {\r\n        this.enqueueWrapup(verdict)\r\n      } else {\r\n        this.stopRun(verdict)\r\n      }",
     "count": 1,
     "specs": [
       "zb39-wrapup-continue.spec.ts"
@@ -312,13 +312,13 @@
     "targets": [
       "zb39-8"
     ],
-    "desc": "S01 队列非空也追加收尾轮——锚点预检与变异验证见 v0.26 批 C CR-3 落码记录"
+    "desc": "S01 队列非空也追加收尾轮——锚点预检与变异验证见 v0.26 批 C CR-3 落码记录（2027-01-02 重锚：裁决搬进 applyCheckpoint，缩进 10/12 → 6/8）"
   },
   {
     "id": "S02 暂停位已置也追加收尾轮（排进暂停队列）",
     "file": "src/host-core/session-handle.ts",
-    "find": "          if (verdict.wrapup && pendingBefore === 0 && !this.queuePaused) {\r\n            this.enqueueWrapup(verdict)\r\n          } else {\r\n            this.stopRun(verdict)\r\n          }",
-    "replace": "          if (verdict.wrapup && pendingBefore === 0) {\r\n            this.enqueueWrapup(verdict)\r\n          } else {\r\n            this.stopRun(verdict)\r\n          }",
+    "find": "      if (verdict.wrapup && pendingBefore === 0 && !this.queuePaused) {\r\n        this.enqueueWrapup(verdict)\r\n      } else {\r\n        this.stopRun(verdict)\r\n      }",
+    "replace": "      if (verdict.wrapup && pendingBefore === 0) {\r\n        this.enqueueWrapup(verdict)\r\n      } else {\r\n        this.stopRun(verdict)\r\n      }",
     "count": 1,
     "specs": [
       "zb39-wrapup-continue.spec.ts"
@@ -327,7 +327,7 @@
     "targets": [
       "zb39-21"
     ],
-    "desc": "S02 暂停位已置也追加收尾轮（排进暂停队列）——锚点预检与变异验证见 v0.26 批 C CR-3 落码记录"
+    "desc": "S02 暂停位已置也追加收尾轮（排进暂停队列）——锚点预检与变异验证见 v0.26 批 C CR-3 落码记录（2027-01-02 重锚：裁决搬进 applyCheckpoint，缩进 10/12 → 6/8）"
   },
   {
     "id": "S03 pendingBefore 恒 0（队列非空也照算空）",
@@ -347,8 +347,8 @@
   {
     "id": "S04 带收尾标记也直接落 stopped",
     "file": "src/host-core/session-handle.ts",
-    "find": "            this.enqueueWrapup(verdict)\r\n",
-    "replace": "            this.stopRun(verdict)\r\n",
+    "find": "        this.enqueueWrapup(verdict)\r\n",
+    "replace": "        this.stopRun(verdict)\r\n",
     "count": 1,
     "specs": [
       "zb39-wrapup-continue.spec.ts"
@@ -357,7 +357,7 @@
     "targets": [
       "zb39-6"
     ],
-    "desc": "S04 带收尾标记也直接落 stopped——锚点预检与变异验证见 v0.26 批 C CR-3 落码记录"
+    "desc": "S04 带收尾标记也直接落 stopped——锚点预检与变异验证见 v0.26 批 C CR-3 落码记录（2027-01-02 重锚：裁决搬进 applyCheckpoint，缩进 12 → 8）"
   },
   {
     "id": "S05 收尾叙事轮号不多加一",
@@ -467,8 +467,8 @@
   {
     "id": "S12 finished 叙事不带收口汇总",
     "file": "src/host-core/session-handle.ts",
-    "find": "      budget: closing.budget,\r\n      summary: closing.run.summary,\r\n",
-    "replace": "      budget: closing.budget,\r\n",
+    "find": "        budget: closing.budget,\r\n        summary: closing.run.summary,\r\n",
+    "replace": "        budget: closing.budget,\r\n",
     "count": 1,
     "specs": [
       "zb39-wrapup-continue.spec.ts"
@@ -477,7 +477,7 @@
     "targets": [
       "zb39-23"
     ],
-    "desc": "S12 finished 叙事不带收口汇总——锚点预检与变异验证见 v0.26 批 C CR-3 落码记录"
+    "desc": "S12 finished 叙事不带收口汇总——锚点预检与变异验证见 v0.26 批 C CR-3 落码记录（2027-01-02 重锚：VB 批 finishRun 叙事包进 if (closing)，缩进 6 → 8）"
   },
   {
     "id": "R01 收尾叙事也出检查点行",

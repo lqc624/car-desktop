@@ -94,10 +94,19 @@ test('zb34-1 设置：缺省档 = 自动 / 16 轮 / 512 步 / 30 分钟 / 256 �
     budget: { maxRounds: 16, maxSteps: 512, maxWallClockMs: 30 * 60_000, maxRequests: 256, checkpointEverySteps: 32 },
     stallCheckpoints: 3, denyBudget: 5, maxRetries: 2,
     wrapup: true, // CR-3（Q-CR5）：收尾轮缺省开
+    acceptance: { enabled: false, retriesMax: 2, holdMaxMs: 10 * 60_000 }, // VB 批（Q-VB-4 / Q-VB-6）：验收缺省关
   })
   const s = run.sanitizeContinuationSettings({ mode: 'off', budget: { maxRounds: 0, maxSteps: -5, checkpointEverySteps: 24 }, stallCheckpoints: 0, denyBudget: 'x', maxRetries: 99, bogus: 1 })
-  assert.deepEqual(s, { mode: 'off', budget: { maxRounds: 16, maxSteps: 512, maxWallClockMs: 30 * 60_000, maxRequests: 256, checkpointEverySteps: 24 }, stallCheckpoints: 3, denyBudget: 5, maxRetries: 2, wrapup: true })
+  assert.deepEqual(s, { mode: 'off', budget: { maxRounds: 16, maxSteps: 512, maxWallClockMs: 30 * 60_000, maxRequests: 256, checkpointEverySteps: 24 }, stallCheckpoints: 3, denyBudget: 5, maxRetries: 2, wrapup: true, acceptance: { enabled: false, retriesMax: 2, holdMaxMs: 10 * 60_000 } })
   assert.equal(run.sanitizeContinuationSettings(null).mode, 'auto')
+})
+
+test('zb34-1b 设置（VB 批）：验收子设置非法值回缺省——retriesMax 超硬顶 3 / holdMaxMs 超 10 分钟一律回缺省（不钳位）、enabled 只认真 true', () => {
+  const s = run.sanitizeContinuationSettings({ acceptance: { enabled: 'yes', retriesMax: 99, holdMaxMs: 60 * 60_000 } })
+  assert.deepEqual(s.acceptance, { enabled: false, retriesMax: 2, holdMaxMs: run.ACCEPTANCE_HOLD_MAX_MS }, '超上限 = 非法值 → 回缺省 2 / 10 分钟')
+  assert.deepEqual(run.sanitizeContinuationSettings({ acceptance: { retriesMax: run.ACCEPTANCE_RETRIES_HARD_CAP } }).acceptance.retriesMax, run.ACCEPTANCE_RETRIES_HARD_CAP, '硬顶本身合法')
+  const ok = run.sanitizeContinuationSettings({ acceptance: { enabled: true, retriesMax: 1, holdMaxMs: 30_000 } })
+  assert.deepEqual(ok.acceptance, { enabled: true, retriesMax: 1, holdMaxMs: 30_000 }, '只许更短：更短的 hold 上限原样保留')
 })
 
 test('zb34-2 Run 派生：用户回合自成一 Run；续轮叙事串成多轮；旧版续段（无 runId / meta）按源回合的第 2 轮计', () => {
@@ -433,7 +442,8 @@ test('zb34-17 接线静态门：设置面有开关；止损行按原因码说话
   // CR-3 起止损文案的单点在 run-progress.ts（continuationLineText——App 的止损行与旧叙事分支共用一个源）
   const rp = read('../src/renderer/run-progress.ts')
   assert.match(rp, /continuation-off/, '止损行区分「连续执行已关闭」')
-  assert.match(rp, /\? '连续执行已关闭'\s*\n\s*: code\.startsWith\('budget-'\) \? '自动续跑已停止（预算触达）'/, '止损行按原因码说话：关闭档 / 预算触达两句文案')
+  // VB 批起关闭档与预算触达之间多了四个验收类原因码（各有说法）——两句既有文案仍在、且按原因码分支
+  assert.match(rp, /\? '连续执行已关闭'\s*\n\s*: code === 'acceptance-paused'[\s\S]*?: code\.startsWith\('budget-'\) \? '自动续跑已停止（预算触达）'/, '止损行按原因码说话：关闭档 / 预算触达两句文案')
   assert.match(app, /text: continuationLineText\(p\)/, 'App 的续段叙事行消费同一文案源')
   assert.match(read('../src/shared/ipc-contract.ts'), /ContinuationSettingsGet/, 'IPC 契约')
   assert.match(read('../src/main/preload.ts'), /continuationSettingsGet/, 'preload 桥')

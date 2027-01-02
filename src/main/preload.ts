@@ -27,6 +27,12 @@ const bridge: CarBridge = {
   searchSessionContent: (workspaceId, query) => ipcRenderer.invoke(IpcChannel.SessionSearch, { workspaceId, query }),
   listWorkspaceFiles: (workspaceId, query) =>
     ipcRenderer.invoke(IpcChannel.WorkspaceListFiles, { workspaceId, ...(query !== undefined ? { query } : {}) }),
+  workspaceFsList: (workspaceId, dirPath, cursor, limit) =>
+    ipcRenderer.invoke(IpcChannel.WorkspaceFsList, { workspaceId, dirPath, ...(cursor !== undefined ? { cursor } : {}), ...(limit !== undefined ? { limit } : {}) }),
+  workspaceSearchFiles: (workspaceId, query, opts) =>
+    ipcRenderer.invoke(IpcChannel.WorkspaceSearchFiles, { workspaceId, query, ...(opts?.limit !== undefined ? { limit: opts.limit } : {}), ...(opts?.contentSearch !== undefined ? { contentSearch: opts.contentSearch } : {}) }),
+  // OR-B3（清单 H16）：git 证据面（只读；读时纯计算不落链）
+  workspaceGitEvidence: (workspaceId) => ipcRenderer.invoke(IpcChannel.WorkspaceGitEvidence, { workspaceId }),
   // C8（AD-3）：afterSeq 提供时 = 游标增量装载（渲染层投影缓存——首装全量）
   openSession: (workspaceId, sessionId, afterSeq) =>
     ipcRenderer.invoke(IpcChannel.SessionOpen, { workspaceId, sessionId, ...(afterSeq != null ? { afterSeq } : {}) }),
@@ -78,6 +84,21 @@ const bridge: CarBridge = {
   securitySettingsSet: (patch) => ipcRenderer.invoke(IpcChannel.SecuritySettingsSet, { patch }),
   continuationSettingsGet: () => ipcRenderer.invoke(IpcChannel.ContinuationSettingsGet),
   continuationSettingsSet: (patch) => ipcRenderer.invoke(IpcChannel.ContinuationSettingsSet, { patch }),
+  // —— VB 批：会话级显式验收契约 + 人工三键（重试验收 / 按现状收口） ——
+  acceptanceSpecGet: (workspaceId, sessionId) => ipcRenderer.invoke(IpcChannel.AcceptanceSpecGet, { workspaceId, sessionId }),
+  acceptanceSpecSet: (workspaceId, sessionId, spec) => ipcRenderer.invoke(IpcChannel.AcceptanceSpecSet, { workspaceId, sessionId, spec }),
+  acceptanceRetry: (workspaceId, sessionId, runId) => ipcRenderer.invoke(IpcChannel.AcceptanceRetry, { workspaceId, sessionId, runId }),
+  acceptanceOverride: (workspaceId, sessionId, runId, reason) =>
+    ipcRenderer.invoke(IpcChannel.AcceptanceOverride, { workspaceId, sessionId, runId, reason }),
+  // —— VB2 批二：工作区级独立验收开关 ——
+  acceptanceWsGet: (workspaceId) => ipcRenderer.invoke(IpcChannel.AcceptanceWsGet, { workspaceId }),
+  acceptanceWsSet: (workspaceId, enabled) => ipcRenderer.invoke(IpcChannel.AcceptanceWsSet, { workspaceId, enabled }),
+  // —— DL 批：交付登记 / 失效 / 查询 + 交付设置 ——
+  deliveryRegister: (req) => ipcRenderer.invoke(IpcChannel.DeliveryRegister, req),
+  deliveryExpire: (req) => ipcRenderer.invoke(IpcChannel.DeliveryExpire, req),
+  deliveryList: () => ipcRenderer.invoke(IpcChannel.DeliveryList),
+  deliverySettingsGet: () => ipcRenderer.invoke(IpcChannel.DeliverySettingsGet),
+  deliverySettingsSet: (patch) => ipcRenderer.invoke(IpcChannel.DeliverySettingsSet, { patch }),
   setSessionPolicy: (workspaceId, sessionId, policy) =>
     ipcRenderer.invoke(IpcChannel.SessionSetPolicy, { workspaceId, sessionId, policy }),
   openBackupDir: () => ipcRenderer.invoke(IpcChannel.BackupOpenDir),
@@ -124,6 +145,8 @@ const bridge: CarBridge = {
   capabilityWrite: (workspaceId, sessionId, entry) => ipcRenderer.invoke(IpcChannel.CapabilityWrite, { workspaceId, sessionId, entry }),
   capabilityEdit: (workspaceId, sessionId, id, patch) => ipcRenderer.invoke(IpcChannel.CapabilityEdit, { workspaceId, sessionId, id, patch }),
   capabilityDelete: (workspaceId, sessionId, id) => ipcRenderer.invoke(IpcChannel.CapabilityDelete, { workspaceId, sessionId, id }),
+  capabilityRollback: (workspaceId, sessionId, id, toSeq) => ipcRenderer.invoke(IpcChannel.CapabilityRollback, { workspaceId, sessionId, id, toSeq }),
+  capabilityHistory: (workspaceId, sessionId) => ipcRenderer.invoke(IpcChannel.CapabilityHistory, { workspaceId, sessionId }),
   capabilityRefAdd: (workspaceId, sessionId, refId) => ipcRenderer.invoke(IpcChannel.CapabilityRefAdd, { workspaceId, sessionId, refId }),
   // RW-2（v0.19 C1）：RepoWiki 知识回流开关 + @页面引用
   repoWikiSettingsGet: (workspaceId) => ipcRenderer.invoke(IpcChannel.RepoWikiSettingsGet, { workspaceId }),
@@ -147,6 +170,9 @@ const bridge: CarBridge = {
   // —— C3-B1：受控浏览器（main 侧；缺省关；Set 重启宿主生效） ——
   browserGet: () => ipcRenderer.invoke(IpcChannel.BrowserGet),
   browserSet: (enabled) => ipcRenderer.invoke(IpcChannel.BrowserSet, { enabled }),
+  keepAliveGet: () => ipcRenderer.invoke(IpcChannel.KeepAliveGet),
+  keepAliveSet: (enabled) => ipcRenderer.invoke(IpcChannel.KeepAliveSet, { enabled }),
+  hostShutdown: (timeoutMs) => ipcRenderer.invoke(IpcChannel.HostShutdown, timeoutMs ? { timeoutMs } : {}),
   browserClearData: (cookies, cache) => ipcRenderer.invoke(IpcChannel.BrowserClearData, { cookies, cache }),
   // —— C3-B2：HITL 接管卡动作（前置受控窗口）+ consent 授权记录清除（宿主 revoke） ——
   browserFocus: () => ipcRenderer.invoke(IpcChannel.BrowserFocus),
@@ -173,6 +199,7 @@ const bridge: CarBridge = {
   filePreview: (workspaceId, sessionId, path) => ipcRenderer.invoke(IpcChannel.FilePreview, { workspaceId, sessionId, path }),
   fileOpen: (workspaceId, sessionId, path, how) => ipcRenderer.invoke(IpcChannel.FileOpen, { workspaceId, sessionId, path, how }),
   fileShellOpen: (path, how) => ipcRenderer.invoke(IpcChannel.FileShellOpen, { path, how }),
+  fileReveal: (path) => ipcRenderer.invoke(IpcChannel.FileReveal, { path }),
   // —— 0.30.0 批 E（ZS-16）：文件变更审查（diff 读取 / 安全还原 = 宿主） ——
   fileDiff: (workspaceId, sessionId, seq) => ipcRenderer.invoke(IpcChannel.FileDiff, { workspaceId, sessionId, seq }),
   fileRestore: (workspaceId, sessionId, seq, forced) => ipcRenderer.invoke(IpcChannel.FileRestore, { workspaceId, sessionId, seq, forced }),
@@ -233,6 +260,7 @@ const bridge: CarBridge = {
   onUpdateStatus: (cb) => subscribe(IpcPushTopic.UpdateStatus, cb),
   /** 0.29.0 批 D（ZS-12）：系统通知点击 → 打开对应会话 */
   onNavigateSession: (cb) => subscribe(IpcPushTopic.NavigateSession, cb),
+  onDelivery: (cb) => subscribe(IpcPushTopic.Delivery, cb),
 }
 
 // H-1 纵深（安全复核 2026-11-29 P0）：桥只注入自家 file: 文档——webContents 导航到远端页面后

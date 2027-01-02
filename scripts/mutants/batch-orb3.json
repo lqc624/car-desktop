@@ -1,0 +1,1120 @@
+[
+ {
+  "id": "OB01",
+  "file": "src/host-core/gitEvidence.ts",
+  "find": "  return gitReadOnlyArgs([...GIT_EVIDENCE_GLOBAL_ARGS, ...args])",
+  "replace": "  return [...GIT_EVIDENCE_GLOBAL_ARGS, ...args]",
+  "count": 1,
+  "pattern": "B3-1 |B3-8 |B3-6 |B3-11 ",
+  "specs": [
+   "zb81-git-evidence.spec.ts"
+  ],
+  "targets": [
+   "B3-1 ",
+   "B3-8 "
+  ],
+  "controls": [
+   "B3-6 ",
+   "B3-11 "
+  ],
+  "desc": "argv 丢 --no-optional-locks（status 可回写 index）"
+ },
+ {
+  "id": "OB02",
+  "file": "src/host-core/gitEvidence.ts",
+  "find": "export const GIT_EVIDENCE_GLOBAL_ARGS: readonly string[] = ['-c', 'core.fsmonitor=false', '-c', 'core.quotepath=false']",
+  "replace": "export const GIT_EVIDENCE_GLOBAL_ARGS: readonly string[] = ['-c', 'core.quotepath=false']",
+  "count": 1,
+  "pattern": "B3-1 |B3-8 |B3-23 |B3-6 ",
+  "specs": [
+   "zb81-git-evidence.spec.ts"
+  ],
+  "targets": [
+   "B3-1 ",
+   "B3-8 ",
+   "B3-23 "
+  ],
+  "controls": [
+   "B3-6 "
+  ],
+  "desc": "不关 fsmonitor（repo config 可指向任意命令 / 守护进程）"
+ },
+ {
+  "id": "OB03",
+  "file": "src/host-core/gitEvidence.ts",
+  "find": "    if (!k.startsWith('GIT_') && v !== undefined) env[k] = v",
+  "replace": "    if (v !== undefined) env[k] = v",
+  "count": 1,
+  "pattern": "B3-2 |B3-8 |B3-6 ",
+  "specs": [
+   "zb81-git-evidence.spec.ts"
+  ],
+  "targets": [
+   "B3-2 ",
+   "B3-8 "
+  ],
+  "controls": [
+   "B3-6 "
+  ],
+  "desc": "env 不剥 GIT_*（GIT_DIR / GIT_EXTERNAL_DIFF 等环境改道生效）"
+ },
+ {
+  "id": "OB04",
+  "file": "src/host-core/gitEvidence.ts",
+  "find": "  return { ...env, GIT_OPTIONAL_LOCKS: '0', ...extra }",
+  "replace": "  return { ...env, GIT_OPTIONAL_LOCKS: '1', ...extra }",
+  "count": 1,
+  "pattern": "B3-2 |B3-8 |B3-1 ",
+  "specs": [
+   "zb81-git-evidence.spec.ts"
+  ],
+  "targets": [
+   "B3-2 ",
+   "B3-8 "
+  ],
+  "controls": [
+   "B3-1 "
+  ],
+  "desc": "GIT_OPTIONAL_LOCKS 受控值写反（显式开可选锁）"
+ },
+ {
+  "id": "OB05",
+  "file": "src/host-core/gitEvidence.ts",
+  "find": "      if (!/^[0-9a-f]{7,40}$/.test(head)) {",
+  "replace": "      if (false) {",
+  "count": 1,
+  "pattern": "B3-14 |B3-8 |B3-6 ",
+  "specs": [
+   "zb81-git-evidence.spec.ts"
+  ],
+  "targets": [
+   "B3-14 "
+  ],
+  "controls": [
+   "B3-8 ",
+   "B3-6 "
+  ],
+  "desc": "HEAD 解析结果不校验 sha 形态（非 sha 也当 head 出站）"
+ },
+ {
+  "id": "OB06",
+  "file": "src/host-core/gitEvidence.ts",
+  "find": "        onBranch = true",
+  "replace": "        onBranch = false",
+  "count": 1,
+  "pattern": "B3-12 |B3-13 |B3-6 ",
+  "specs": [
+   "zb81-git-evidence.spec.ts"
+  ],
+  "targets": [
+   "B3-12 "
+  ],
+  "controls": [
+   "B3-13 ",
+   "B3-6 "
+  ],
+  "desc": "symbolic-ref 成功也不认未生 HEAD（未生仓被报成不可用）"
+ },
+ {
+  "id": "OB07",
+  "file": "src/host-core/gitEvidence.ts",
+  "find": "      if (!onBranch) return { state: 'unavailable', reason: reasonOf(err) }",
+  "replace": "      if (false) return { state: 'unavailable', reason: reasonOf(err) }",
+  "count": 1,
+  "pattern": "B3-13 |B3-12 |B3-6 ",
+  "specs": [
+   "zb81-git-evidence.spec.ts"
+  ],
+  "targets": [
+   "B3-13 "
+  ],
+  "controls": [
+   "B3-12 ",
+   "B3-6 "
+  ],
+  "desc": "坏 HEAD 被当未生（静默成 unborn，不 fail-visible）"
+ },
+ {
+  "id": "OB08",
+  "file": "src/host-core/gitEvidence.ts",
+  "find": "    const env = { ...base, GIT_INDEX_FILE: tmpIndex }",
+  "replace": "    const env = { ...base }",
+  "count": 1,
+  "pattern": "B3-8 |B3-15 |B3-19 |B3-6 |B3-12 ",
+  "specs": [
+   "zb81-git-evidence.spec.ts"
+  ],
+  "targets": [
+   "B3-8 ",
+   "B3-15 ",
+   "B3-19 "
+  ],
+  "controls": [
+   "B3-6 ",
+   "B3-12 "
+  ],
+  "desc": "status / diff 直接跑真实 index（核心：仓库会被回写）"
+ },
+ {
+  "id": "OB09",
+  "file": "src/host-core/gitEvidence.ts",
+  "find": "    if (existsSync(indexPath)) copyFileSync(indexPath, tmpIndex)",
+  "replace": "    if (false) copyFileSync(indexPath, tmpIndex)",
+  "count": 1,
+  "pattern": "B3-8 |B3-15 |B3-19 |B3-6 |B3-16 ",
+  "specs": [
+   "zb81-git-evidence.spec.ts"
+  ],
+  "targets": [
+   "B3-8 ",
+   "B3-15 ",
+   "B3-19 "
+  ],
+  "controls": [
+   "B3-6 ",
+   "B3-16 "
+  ],
+  "desc": "index 不拷贝（副本 = 空索引 → 清单 / diff 失真）"
+ },
+ {
+  "id": "OB10",
+  "file": "src/host-core/gitEvidence.ts",
+  "find": "    tmpDir = mkdtempSync(join(tmpdir(), 'car-git-evidence-'))",
+  "replace": "    tmpDir = mkdtempSync(join(cwd, 'car-git-evidence-'))",
+  "count": 1,
+  "pattern": "B3-8 |B3-6 |B3-11 ",
+  "specs": [
+   "zb81-git-evidence.spec.ts"
+  ],
+  "targets": [
+   "B3-8 "
+  ],
+  "controls": [
+   "B3-6 ",
+   "B3-11 "
+  ],
+  "desc": "临时 index 落进工作区（污染被证据的工作树）"
+ },
+ {
+  "id": "OB11",
+  "file": "src/host-core/gitEvidence.ts",
+  "find": "        rmSync(tmpDir, { recursive: true, force: true })",
+  "replace": "        void tmpDir",
+  "count": 1,
+  "pattern": "B3-8 |B3-19 |B3-6 ",
+  "specs": [
+   "zb81-git-evidence.spec.ts"
+  ],
+  "targets": [
+   "B3-8 ",
+   "B3-19 "
+  ],
+  "controls": [
+   "B3-6 "
+  ],
+  "desc": "临时副本不清理"
+ },
+ {
+  "id": "OB12",
+  "file": "src/host-core/gitEvidence.ts",
+  "find": "    if (st.truncated) {",
+  "replace": "    if (false) {",
+  "count": 1,
+  "pattern": "B3-14 |B3-8 |B3-6 ",
+  "specs": [
+   "zb81-git-evidence.spec.ts"
+  ],
+  "targets": [
+   "B3-14 "
+  ],
+  "controls": [
+   "B3-8 ",
+   "B3-6 "
+  ],
+  "desc": "status 截断照常出清单（半份清单静默出站）"
+ },
+ {
+  "id": "OB13",
+  "file": "src/host-core/gitEvidence.ts",
+  "find": "    if (includeDiff && !unborn) {",
+  "replace": "    if (includeDiff) {",
+  "count": 1,
+  "pattern": "B3-12 |B3-15 |B3-6 ",
+  "specs": [
+   "zb81-git-evidence.spec.ts"
+  ],
+  "targets": [
+   "B3-12 "
+  ],
+  "controls": [
+   "B3-15 ",
+   "B3-6 "
+  ],
+  "desc": "未生仓也跑 diff（HEAD 不存在 → 子进程必败 → 证据面误报不可用）"
+ },
+ {
+  "id": "OB14",
+  "file": "src/host-core/gitEvidence.ts",
+  "find": "    if (includeDiff && !unborn) {",
+  "replace": "    if (!unborn) {",
+  "count": 1,
+  "pattern": "B3-15 |B3-12 |B3-6 ",
+  "specs": [
+   "zb81-git-evidence.spec.ts"
+  ],
+  "targets": [
+   "B3-15 "
+  ],
+  "controls": [
+   "B3-12 ",
+   "B3-6 "
+  ],
+  "desc": "includeDiff=false 仍跑 diff（doctor 路径多一次子进程 + 出 diff）"
+ },
+ {
+  "id": "OB15",
+  "file": "src/host-core/gitEvidence.ts",
+  "find": "      const r = redact(d.stdout.toString('utf8'))",
+  "replace": "      const r = { redacted: d.stdout.toString('utf8'), redactedCount: 0 }",
+  "count": 1,
+  "pattern": "B3-9 |B3-21 |B3-8 |B3-17 ",
+  "specs": [
+   "zb81-git-evidence.spec.ts"
+  ],
+  "targets": [
+   "B3-9 ",
+   "B3-21 "
+  ],
+  "controls": [
+   "B3-8 ",
+   "B3-17 "
+  ],
+  "desc": "diff 出站不脱敏（核心：bash 写进文件的密钥原样出站）"
+ },
+ {
+  "id": "OB16",
+  "file": "src/host-core/gitEvidence.ts",
+  "find": "      diffTruncated = d.truncated || r.redacted.length > GIT_DIFF_MAX_CHARS",
+  "replace": "      diffTruncated = false",
+  "count": 1,
+  "pattern": "B3-10 |B3-9 |B3-6 ",
+  "specs": [
+   "zb81-git-evidence.spec.ts"
+  ],
+  "targets": [
+   "B3-10 "
+  ],
+  "controls": [
+   "B3-9 ",
+   "B3-6 "
+  ],
+  "desc": "截断不标注（diffTruncated 恒 false）"
+ },
+ {
+  "id": "OB17",
+  "file": "src/host-core/gitEvidence.ts",
+  "find": "      diff = diffTruncated ? r.redacted.slice(0, GIT_DIFF_MAX_CHARS) : r.redacted",
+  "replace": "      diff = r.redacted",
+  "count": 1,
+  "pattern": "B3-10 |B3-9 |B3-6 ",
+  "specs": [
+   "zb81-git-evidence.spec.ts"
+  ],
+  "targets": [
+   "B3-10 "
+  ],
+  "controls": [
+   "B3-9 ",
+   "B3-6 "
+  ],
+  "desc": "diff 不封顶（超 24000 字照发）"
+ },
+ {
+  "id": "OB18",
+  "file": "src/host-core/gitEvidence.ts",
+  "find": "      files: files.slice(0, GIT_FILES_MAX),",
+  "replace": "      files,",
+  "count": 1,
+  "pattern": "B3-10 |B3-3 |B3-6 ",
+  "specs": [
+   "zb81-git-evidence.spec.ts"
+  ],
+  "targets": [
+   "B3-10 "
+  ],
+  "controls": [
+   "B3-3 ",
+   "B3-6 "
+  ],
+  "desc": "文件清单不封顶"
+ },
+ {
+  "id": "OB19",
+  "file": "src/host-core/gitEvidence.ts",
+  "find": "      filesTruncated: files.length > GIT_FILES_MAX,",
+  "replace": "      filesTruncated: false,",
+  "count": 1,
+  "pattern": "B3-10 |B3-3 |B3-6 ",
+  "specs": [
+   "zb81-git-evidence.spec.ts"
+  ],
+  "targets": [
+   "B3-10 "
+  ],
+  "controls": [
+   "B3-3 ",
+   "B3-6 "
+  ],
+  "desc": "清单截断不标注"
+ },
+ {
+  "id": "OB20",
+  "file": "src/host-core/gitEvidence.ts",
+  "find": "    return { state: 'unavailable', reason: reasonOf(err) }",
+  "replace": "    return { state: 'not-git' }",
+  "count": 1,
+  "pattern": "B3-11 |B3-13 |B3-14 |B3-6 ",
+  "specs": [
+   "zb81-git-evidence.spec.ts"
+  ],
+  "targets": [
+   "B3-11 "
+  ],
+  "controls": [
+   "B3-13 ",
+   "B3-14 ",
+   "B3-6 "
+  ],
+  "desc": "git 失败静默成非 git（fail-visible 丢失）"
+ },
+ {
+  "id": "OB21",
+  "file": "src/host-core/gitEvidence.ts",
+  "find": "  '--no-ext-diff', '--no-textconv', '--no-color', '--no-renames', '--relative',",
+  "replace": "  '--no-textconv', '--no-color', '--no-renames', '--relative',",
+  "count": 1,
+  "pattern": "B3-8 |B3-23 |B3-17 ",
+  "specs": [
+   "zb81-git-evidence.spec.ts"
+  ],
+  "targets": [
+   "B3-8 ",
+   "B3-23 "
+  ],
+  "controls": [
+   "B3-17 "
+  ],
+  "desc": "diff 允许外部 diff 驱动（repo config 可指向任意命令）"
+ },
+ {
+  "id": "OB22",
+  "file": "src/host-core/gitEvidence.ts",
+  "find": "  '--no-ext-diff', '--no-textconv', '--no-color', '--no-renames', '--relative',",
+  "replace": "  '--no-ext-diff', '--no-textconv', '--no-color', '--no-renames',",
+  "count": 1,
+  "pattern": "B3-8 |B3-18 |B3-23 |B3-17 ",
+  "specs": [
+   "zb81-git-evidence.spec.ts"
+  ],
+  "targets": [
+   "B3-8 ",
+   "B3-18 ",
+   "B3-23 "
+  ],
+  "controls": [
+   "B3-17 "
+  ],
+  "desc": "diff 头路径不相对工作区（子目录工作区：条目路径与 diff 段键错位）"
+ },
+ {
+  "id": "OB23",
+  "file": "src/host-core/gitEvidence.ts",
+  "find": "const STATUS_ARGS: readonly string[] = ['status', '--porcelain=v1', '-z', '--untracked-files=normal', '--', '.']",
+  "replace": "const STATUS_ARGS: readonly string[] = ['status', '--porcelain=v1', '-z', '--untracked-files=normal']",
+  "count": 1,
+  "pattern": "B3-8 |B3-23 |B3-17 ",
+  "specs": [
+   "zb81-git-evidence.spec.ts"
+  ],
+  "targets": [
+   "B3-8 ",
+   "B3-23 "
+  ],
+  "controls": [
+   "B3-17 "
+  ],
+  "desc": "status 不限工作区子树（仓库内其它目录的改动混入）"
+ },
+ {
+  "id": "OB24",
+  "file": "src/host-core/gitEvidence.ts",
+  "find": "  return repoRel.slice(prefix.length) || null",
+  "replace": "  return repoRel || null",
+  "count": 1,
+  "pattern": "B3-3 |B3-15 |B3-18 |B3-6 ",
+  "specs": [
+   "zb81-git-evidence.spec.ts"
+  ],
+  "targets": [
+   "B3-3 ",
+   "B3-15 ",
+   "B3-18 "
+  ],
+  "controls": [
+   "B3-6 "
+  ],
+  "desc": "条目路径不剥仓库前缀（子目录工作区出仓库根相对路径）"
+ },
+ {
+  "id": "OB25",
+  "file": "src/host-core/gitEvidence.ts",
+  "find": "  if (prefix && !repoRel.startsWith(prefix)) return null",
+  "replace": "  if (false) return null",
+  "count": 1,
+  "pattern": "B3-3 |B3-6 |B3-8 ",
+  "specs": [
+   "zb81-git-evidence.spec.ts"
+  ],
+  "targets": [
+   "B3-3 "
+  ],
+  "controls": [
+   "B3-6 ",
+   "B3-8 "
+  ],
+  "desc": "前缀外条目不丢弃（工作区外的改动混入清单）"
+ },
+ {
+  "id": "OB26",
+  "file": "src/host-core/gitEvidence.ts",
+  "find": "  if (xy === '??') return 'untracked'",
+  "replace": "  if (xy === '??') return 'modified'",
+  "count": 1,
+  "pattern": "B3-3 |B3-17 |B3-5 ",
+  "specs": [
+   "zb81-git-evidence.spec.ts"
+  ],
+  "targets": [
+   "B3-3 ",
+   "B3-17 "
+  ],
+  "controls": [
+   "B3-5 "
+  ],
+  "desc": "未跟踪文件被记成修改（计数与标签失真）"
+ },
+ {
+  "id": "OB27",
+  "file": "src/host-core/gitEvidence.ts",
+  "find": "  return x !== ' ' && x !== '?' && x !== '!'",
+  "replace": "  return x !== ' '",
+  "count": 1,
+  "pattern": "B3-3 |B3-5 |B3-6 ",
+  "specs": [
+   "zb81-git-evidence.spec.ts"
+  ],
+  "targets": [
+   "B3-3 "
+  ],
+  "controls": [
+   "B3-5 ",
+   "B3-6 "
+  ],
+  "desc": "未跟踪 / 忽略条目被标成已暂存"
+ },
+ {
+  "id": "OB28",
+  "file": "src/host-core/gitEvidence.ts",
+  "find": "  if (x === 'U' || y === 'U' || xy === 'AA' || xy === 'DD') return 'unmerged'",
+  "replace": "  if (x === 'U' || y === 'U') return 'unmerged'",
+  "count": 1,
+  "pattern": "B3-3 |B3-5 |B3-6 ",
+  "specs": [
+   "zb81-git-evidence.spec.ts"
+  ],
+  "targets": [
+   "B3-3 "
+  ],
+  "controls": [
+   "B3-5 ",
+   "B3-6 "
+  ],
+  "desc": "AA / DD 双端冲突不识别为冲突态"
+ },
+ {
+  "id": "OB29",
+  "file": "src/host-core/gitEvidence.ts",
+  "find": "      resolveRun({ stdout: Buffer.concat(out), truncated })",
+  "replace": "      resolveRun({ stdout: Buffer.concat(out), truncated: false })",
+  "count": 1,
+  "pattern": "B3-24 |B3-6 |B3-11 ",
+  "specs": [
+   "zb81-git-evidence.spec.ts"
+  ],
+  "targets": [
+   "B3-24 "
+  ],
+  "controls": [
+   "B3-6 ",
+   "B3-11 "
+  ],
+  "desc": "字节闸触顶不报 truncated（下游把半份 diff 当完整）"
+ },
+ {
+  "id": "OB30",
+  "file": "src/host-core/gitEvidence.ts",
+  "find": "      if (code !== 0 && !truncated) return rejectRun(new GitCommandError(args, code, signal, stderr))",
+  "replace": "      if (false) return rejectRun(new GitCommandError(args, code, signal, stderr))",
+  "count": 1,
+  "pattern": "B3-24 |B3-20 |B3-6 ",
+  "specs": [
+   "zb81-git-evidence.spec.ts"
+  ],
+  "targets": [
+   "B3-24 ",
+   "B3-20 "
+  ],
+  "controls": [
+   "B3-6 "
+  ],
+  "desc": "git 非零退出当成功（坏仓 / 非 git 被报成空证据面）"
+ },
+ {
+  "id": "OB31",
+  "file": "src/shared/git-evidence.ts",
+  "find": "export const GIT_DIFF_MAX_CHARS = 24_000",
+  "replace": "export const GIT_DIFF_MAX_CHARS = 2_400",
+  "count": 1,
+  "pattern": "B3-10 |B3-23 |B3-9 ",
+  "specs": [
+   "zb81-git-evidence.spec.ts"
+  ],
+  "targets": [
+   "B3-23 "
+  ],
+  "controls": [
+   "B3-10 ",
+   "B3-9 "
+  ],
+  "desc": "diff 封顶被改小（LX-1 24k 先例漂移）"
+ },
+ {
+  "id": "OB32",
+  "file": "src/shared/git-evidence.ts",
+  "find": "export const GIT_FILES_MAX = 2000",
+  "replace": "export const GIT_FILES_MAX = 20",
+  "count": 1,
+  "pattern": "B3-23 |B3-10 |B3-9 ",
+  "specs": [
+   "zb81-git-evidence.spec.ts"
+  ],
+  "targets": [
+   "B3-23 "
+  ],
+  "controls": [
+   "B3-10 ",
+   "B3-9 "
+  ],
+  "desc": "清单封顶常量漂移（spec 只跟常量走则不可观测——由静态钉值兜住）"
+ },
+ {
+  "id": "OB33",
+  "file": "src/shared/git-evidence.ts",
+  "find": "      cur = { path: b.startsWith('b/') ? b.slice(2) : b, text: line }",
+  "replace": "      cur = { path: b, text: line }",
+  "count": 1,
+  "pattern": "B3-4 |B3-18 |B3-1 ",
+  "specs": [
+   "zb81-git-evidence.spec.ts"
+  ],
+  "targets": [
+   "B3-4 ",
+   "B3-18 "
+  ],
+  "controls": [
+   "B3-1 "
+  ],
+  "desc": "diff 段键不剥 b/ 前缀（面板点条目找不到段）"
+ },
+ {
+  "id": "OB34",
+  "file": "src/shared/git-evidence.ts",
+  "find": "    if (ua !== ub) return ua - ub",
+  "replace": "    if (ua !== ub) return ub - ua",
+  "count": 1,
+  "pattern": "B3-3 |B3-4 |B3-6 ",
+  "specs": [
+   "zb81-git-evidence.spec.ts"
+  ],
+  "targets": [
+   "B3-3 "
+  ],
+  "controls": [
+   "B3-4 ",
+   "B3-6 "
+  ],
+  "desc": "未跟踪条目不再垫底（展示序不确定）"
+ },
+ {
+  "id": "OB35",
+  "file": "src/shared/git-evidence.ts",
+  "find": "  flush()\n  return out",
+  "replace": "  return out",
+  "count": 1,
+  "pattern": "B3-4 |B3-18 |B3-1 ",
+  "specs": [
+   "zb81-git-evidence.spec.ts"
+  ],
+  "targets": [
+   "B3-4 ",
+   "B3-18 "
+  ],
+  "controls": [
+   "B3-1 "
+  ],
+  "desc": "最后一个文件的 diff 段被丢"
+ },
+ {
+  "id": "OB36",
+  "file": "src/host-core/doctor.ts",
+  "find": "  if (result.state === 'not-git') return null",
+  "replace": "  if (result.state === 'not-git') return { label: 'git 证据面', ok: true, detail: '非 git 工作区' }",
+  "count": 1,
+  "pattern": "B3-5 |B3-22 |B3-17 ",
+  "specs": [
+   "zb81-git-evidence.spec.ts"
+  ],
+  "targets": [
+   "B3-5 ",
+   "B3-22 "
+  ],
+  "controls": [
+   "B3-17 "
+  ],
+  "desc": "非 git 工作区也出行（空态零漂移被破）"
+ },
+ {
+  "id": "OB37",
+  "file": "src/host-core/doctor.ts",
+  "find": "  if (result.state === 'unavailable') return { label: 'git 证据面', ok: false, detail: `git 证据面不可用：${result.reason}` }",
+  "replace": "  if (result.state === 'unavailable') return { label: 'git 证据面', ok: true, detail: `git 证据面不可用：${result.reason}` }",
+  "count": 1,
+  "pattern": "B3-5 |B3-11 |B3-17 ",
+  "specs": [
+   "zb81-git-evidence.spec.ts"
+  ],
+  "targets": [
+   "B3-5 ",
+   "B3-11 "
+  ],
+  "controls": [
+   "B3-17 "
+  ],
+  "desc": "git 不可用出绿行（fail-visible 丢失）"
+ },
+ {
+  "id": "OB38",
+  "file": "src/host-core/doctor.ts",
+  "find": "  const tracked = result.files.filter((f) => f.kind !== 'untracked').length",
+  "replace": "  const tracked = result.files.length",
+  "count": 1,
+  "pattern": "B3-5 |B3-17 |B3-9 ",
+  "specs": [
+   "zb81-git-evidence.spec.ts"
+  ],
+  "targets": [
+   "B3-5 ",
+   "B3-17 "
+  ],
+  "controls": [
+   "B3-9 "
+  ],
+  "desc": "未跟踪被计入已跟踪改动（计数失真）"
+ },
+ {
+  "id": "OB39",
+  "file": "src/host-core/doctor.ts",
+  "find": "  const head = result.unborn ? 'HEAD 未生（仓库无提交，无基线可比——不出 diff）' : `HEAD ${result.head}`",
+  "replace": "  const head = `HEAD ${result.head}`",
+  "count": 1,
+  "pattern": "B3-5 |B3-12 |B3-17 ",
+  "specs": [
+   "zb81-git-evidence.spec.ts"
+  ],
+  "targets": [
+   "B3-5 ",
+   "B3-12 "
+  ],
+  "controls": [
+   "B3-17 "
+  ],
+  "desc": "未生仓的行文案不说未生（HEAD null 不明示）"
+ },
+ {
+  "id": "OB40",
+  "file": "src/host-core/doctor.ts",
+  "find": "  const caps = [result.filesTruncated ? `清单超 ${GIT_FILES_MAX} 条截断` : '', result.diffTruncated ? 'diff 截断' : ''].filter(Boolean).join(' · ')",
+  "replace": "  const caps = []",
+  "count": 1,
+  "pattern": "B3-5 |B3-17 |B3-9 ",
+  "specs": [
+   "zb81-git-evidence.spec.ts"
+  ],
+  "targets": [
+   "B3-5 "
+  ],
+  "controls": [
+   "B3-17 ",
+   "B3-9 "
+  ],
+  "desc": "行文案不标截断"
+ },
+ {
+  "id": "OB41",
+  "file": "src/host-core/repoWikiChangeMap.ts",
+  "find": "      const parent = dirname(dir)",
+  "replace": "      const parent = dir",
+  "count": 1,
+  "pattern": "B3-7 |B3-6 |B3-22 ",
+  "specs": [
+   "zb81-git-evidence.spec.ts"
+  ],
+  "targets": [
+   "B3-7 "
+  ],
+  "controls": [
+   "B3-6 ",
+   "B3-22 "
+  ],
+  "desc": "findGitDir 不上溯（仓库子目录被当成非 git）"
+ },
+ {
+  "id": "OB42",
+  "file": "src/host-core/repoWikiChangeMap.ts",
+  "find": "        if (st.isFile()) {",
+  "replace": "        if (false) {",
+  "count": 1,
+  "pattern": "B3-7 |B3-6 |B3-22 ",
+  "specs": [
+   "zb81-git-evidence.spec.ts"
+  ],
+  "targets": [
+   "B3-7 "
+  ],
+  "controls": [
+   "B3-6 ",
+   "B3-22 "
+  ],
+  "desc": "findGitDir 不认 gitdir: 文件（worktree / submodule 被当成非 git）"
+ },
+ {
+  "id": "OB43",
+  "file": "src/host-core/repoWikiChangeMap.ts",
+  "find": "          return isAbsolute(p) ? p : resolve(dir, p)",
+  "replace": "          return p",
+  "count": 1,
+  "pattern": "B3-7 |B3-6 |B3-22 ",
+  "specs": [
+   "zb81-git-evidence.spec.ts"
+  ],
+  "targets": [
+   "B3-7 "
+  ],
+  "controls": [
+   "B3-6 ",
+   "B3-22 "
+  ],
+  "desc": "相对 gitdir 不按所在目录解析（路径随 cwd 漂）"
+ },
+ {
+  "id": "OB44",
+  "file": "src/host-core/service.ts",
+  "find": "gitRow = summarizeGitEvidence(await collectGitEvidence(registry.pathOf(workspaceId), { includeDiff: false }))",
+  "replace": "gitRow = summarizeGitEvidence(await collectGitEvidence(registry.pathOf(workspaceId), { includeDiff: true }))",
+  "count": 1,
+  "pattern": "B3-23 |B3-22 |B3-5 ",
+  "specs": [
+   "zb81-git-evidence.spec.ts"
+  ],
+  "targets": [
+   "B3-23 "
+  ],
+  "controls": [
+   "B3-22 ",
+   "B3-5 "
+  ],
+  "desc": "doctor 路径多跑一次 diff 子进程（医生面只要计数）"
+ },
+ {
+  "id": "OB45",
+  "file": "src/host-core/service.ts",
+  "find": "          ...(gitRow ? [gitRow] : []),",
+  "replace": "          ...([] as DoctorRow[]),",
+  "count": 1,
+  "pattern": "B3-22 |B3-23 |B3-5 ",
+  "specs": [
+   "zb81-git-evidence.spec.ts"
+  ],
+  "targets": [
+   "B3-22 ",
+   "B3-23 "
+  ],
+  "controls": [
+   "B3-5 "
+  ],
+  "desc": "doctor 不出 git 证据面行（算完即丢）"
+ },
+ {
+  "id": "OB46",
+  "file": "src/host-core/service.ts",
+  "find": "        return collectGitEvidence(registry.pathOf(workspaceId), { includeDiff: true })",
+  "replace": "        return collectGitEvidence(registry.pathOf(workspaceId), { includeDiff: false })",
+  "count": 1,
+  "pattern": "B3-22 |B3-23 |B3-5 ",
+  "specs": [
+   "zb81-git-evidence.spec.ts"
+  ],
+  "targets": [
+   "B3-22 ",
+   "B3-23 "
+  ],
+  "controls": [
+   "B3-5 "
+  ],
+  "desc": "IPC 面不出 diff（面板只剩清单）"
+ },
+ {
+  "id": "OB47",
+  "file": "src/main/preload.ts",
+  "find": "  workspaceGitEvidence: (workspaceId) => ipcRenderer.invoke(IpcChannel.WorkspaceGitEvidence, { workspaceId }),",
+  "replace": "  workspaceGitEvidence: (workspaceId) => ipcRenderer.invoke(IpcChannel.WorkspaceListFiles, { workspaceId }),",
+  "count": 1,
+  "pattern": "B3-23 |B3-5 |B3-6 ",
+  "specs": [
+   "zb81-git-evidence.spec.ts"
+  ],
+  "targets": [
+   "B3-23 "
+  ],
+  "controls": [
+   "B3-5 ",
+   "B3-6 "
+  ],
+  "desc": "preload 把 git 证据面调用接到别的通道"
+ },
+ {
+  "id": "OB48",
+  "file": "src/main/main.ts",
+  "find": "  ipcMain.handle(IpcChannel.WorkspaceGitEvidence, (_event, payload: { workspaceId: string }) =>",
+  "replace": "  ipcMain.handle(IpcChannel.WorkspaceListFiles, (_event, payload: { workspaceId: string }) =>",
+  "count": 1,
+  "pattern": "B3-23 |B3-5 |B3-6 ",
+  "specs": [
+   "zb81-git-evidence.spec.ts"
+  ],
+  "targets": [
+   "B3-23 "
+  ],
+  "controls": [
+   "B3-5 ",
+   "B3-6 "
+  ],
+  "desc": "main 没为 git 证据面通道注册 handler（渲染层通道死形态）"
+ },
+ {
+  "id": "OB49",
+  "file": "src/renderer/ChangesList.tsx",
+  "find": "        {workspaceId != null && <GitEvidenceSection workspaceId={workspaceId} />}",
+  "replace": "        {false && <GitEvidenceSection workspaceId={workspaceId} />}",
+  "count": 1,
+  "pattern": "B3-23 |B3-5 |B3-6 ",
+  "specs": [
+   "zb81-git-evidence.spec.ts"
+  ],
+  "targets": [
+   "B3-23 "
+  ],
+  "controls": [
+   "B3-5 ",
+   "B3-6 "
+  ],
+  "desc": "面板不挂 git 证据面区（审查面板合流缺失）"
+ },
+ {
+  "id": "OB50",
+  "file": "src/renderer/GitEvidence.tsx",
+  "find": "      .workspaceGitEvidence(workspaceId)",
+  "replace": "      .listWorkspaceFiles(workspaceId)",
+  "count": 1,
+  "pattern": "B3-23 |B3-5 |B3-6 ",
+  "specs": [
+   "zb81-git-evidence.spec.ts"
+  ],
+  "targets": [
+   "B3-23 "
+  ],
+  "controls": [
+   "B3-5 ",
+   "B3-6 "
+  ],
+  "desc": "渲染区读的不是 git 证据面"
+ },
+ {
+  "id": "OB51",
+  "file": "src/host-core/gitEvidence.ts",
+  "find": "(clean|smudge|process)$/i",
+  "replace": "(smudge|process)$/i",
+  "count": 1,
+  "pattern": "B3-25 |B3-26 |B3-27 |B3-28 |B3-17 ",
+  "specs": [
+   "zb81-git-evidence.spec.ts"
+  ],
+  "targets": [
+   "B3-25 ",
+   "B3-26 ",
+   "B3-27 "
+  ],
+  "controls": [
+   "B3-28 ",
+   "B3-17 "
+  ],
+  "desc": "filter 检测漏 clean 键（status / diff 执行的正是 clean）"
+ },
+ {
+  "id": "OB52",
+  "file": "src/host-core/gitEvidence.ts",
+  "find": "if (hasLocalFilterDriver(cfg.stdout.toString('utf8'))) return { state: 'unavailable', reason: GIT_LOCAL_FILTER_REASON }",
+  "replace": "if (false && hasLocalFilterDriver(cfg.stdout.toString('utf8'))) return { state: 'unavailable', reason: GIT_LOCAL_FILTER_REASON }",
+  "count": 1,
+  "pattern": "B3-26 |B3-27 |B3-23 |B3-17 |B3-28 ",
+  "specs": [
+   "zb81-git-evidence.spec.ts"
+  ],
+  "targets": [
+   "B3-26 ",
+   "B3-27 ",
+   "B3-23 "
+  ],
+  "controls": [
+   "B3-17 ",
+   "B3-28 "
+  ],
+  "desc": "filter 驱动在场也不拒（核心加固失效：会执行仓库可配置命令）"
+ },
+ {
+  "id": "OB53",
+  "file": "src/host-core/gitEvidence.ts",
+  "find": "if (cfg.truncated) {",
+  "replace": "if (false && cfg.truncated) {",
+  "count": 1,
+  "pattern": "B3-26 |B3-17 |B3-28 ",
+  "specs": [
+   "zb81-git-evidence.spec.ts"
+  ],
+  "targets": [
+   "B3-26 "
+  ],
+  "controls": [
+   "B3-17 ",
+   "B3-28 "
+  ],
+  "desc": "config 输出触闸仍放行（半份键名清单当无 filter）"
+ },
+ {
+  "id": "OB54",
+  "file": "src/host-core/gitEvidence.ts",
+  "find": "——证据面拒绝出证'",
+  "replace": "——证据面放行'",
+  "count": 1,
+  "pattern": "B3-26 |B3-27 |B3-17 ",
+  "specs": [
+   "zb81-git-evidence.spec.ts"
+  ],
+  "targets": [
+   "B3-26 ",
+   "B3-27 "
+  ],
+  "controls": [
+   "B3-17 "
+  ],
+  "desc": "拒绝原因文案漂移"
+ },
+ {
+  "id": "OB55",
+  "file": "src/host-core/gitEvidence.ts",
+  "find": "['config', '--local', '--list', '--name-only', '-z']",
+  "replace": "['config', '--list', '--name-only', '-z']",
+  "count": 1,
+  "pattern": "B3-8 |B3-23 |B3-26 ",
+  "specs": [
+   "zb81-git-evidence.spec.ts"
+  ],
+  "targets": [
+   "B3-8 ",
+   "B3-23 "
+  ],
+  "controls": [
+   "B3-26 "
+  ],
+  "desc": "config 检测不限仓库本地配置（混入全局 / 系统配置键）"
+ },
+ {
+  "id": "OB56",
+  "file": "src/host-core/gitEvidence.ts",
+  "find": "['rev-parse', 'symbolic-ref', 'status', 'diff', 'config']",
+  "replace": "['rev-parse', 'symbolic-ref', 'status', 'diff']",
+  "count": 1,
+  "pattern": "B3-23 |B3-8 |B3-25 ",
+  "specs": [
+   "zb81-git-evidence.spec.ts"
+  ],
+  "targets": [
+   "B3-23 ",
+   "B3-8 "
+  ],
+  "controls": [
+   "B3-25 "
+  ],
+  "desc": "只读子命令白名单漏 config（出站调用脱离白名单校验）"
+ },
+ {
+  "id": "OB57",
+  "file": "src/host-core/gitEvidence.ts",
+  "find": "const cfg = await run(gitEvidenceArgs(CONFIG_LOCAL_ARGS), cwd, base, GIT_SMALL_MAX_BYTES)",
+  "replace": "const cfg = await run(gitEvidenceArgs(CONFIG_LOCAL_ARGS), cwd, base, GIT_STATUS_MAX_BYTES)",
+  "count": 1,
+  "pattern": "B3-8 |B3-26 |B3-28 ",
+  "specs": [
+   "zb81-git-evidence.spec.ts"
+  ],
+  "targets": [
+   "B3-8 "
+  ],
+  "controls": [
+   "B3-26 ",
+   "B3-28 "
+  ],
+  "desc": "config 输出闸放宽到 8MB"
+ },
+ {
+  "id": "OB58",
+  "file": "src/host-core/gitEvidence.ts",
+  "find": "configNames.split('\\0')",
+  "replace": "configNames.split('\\n')",
+  "count": 1,
+  "pattern": "B3-25 |B3-26 |B3-27 |B3-28 |B3-17 ",
+  "specs": [
+   "zb81-git-evidence.spec.ts"
+  ],
+  "targets": [
+   "B3-25 ",
+   "B3-26 ",
+   "B3-27 "
+  ],
+  "controls": [
+   "B3-28 ",
+   "B3-17 "
+  ],
+  "desc": "键名按换行切分（-z 输出是 NUL 分隔——多键时漏检）"
+ }
+]

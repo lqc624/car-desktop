@@ -42,6 +42,7 @@ import { parseEventLine } from './model.ts'
 import { ASK_WHY, AUTHZ_RECHECK_TAIL, askWhyFileRule } from '../shared/authzCardRules.ts'
 import { fileActionOf, fsReadTool } from './tools.ts'
 import { shotReadTool } from './evidence.ts'
+import { verifyLogReadTool } from './verify-runner.ts'
 import { parseVisualVerdict, type VisualVerdict } from './visual-verdict.ts'
 import { assertSafeId } from './sessions.ts'
 import { resolveSubagentType } from './subagentTypes.ts'
@@ -322,12 +323,17 @@ export class SubagentManager {
 
   // ── T-K2-3：护栏（fail-visible——结构化错误交回模型，父链成对落痕） ──
 
-  /** 本会话累计派生数（父链 spawn 事件计数——append-only 链即真值，跨重启收敛） */
+  /**
+   * 本会话累计派生数（父链 spawn 事件计数——append-only 链即真值，跨重启收敛）。
+   * VB 批（Q-VB-5 用户裁决案 A）：宿主派生的验收器（subagentType='verifier'）**不占**模型扇出的累计名额——
+   * 验收是 Run 收口必经门，不该因执行者前期扇出多而永久卡死。
+   */
   cumulativeSpawns(): number {
     let n = 0
     for (const e of this.deps.parentLog.events) {
       if (e.kind !== 'system') continue
-      if (((e.payload ?? {}) as Record<string, unknown>)['type'] === 'subagent/spawn') n++
+      const p = (e.payload ?? {}) as Record<string, unknown>
+      if (p['type'] === 'subagent/spawn' && p['subagentType'] !== 'verifier') n++
     }
     return n
   }
@@ -366,7 +372,7 @@ export class SubagentManager {
 
   // ── T-K2-1：编排动作（父链编排事件 + 子链生命周期） ──
 
-  spawn(task: string, id?: string, type?: string): { ok: true; subagentId: string; state: 'running'; note: string } {
+  spawn(task: string, id?: string, type?: string, opts: { exemptCumulative?: boolean; verifyEvidenceDir?: string | null } = {}): { ok: true; subagentId: string; state: 'running'; note: string } {
     // 0.14.0（Z-3 / D-QD1-1）：类型声明档——缺省 readonly（现行为零变化）；未知 id fail-visible
     const spec = resolveSubagentType(type)
     // LX-5（0.36.0 · Q-LX5 声明档）：knowledge 档依赖工作区 knowledgeToolEnabled 实时开关——工厂缺席 / 开关关
@@ -379,7 +385,8 @@ export class SubagentManager {
       throw new Error(`CAR-E-SUBAGENT-CONC: 并发子 Agent 超上限（${active} ≥ ${this.maxConcurrent}）——护栏 fail-visible，禁静默排队`)
     }
     const cumulative = this.cumulativeSpawns()
-    if (cumulative >= this.maxCumulative) {
+    // VB 批（Q-VB-5）：exemptCumulative = 宿主验收派生不占累计名额（并发上限仍计）
+    if (!opts.exemptCumulative && cumulative >= this.maxCumulative) {
       throw new Error(`CAR-E-SUBAGENT-CUM: 本会话累计派生子 Agent 超上限（${cumulative} ≥ ${this.maxCumulative}）——护栏 fail-visible，禁静默排队`)
     }
     // K3（D-K2-2）：config 覆盖锚点 > 继承父现值（Q-A2）——service 层已在池/端点覆盖激活时置 undefined
@@ -454,6 +461,10 @@ export class SubagentManager {
           throw new Error('CAR-E-SUBAGENT-WHITELIST: 白名单条目未接线（knowledge_read）——子面工具定义缺失（或工作区知识工具开关未开）')
         }
         specDefs.push(kt)
+      } else if (name === 'verify_read') {
+        // VB2 批二：verifier 档——影子副本验证证据的受管读面（userData/acceptance-evidence；按文件名、无路径轴）。
+        // 本次验收没有证据目录（契约无 verify.commands / 执行器未装配）= 工具照挂、调用即报错（不静默返回空）
+        specDefs.push(verifyLogReadTool(opts.verifyEvidenceDir ?? null))
       } else {
         throw new Error(`CAR-E-SUBAGENT-WHITELIST: 白名单条目未接线（${name}）——子面工具定义缺失`)
       }
@@ -697,6 +708,25 @@ export class SubagentManager {
     return child.log.events as readonly SessionEventDTO[]
   }
 
+  /**
+   * VB 批：验收器子链的只读取证面——末条带文字的 assistant（verdict JSON 所在）与 fs_read 实际读过的路径。
+   * 供宿主验收门解析 verdict 并校验证据锚点（file: 锚点认验收器真正读过的文件）。
+   */
+  childEvidence(subagentId: string): { lastAssistantText: string | null; readFiles: string[] } | null {
+    const child = this.children.get(subagentId)
+    if (!child) return null
+    let last: string | null = null
+    const files: string[] = []
+    for (const e of child.log.events as unknown as readonly ChainEvent[]) {
+      if (e.kind === 'assistant' && typeof e.payload === 'string' && e.payload.trim()) last = e.payload
+      if (e.kind === 'toolCall' && (e.payload as { tool?: string } | null)?.tool === 'fs_read') {
+        const p = ((e.payload as { args?: { path?: unknown } } | null)?.args ?? {}).path
+        if (typeof p === 'string') files.push(p)
+      }
+    }
+    return { lastAssistantText: last, readFiles: files }
+  }
+
   kill(subagentId: string): { ok: true; subagentId: string; note: string } {
     const child = this.children.get(subagentId)
     if (!child) throw new Error(`CAR-E-SUBAGENT-UNKNOWN: 子 Agent 不存在（${subagentId}）`)
@@ -752,6 +782,15 @@ export class SubagentManager {
         child.authz.decideByRule(
           { authorizationId: `${child.sessionId}:ro-tool:${call.tool}:${call.id}`, actor: 'user', capability: 'fs-read', resource: 'browser-shots（userData/browser-shots 受管证据）' },
           { decision: 'APPROVED', reason: 'ro-toolface auto-approve（shot_read——visual 判定档受管证据读面）' },
+        )
+        return true
+      }
+      // ⓪⁼（VB2 批二）：verify_read——影子副本验证证据受管读面直判（verifier 档专属；按文件名读 userData/
+      // acceptance-evidence 下的 *.log，无路径轴、不碰规则面；redact 在工具 run 内承担）。审计落子链
+      if (call.tool === 'verify_read') {
+        child.authz.decideByRule(
+          { authorizationId: `${child.sessionId}:ro-tool:${call.tool}:${call.id}`, actor: 'user', capability: 'fs-read', resource: 'acceptance-evidence（userData/acceptance-evidence 受管证据）' },
+          { decision: 'APPROVED', reason: 'ro-toolface auto-approve（verify_read——verifier 档受管证据读面）' },
         )
         return true
       }

@@ -1,0 +1,1367 @@
+[
+ {
+  "id": "VB201",
+  "file": "src/host-core/session-handle.ts",
+  "find": "      if (this.deps.workspaceAcceptanceEnabled?.() ?? false) {",
+  "replace": "      if (true) {",
+  "count": 1,
+  "pattern": "zb75-3 |zb75-4 |zb75-6 ",
+  "specs": [
+   "zb75-acceptance-batch2.spec.ts"
+  ],
+  "targets": [
+   "zb75-3",
+   "zb75-4"
+  ],
+  "controls": [
+   "zb75-6"
+  ],
+  "desc": "工作区开关被绕过：文件类来源不经开关直接生效"
+ },
+ {
+  "id": "VB202",
+  "file": "src/host-core/session-handle.ts",
+  "find": "        if (skill) return skill",
+  "replace": "        if (skill) return { kind: 'workspace', content: skill.content, refs: skill.refs }",
+  "count": 1,
+  "pattern": "zb75-4 |zb75-3 ",
+  "specs": [
+   "zb75-acceptance-batch2.spec.ts"
+  ],
+  "targets": [
+   "zb75-4"
+  ],
+  "controls": [
+   "zb75-3"
+  ],
+  "desc": "第 2 级技能契约被标成 workspace 来源"
+ },
+ {
+  "id": "VB203",
+  "file": "src/host-core/session-handle.ts",
+  "find": "      if (explicit && explicit.trim()) return { kind: 'explicit', content: explicit }",
+  "replace": "      if (false && explicit) return { kind: 'explicit', content: explicit }",
+  "count": 1,
+  "pattern": "zb75-5 |zb75-1 ",
+  "specs": [
+   "zb75-acceptance-batch2.spec.ts"
+  ],
+  "targets": [
+   "zb75-5"
+  ],
+  "controls": [
+   "zb75-1"
+  ],
+  "desc": "第 1 级会话显式契约被丢弃"
+ },
+ {
+  "id": "VB204",
+  "file": "src/host-core/session-handle.ts",
+  "find": "    return { kind: 'skill', content: parts.length === 1 ? parts[0]!.content : composeSkillSpec(parts), refs: parts.map((p) => p.skillId) }",
+  "replace": "    return { kind: 'skill', content: composeSkillSpec(parts), refs: parts.map((p) => p.skillId) }",
+  "count": 1,
+  "pattern": "zb75-4 |zb75-5 ",
+  "specs": [
+   "zb75-acceptance-batch2.spec.ts"
+  ],
+  "targets": [
+   "zb75-4"
+  ],
+  "controls": [
+   "zb75-5"
+  ],
+  "desc": "单技能契约不按原文冻结（被改写成合并件）"
+ },
+ {
+  "id": "VB205",
+  "file": "src/host-core/session-handle.ts",
+  "find": "      return { kind: 'error', message: `契约来源读取失败：${err instanceof Error ? err.message : String(err)}` }",
+  "replace": "      return null",
+  "count": 1,
+  "pattern": "zb75-6 |zb75-4 ",
+  "specs": [
+   "zb75-acceptance-batch2.spec.ts"
+  ],
+  "targets": [
+   "zb75-6"
+  ],
+  "controls": [
+   "zb75-4"
+  ],
+  "desc": "契约来源读取失败按「无契约」放行（fail-open）"
+ },
+ {
+  "id": "VB206",
+  "file": "src/host-core/session-handle.ts",
+  "find": "        this.guardContinuation(close, verdict)",
+  "replace": "        this.scheduleRound(verdict); this.kickPump()",
+  "count": 1,
+  "pattern": "zb75-1 |zb75-2 |zb75-3 ",
+  "specs": [
+   "zb75-acceptance-batch2.spec.ts"
+  ],
+  "targets": [
+   "zb75-1",
+   "zb75-2"
+  ],
+  "controls": [
+   "zb75-3"
+  ],
+  "desc": "续轮入口守卫整体跳过（R3 等人 / R4 链残缺都不看）"
+ },
+ {
+  "id": "VB207",
+  "file": "src/host-core/session-handle.ts",
+  "find": "    const evidenceDir = runner && spec.verify.commands.length > 0 ? path.join(runner.evidenceRoot, safeSegment(fl.runId), fl.specHash) : null",
+  "replace": "    const evidenceDir = runner ? path.join(runner.evidenceRoot, safeSegment(fl.runId), fl.specHash) : null",
+  "count": 1,
+  "pattern": "zb75-15 |zb75-7 ",
+  "specs": [
+   "zb75-acceptance-batch2.spec.ts"
+  ],
+  "targets": [
+   "zb75-15"
+  ],
+  "controls": [
+   "zb75-7"
+  ],
+  "desc": "verify_read 证据目录不按契约有无命令门控"
+ },
+ {
+  "id": "VB208",
+  "file": "src/host-core/session-handle.ts",
+  "find": "this.humanTakeoverAfter(fl.verifySeq) ? 'human-first' : null",
+  "replace": "this.humanTakeoverAfter(fl.spawnSeq) ? 'human-first' : null",
+  "count": 1,
+  "pattern": "zb75-13 |zb75-7 |zb75-1 ",
+  "specs": [
+   "zb75-acceptance-batch2.spec.ts"
+  ],
+  "targets": [
+   "zb75-13",
+   "zb75-7"
+  ],
+  "controls": [
+   "zb75-1"
+  ],
+  "desc": "人类优先锚点用错（spawnSeq 而非 verifySeq）"
+ },
+ {
+  "id": "VB209",
+  "file": "src/host-core/session-handle.ts",
+  "find": "    if (this.policy === 'readonly') return 'skip'",
+  "replace": "    if (this.policy === 'readonly') return 'allow'",
+  "count": 1,
+  "pattern": "zb75-9 |zb75-7 ",
+  "specs": [
+   "zb75-acceptance-batch2.spec.ts"
+  ],
+  "targets": [
+   "zb75-9"
+  ],
+  "controls": [
+   "zb75-7"
+  ],
+  "desc": "只读策略下验证命令照跑"
+ },
+ {
+  "id": "VB210",
+  "file": "src/host-core/session-handle.ts",
+  "find": "        this.verifyCommandGrants.add(item.command)",
+  "replace": "        void 0",
+  "count": 1,
+  "pattern": "zb75-10 |zb75-7 ",
+  "specs": [
+   "zb75-acceptance-batch2.spec.ts"
+  ],
+  "targets": [
+   "zb75-10"
+  ],
+  "controls": [
+   "zb75-7"
+  ],
+  "desc": "「会话内放行」后同命令本会话仍要问"
+ },
+ {
+  "id": "VB211",
+  "file": "src/host-core/session-handle.ts",
+  "find": "`${this.sessionId}:${fl.runId}:verify-command:ask:${index}`",
+  "replace": "`${this.sessionId}:${fl.runId}:verify-command:ask:0`",
+  "count": 1,
+  "pattern": "zb75-10 |zb75-7 ",
+  "specs": [
+   "zb75-acceptance-batch2.spec.ts"
+  ],
+  "targets": [
+   "zb75-10"
+  ],
+  "controls": [
+   "zb75-7"
+  ],
+  "desc": "人审卡 id 不带命令序号（逐条问退化成同 id）"
+ },
+ {
+  "id": "VB212",
+  "file": "src/host-core/session-handle.ts",
+  "find": "    if (cd?.tier === 'deny') {",
+  "replace": "    if (false) {",
+  "count": 1,
+  "pattern": "zb75-18 |zb75-10 ",
+  "specs": [
+   "zb75-acceptance-batch2.spec.ts"
+  ],
+  "targets": [
+   "zb75-18"
+  ],
+  "controls": [
+   "zb75-10"
+  ],
+  "desc": "deny 档规则被忽略（验证命令照样进人审 / 执行）"
+ },
+ {
+  "id": "VB213",
+  "file": "src/host-core/session-handle.ts",
+  "find": "    if (cd?.tier === 'allow') {",
+  "replace": "    if (false) {",
+  "count": 1,
+  "pattern": "zb75-18 |zb75-10 ",
+  "specs": [
+   "zb75-acceptance-batch2.spec.ts"
+  ],
+  "targets": [
+   "zb75-18"
+  ],
+  "controls": [
+   "zb75-10"
+  ],
+  "desc": "allow 档规则被忽略（不问直接跑退化成要问）"
+ },
+ {
+  "id": "VB214",
+  "file": "src/host-core/session-handle.ts",
+  "find": "    if ((cd && askRules.every((r) => this.commandGrants.has(r.id))) || (!cd && this.policy === 'session')) {",
+  "replace": "    if ((!cd && this.policy === 'session')) {",
+  "count": 1,
+  "pattern": "zb75-18 |zb75-10 ",
+  "specs": [
+   "zb75-acceptance-batch2.spec.ts"
+  ],
+  "targets": [
+   "zb75-18"
+  ],
+  "controls": [
+   "zb75-10"
+  ],
+  "desc": "ask 规则会话级豁免不生效"
+ },
+ {
+  "id": "VB215",
+  "file": "src/host-core/session-handle.ts",
+  "find": "...(askRules.length ? { commandRules: askRules.map((r) => ({ id: r.id, ...(r.note ? { note: r.note } : {}), ...(this.commandGrants.has(r.id) ? { granted: true } : {}) })) } : {})",
+  "replace": "",
+  "count": 1,
+  "pattern": "zb75-18 |zb75-10 ",
+  "specs": [
+   "zb75-acceptance-batch2.spec.ts"
+  ],
+  "targets": [
+   "zb75-18"
+  ],
+  "controls": [
+   "zb75-10"
+  ],
+  "desc": "人审卡不带命中的命令规则"
+ },
+ {
+  "id": "VB216",
+  "file": "src/host-core/session-handle.ts",
+  "find": "    if (this.acceptanceInFlight?.verifyAbort) {",
+  "replace": "    if (false) {",
+  "count": 1,
+  "pattern": "zb75-12 |zb75-11 ",
+  "specs": [
+   "zb75-acceptance-batch2.spec.ts"
+  ],
+  "targets": [
+   "zb75-12"
+  ],
+  "controls": [
+   "zb75-11"
+  ],
+  "desc": "会话关闭不中止在途验证"
+ },
+ {
+  "id": "VB217",
+  "file": "src/host-core/session-handle.ts",
+  "find": "run: { outcome: 'aborted', shadow: null, workspaceUnchanged: false, changedPaths: [], note: '宿主重启时影子副本验证在途——命令结果不明，验证后指纹未复核', commands: [] },",
+  "replace": "run: { outcome: 'aborted', shadow: null, workspaceUnchanged: true, changedPaths: [], note: '宿主重启时影子副本验证在途——命令结果不明，验证后指纹未复核', commands: [] },",
+  "count": 1,
+  "pattern": "zb75-12 |zb75-11 ",
+  "specs": [
+   "zb75-acceptance-batch2.spec.ts"
+  ],
+  "targets": [
+   "zb75-12"
+  ],
+  "controls": [
+   "zb75-11"
+  ],
+  "desc": "重启补记谎报「工作区未改动」"
+ },
+ {
+  "id": "VB219",
+  "file": "src/host-core/session-handle.ts",
+  "find": "      if (this.runTerminalAfter(run.runId, s.seq)) continue",
+  "replace": "      if (false) continue",
+  "count": 2,
+  "pattern": "zb75-19 |zb75-12 ",
+  "specs": [
+   "zb75-acceptance-batch2.spec.ts"
+  ],
+  "targets": [
+   "zb75-19"
+  ],
+  "controls": [
+   "zb75-12"
+  ],
+  "desc": "重启恢复给已终态的 Run 翻旧账（① 验收器在途 + ①′ 验证在途两处同形守卫）"
+ },
+ {
+  "id": "VB221",
+  "file": "src/host-core/acceptance-verdict.ts",
+  "find": "    if (e.kind !== 'system') continue",
+  "replace": "    if (false) continue",
+  "count": 1,
+  "pattern": "zb73-8 |zb73-9 ",
+  "specs": [
+   "zb73-acceptance-verdict.spec.ts"
+  ],
+  "targets": [
+   "zb73-8"
+  ],
+  "controls": [
+   "zb73-9"
+  ],
+  "desc": "技能引用集认非 system 事件（执行者可伪造）"
+ },
+ {
+  "id": "VB222",
+  "file": "src/host-core/acceptance-verdict.ts",
+  "find": "    if (!meta || meta['injection'] !== 'capability') continue",
+  "replace": "    if (!meta) continue",
+  "count": 1,
+  "pattern": "zb73-8 |zb73-9 ",
+  "specs": [
+   "zb73-acceptance-verdict.spec.ts"
+  ],
+  "targets": [
+   "zb73-8"
+  ],
+  "controls": [
+   "zb73-9"
+  ],
+  "desc": "技能引用集不校验注入类型"
+ },
+ {
+  "id": "VB223",
+  "file": "src/host-core/acceptance-verdict.ts",
+  "find": "    if (meta['op'] !== 'add' && meta['op'] !== 'remove') continue",
+  "replace": "    if (false) continue",
+  "count": 1,
+  "pattern": "zb73-8 |zb73-9 ",
+  "specs": [
+   "zb73-acceptance-verdict.spec.ts"
+  ],
+  "targets": [
+   "zb73-8"
+  ],
+  "controls": [
+   "zb73-9"
+  ],
+  "desc": "非 add / remove 的 op 当作 remove"
+ },
+ {
+  "id": "VB224",
+  "file": "src/host-core/acceptance-verdict.ts",
+  "find": "    if (typeof id !== 'string' || !id) continue",
+  "replace": "    if (false) continue",
+  "count": 1,
+  "pattern": "zb73-8 |zb73-9 ",
+  "specs": [
+   "zb73-acceptance-verdict.spec.ts"
+  ],
+  "targets": [
+   "zb73-8"
+  ],
+  "controls": [
+   "zb73-9"
+  ],
+  "desc": "坏形态 refId 进技能引用集"
+ },
+ {
+  "id": "VB225",
+  "file": "src/host-core/acceptance-verdict.ts",
+  "find": "    state.set(id, meta['op'] === 'add')",
+  "replace": "    state.set(id, true)",
+  "count": 1,
+  "pattern": "zb73-8 |zb73-9 ",
+  "specs": [
+   "zb73-acceptance-verdict.spec.ts"
+  ],
+  "targets": [
+   "zb73-8"
+  ],
+  "controls": [
+   "zb73-9"
+  ],
+  "desc": "remove 当作 add"
+ },
+ {
+  "id": "VB226",
+  "file": "src/host-core/acceptance-verdict.ts",
+  "find": "emitScalar(`${p.skillId}/${c.id}`, 'verify.commands.id')",
+  "replace": "emitScalar(`${c.id}`, 'verify.commands.id')",
+  "count": 1,
+  "pattern": "zb73-9 |zb73-8 ",
+  "specs": [
+   "zb73-acceptance-verdict.spec.ts"
+  ],
+  "targets": [
+   "zb73-9"
+  ],
+  "controls": [
+   "zb73-8"
+  ],
+  "desc": "合并件命令 id 不加技能前缀"
+ },
+ {
+  "id": "VB227",
+  "file": "src/host-core/acceptance-verdict.ts",
+  "find": "emitScalar(`${p.skillId}/${a.id}`, 'acceptance.id')",
+  "replace": "emitScalar(`${a.id}`, 'acceptance.id')",
+  "count": 1,
+  "pattern": "zb73-9 |zb73-8 ",
+  "specs": [
+   "zb73-acceptance-verdict.spec.ts"
+  ],
+  "targets": [
+   "zb73-9"
+  ],
+  "controls": [
+   "zb73-8"
+  ],
+  "desc": "合并件条款 id 不加技能前缀"
+ },
+ {
+  "id": "VB228",
+  "file": "src/host-core/acceptance-verdict.ts",
+  "find": "if (parsed.some((s) => s.verify.requireAfterLastWrite)) head.push('  requireAfterLastWrite: true')",
+  "replace": "if (parsed.every((s) => s.verify.requireAfterLastWrite)) head.push('  requireAfterLastWrite: true')",
+  "count": 1,
+  "pattern": "zb73-9 |zb73-8 ",
+  "specs": [
+   "zb73-acceptance-verdict.spec.ts"
+  ],
+  "targets": [
+   "zb73-9"
+  ],
+  "controls": [
+   "zb73-8"
+  ],
+  "desc": "requireAfterLastWrite 取或写成取与"
+ },
+ {
+  "id": "VB229",
+  "file": "src/host-core/acceptance-verdict.ts",
+  "find": "if (parsed.every((s) => s.detachTasks)) head.push('detachTasks: true')",
+  "replace": "if (parsed.some((s) => s.detachTasks)) head.push('detachTasks: true')",
+  "count": 1,
+  "pattern": "zb73-9 |zb73-8 ",
+  "specs": [
+   "zb73-acceptance-verdict.spec.ts"
+  ],
+  "targets": [
+   "zb73-9"
+  ],
+  "controls": [
+   "zb73-8"
+  ],
+  "desc": "detachTasks 取与写成取或"
+ },
+ {
+  "id": "VB230",
+  "file": "src/host-core/acceptance-verdict.ts",
+  "find": "if (!r.ok) throw new Error(`技能 ${p.skillId} 的 GOALS.md 无法解析：${r.error}`)",
+  "replace": "if (!r.ok) return { verify: { commands: [], requireAfterLastWrite: false }, acceptance: [], detachTasks: false, body: '', content: '' }",
+  "count": 1,
+  "pattern": "zb73-9 |zb73-8 ",
+  "specs": [
+   "zb73-acceptance-verdict.spec.ts"
+  ],
+  "targets": [
+   "zb73-9"
+  ],
+  "controls": [
+   "zb73-8"
+  ],
+  "desc": "坏形态技能契约不抛错（静默当空契约）"
+ },
+ {
+  "id": "VB231",
+  "file": "src/host-core/acceptance-verdict.ts",
+  "find": "if (parts.length === 0) throw new Error('composeSkillSpec：无技能契约可合并')",
+  "replace": "if (parts.length === 0) return ''",
+  "count": 1,
+  "pattern": "zb73-9 |zb73-8 ",
+  "specs": [
+   "zb73-acceptance-verdict.spec.ts"
+  ],
+  "targets": [
+   "zb73-9"
+  ],
+  "controls": [
+   "zb73-8"
+  ],
+  "desc": "空技能集合并不抛错"
+ },
+ {
+  "id": "VB232",
+  "file": "src/host-core/acceptance-verdict.ts",
+  "find": "if (v.startsWith('\"') && !v.includes(\"'\")) return `'${v}'`",
+  "replace": "if (false) return v",
+  "count": 1,
+  "pattern": "zb73-9 |zb73-8 ",
+  "specs": [
+   "zb73-acceptance-verdict.spec.ts"
+  ],
+  "targets": [
+   "zb73-9"
+  ],
+  "controls": [
+   "zb73-8"
+  ],
+  "desc": "引号包裹的标量不换引号（往返改值）"
+ },
+ {
+  "id": "VB233",
+  "file": "src/host-core/acceptance-verdict.ts",
+  "find": "    throw new Error(`${what} 首尾为引号且两种引号并存——受限 YAML 头无法无损表示`)",
+  "replace": "    return v",
+  "count": 1,
+  "pattern": "zb73-9 |zb73-8 ",
+  "specs": [
+   "zb73-acceptance-verdict.spec.ts"
+  ],
+  "targets": [
+   "zb73-9"
+  ],
+  "controls": [
+   "zb73-8"
+  ],
+  "desc": "无法无损表示的标量不抛错"
+ },
+ {
+  "id": "VB234",
+  "file": "src/host-core/acceptance-verdict.ts",
+  "find": "if (p['runId'] !== runId || p['acceptanceKey'] !== acceptanceKey || p['phase'] !== 'end') continue",
+  "replace": "if (p['runId'] !== runId || p['phase'] !== 'end') continue",
+  "count": 1,
+  "pattern": "zb73-10 |zb73-11 ",
+  "specs": [
+   "zb73-acceptance-verdict.spec.ts"
+  ],
+  "targets": [
+   "zb73-10"
+  ],
+  "controls": [
+   "zb73-11"
+  ],
+  "desc": "验证事实不按 acceptanceKey 配对"
+ },
+ {
+  "id": "VB235",
+  "file": "src/host-core/acceptance-verdict.ts",
+  "find": "workspaceUnchanged: run['workspaceUnchanged'] === true,",
+  "replace": "workspaceUnchanged: run['workspaceUnchanged'] !== false,",
+  "count": 1,
+  "pattern": "zb73-10 |zb73-11 ",
+  "specs": [
+   "zb73-acceptance-verdict.spec.ts"
+  ],
+  "targets": [
+   "zb73-10"
+  ],
+  "controls": [
+   "zb73-11"
+  ],
+  "desc": "workspaceUnchanged 非字面 true 也当 true"
+ },
+ {
+  "id": "VB236",
+  "file": "src/host-core/acceptance-verdict.ts",
+  "find": "outcome: VERIFY_COMMAND_OUTCOMES.has(outcome) ? (outcome as VerifyCommandOutcome) : 'error',",
+  "replace": "outcome: outcome as VerifyCommandOutcome,",
+  "count": 1,
+  "pattern": "zb73-10 |zb73-11 ",
+  "specs": [
+   "zb73-acceptance-verdict.spec.ts"
+  ],
+  "targets": [
+   "zb73-10"
+  ],
+  "controls": [
+   "zb73-11"
+  ],
+  "desc": "未知命令 outcome 不降级为 error"
+ },
+ {
+  "id": "VB237",
+  "file": "src/host-core/acceptance-verdict.ts",
+  "find": "outcome: VERIFY_RUN_OUTCOMES.has(outcome) ? (outcome as VerifyRunOutcomeKind) : 'error',",
+  "replace": "outcome: outcome as VerifyRunOutcomeKind,",
+  "count": 1,
+  "pattern": "zb73-10 |zb73-11 ",
+  "specs": [
+   "zb73-acceptance-verdict.spec.ts"
+  ],
+  "targets": [
+   "zb73-10"
+  ],
+  "controls": [
+   "zb73-11"
+  ],
+  "desc": "未知 run outcome 不降级为 error"
+ },
+ {
+  "id": "VB238",
+  "file": "src/host-core/acceptance-verdict.ts",
+  "find": ".slice(0, 20),",
+  "replace": ".slice(0, 200),",
+  "count": 1,
+  "pattern": "zb73-10 |zb73-11 ",
+  "specs": [
+   "zb73-acceptance-verdict.spec.ts"
+  ],
+  "targets": [
+   "zb73-10"
+  ],
+  "controls": [
+   "zb73-11"
+  ],
+  "desc": "差异清单不封顶"
+ },
+ {
+  "id": "VB239",
+  "file": "src/host-core/acceptance-verdict.ts",
+  "find": "  if (spec.verify.commands.length > 0) {",
+  "replace": "  if (true) {",
+  "count": 1,
+  "pattern": "zb73-10 |zb73-11 ",
+  "specs": [
+   "zb73-acceptance-verdict.spec.ts"
+  ],
+  "targets": [
+   "zb73-10"
+  ],
+  "controls": [
+   "zb73-11"
+  ],
+  "desc": "契约无命令也造 verify 视图"
+ },
+ {
+  "id": "VB240",
+  "file": "src/host-core/acceptance-verdict.ts",
+  "find": "verify = { ran: false, reason: key ? '契约声明了 verify.commands，但宿主影子副本验证没有产出记录' : '本次验收未启用影子副本验证' }",
+  "replace": "verify = { ran: false, reason: key ? '本次验收未启用影子副本验证' : '契约声明了 verify.commands，但宿主影子副本验证没有产出记录' }",
+  "count": 1,
+  "pattern": "zb73-10 |zb73-11 ",
+  "specs": [
+   "zb73-acceptance-verdict.spec.ts"
+  ],
+  "targets": [
+   "zb73-10"
+  ],
+  "controls": [
+   "zb73-11"
+  ],
+  "desc": "verify 未跑原因对调"
+ },
+ {
+  "id": "VB241",
+  "file": "src/host-core/acceptance-verdict.ts",
+  "find": "const hostPassed = verify?.ran === true && verify.run.outcome === 'passed' && verify.run.workspaceUnchanged",
+  "replace": "const hostPassed = verify?.ran === true && verify.run.outcome === 'passed'",
+  "count": 1,
+  "pattern": "zb73-10 |zb73-11 ",
+  "specs": [
+   "zb73-acceptance-verdict.spec.ts"
+  ],
+  "targets": [
+   "zb73-10"
+  ],
+  "controls": [
+   "zb73-11"
+  ],
+  "desc": "验证期间工作区有改动仍算独立验证"
+ },
+ {
+  "id": "VB242",
+  "file": "src/host-core/acceptance-verdict.ts",
+  "find": "      if (!v.run.workspaceUnchanged) return { ok: false, kind: 'rejected-pass', rejectedPassReason: 'workspace-changed-during-verify',",
+  "replace": "      if (false) return { ok: false, kind: 'rejected-pass', rejectedPassReason: 'workspace-changed-during-verify',",
+  "count": 1,
+  "pattern": "zb73-11 |zb73-10 ",
+  "specs": [
+   "zb73-acceptance-verdict.spec.ts"
+  ],
+  "targets": [
+   "zb73-11"
+  ],
+  "controls": [
+   "zb73-10"
+  ],
+  "desc": "验证期间工作区有改动不驳回 pass"
+ },
+ {
+  "id": "VB243",
+  "file": "src/host-core/acceptance-verdict.ts",
+  "find": "      if (v.run.outcome === 'failed' || bad.length > 0) return",
+  "replace": "      if (false) return",
+  "count": 1,
+  "pattern": "zb73-11 |zb73-10 ",
+  "specs": [
+   "zb73-acceptance-verdict.spec.ts"
+  ],
+  "targets": [
+   "zb73-11"
+  ],
+  "controls": [
+   "zb73-10"
+  ],
+  "desc": "命令失败不驳回 pass"
+ },
+ {
+  "id": "VB244",
+  "file": "src/host-core/acceptance-verdict.ts",
+  "find": "      if (v.run.outcome === 'timed-out') return",
+  "replace": "      if (false) return",
+  "count": 1,
+  "pattern": "zb73-11 |zb73-10 ",
+  "specs": [
+   "zb73-acceptance-verdict.spec.ts"
+  ],
+  "targets": [
+   "zb73-11"
+  ],
+  "controls": [
+   "zb73-10"
+  ],
+  "desc": "命令超时不驳回 pass"
+ },
+ {
+  "id": "VB245",
+  "file": "src/host-core/acceptance-verdict.ts",
+  "find": "    return c && c.outcome === 'passed' ? { ok: true } : { ok: false, why: 'verify 命令不在本轮影子副本验证里或未 passed' }",
+  "replace": "    return c ? { ok: true } : { ok: false, why: 'verify 命令不在本轮影子副本验证里或未 passed' }",
+  "count": 1,
+  "pattern": "zb73-11 |zb73-10 ",
+  "specs": [
+   "zb73-acceptance-verdict.spec.ts"
+  ],
+  "targets": [
+   "zb73-11"
+  ],
+  "controls": [
+   "zb73-10"
+  ],
+  "desc": "verify: 锚认未通过的命令"
+ },
+ {
+  "id": "VB246",
+  "file": "src/host-core/verify-runner.ts",
+  "find": "if (commands.length > VERIFY_COMMANDS_MAX) throw",
+  "replace": "if (commands.length > VERIFY_COMMANDS_MAX + 1) throw",
+  "count": 1,
+  "pattern": "zb76-1 |zb75-16 |zb76-4 ",
+  "specs": [
+   "zb76-verify-runner.spec.ts",
+   "zb75-acceptance-batch2.spec.ts"
+  ],
+  "targets": [
+   "zb76-1",
+   "zb75-16"
+  ],
+  "controls": [
+   "zb76-4"
+  ],
+  "desc": "命令条数上限放宽"
+ },
+ {
+  "id": "VB247",
+  "file": "src/host-core/verify-runner.ts",
+  "find": "if (!c.id || !/^[A-Za-z0-9][\\w./-]*$/.test(c.id)) throw",
+  "replace": "if (!c.id) throw",
+  "count": 1,
+  "pattern": "zb76-1 |zb76-4 ",
+  "specs": [
+   "zb76-verify-runner.spec.ts"
+  ],
+  "targets": [
+   "zb76-1"
+  ],
+  "controls": [
+   "zb76-4"
+  ],
+  "desc": "命令 id 形态不校验"
+ },
+ {
+  "id": "VB248",
+  "file": "src/host-core/verify-runner.ts",
+  "find": "    if (seen.has(c.id)) throw new Error(`CAR-E-VERIFY-PLAN: verify.commands 条目 id 重复（${c.id}）`)",
+  "replace": "    if (false) throw new Error(`CAR-E-VERIFY-PLAN: verify.commands 条目 id 重复（${c.id}）`)",
+  "count": 1,
+  "pattern": "zb76-1 |zb76-4 ",
+  "specs": [
+   "zb76-verify-runner.spec.ts"
+  ],
+  "targets": [
+   "zb76-1"
+  ],
+  "controls": [
+   "zb76-4"
+  ],
+  "desc": "重复 id 不拒"
+ },
+ {
+  "id": "VB249",
+  "file": "src/host-core/verify-runner.ts",
+  "find": "    if (!c.run.trim()) throw new Error(`CAR-E-VERIFY-PLAN: verify.commands 条目 ${c.id} 的 run 为空`)",
+  "replace": "    if (false) throw new Error(`CAR-E-VERIFY-PLAN: verify.commands 条目 ${c.id} 的 run 为空`)",
+  "count": 1,
+  "pattern": "zb76-1 |zb76-4 ",
+  "specs": [
+   "zb76-verify-runner.spec.ts"
+  ],
+  "targets": [
+   "zb76-1"
+  ],
+  "controls": [
+   "zb76-4"
+  ],
+  "desc": "空命令不拒"
+ },
+ {
+  "id": "VB250",
+  "file": "src/host-core/verify-runner.ts",
+  "find": "timeoutMs: Math.min(timeoutMs, VERIFY_TIMEOUT_MAX_MS)",
+  "replace": "timeoutMs: timeoutMs",
+  "count": 1,
+  "pattern": "zb76-1 |zb76-4 ",
+  "specs": [
+   "zb76-verify-runner.spec.ts"
+  ],
+  "targets": [
+   "zb76-1"
+  ],
+  "controls": [
+   "zb76-4"
+  ],
+  "desc": "时限不封顶"
+ },
+ {
+  "id": "VB251",
+  "file": "src/host-core/verify-runner.ts",
+  "find": "const timeoutMs = c.timeoutMs === undefined ? VERIFY_TIMEOUT_DEFAULT_MS : c.timeoutMs",
+  "replace": "const timeoutMs = c.timeoutMs === undefined ? VERIFY_TIMEOUT_MAX_MS : c.timeoutMs",
+  "count": 1,
+  "pattern": "zb76-1 |zb76-4 ",
+  "specs": [
+   "zb76-verify-runner.spec.ts"
+  ],
+  "targets": [
+   "zb76-1"
+  ],
+  "controls": [
+   "zb76-4"
+  ],
+  "desc": "缺省时限挪到硬顶"
+ },
+ {
+  "id": "VB252",
+  "file": "src/host-core/verify-runner.ts",
+  "find": "return s.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 64) || '_'",
+  "replace": "return s.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64) || '_'",
+  "count": 1,
+  "pattern": "zb76-1 |zb76-4 ",
+  "specs": [
+   "zb76-verify-runner.spec.ts"
+  ],
+  "targets": [
+   "zb76-1"
+  ],
+  "controls": [
+   "zb76-4"
+  ],
+  "desc": "路径段消毒改成删字符"
+ },
+ {
+  "id": "VB253",
+  "file": "src/host-core/verify-runner.ts",
+  "find": "export const SHADOW_EXCLUDE_DIRS: readonly string[] = ['.git', 'node_modules', '.car']",
+  "replace": "export const SHADOW_EXCLUDE_DIRS: readonly string[] = ['.git', 'node_modules']",
+  "count": 1,
+  "pattern": "zb76-2 |zb76-3 |zb76-10 |zb76-1 ",
+  "specs": [
+   "zb76-verify-runner.spec.ts"
+  ],
+  "targets": [
+   "zb76-2",
+   "zb76-3",
+   "zb76-10"
+  ],
+  "controls": [
+   "zb76-1"
+  ],
+  "desc": "副本不排除 .car（宿主状态目录）"
+ },
+ {
+  "id": "VB255",
+  "file": "src/host-core/verify-runner.ts",
+  "find": "      if (out.length > maxFiles) throw new Error(`CAR-E-SHADOW-CAP: 工作区文件数超上限",
+  "replace": "      if (out.length > maxFiles + 1000) throw new Error(`CAR-E-SHADOW-CAP: 工作区文件数超上限",
+  "count": 1,
+  "pattern": "zb76-2 |zb76-4 ",
+  "specs": [
+   "zb76-verify-runner.spec.ts"
+  ],
+  "targets": [
+   "zb76-2"
+  ],
+  "controls": [
+   "zb76-4"
+  ],
+  "desc": "文件数帽放宽"
+ },
+ {
+  "id": "VB256",
+  "file": "src/host-core/verify-runner.ts",
+  "find": "      if (bytes > maxBytes) throw new Error(`CAR-E-SHADOW-CAP: 工作区体量超上限",
+  "replace": "      if (bytes > maxBytes * 1000) throw new Error(`CAR-E-SHADOW-CAP: 工作区体量超上限",
+  "count": 1,
+  "pattern": "zb76-2 |zb76-4 ",
+  "specs": [
+   "zb76-verify-runner.spec.ts"
+  ],
+  "targets": [
+   "zb76-2"
+  ],
+  "controls": [
+   "zb76-4"
+  ],
+  "desc": "字节帽放宽"
+ },
+ {
+  "id": "VB257",
+  "file": "src/host-core/verify-runner.ts",
+  "find": "      if (Date.now() > deadline) throw new Error(`CAR-E-SHADOW-CAP: 枚举超时",
+  "replace": "      if (false) throw new Error(`CAR-E-SHADOW-CAP: 枚举超时",
+  "count": 1,
+  "pattern": "zb76-2 |zb76-4 ",
+  "specs": [
+   "zb76-verify-runner.spec.ts"
+  ],
+  "targets": [
+   "zb76-2"
+  ],
+  "controls": [
+   "zb76-4"
+  ],
+  "desc": "枚举时限不设"
+ },
+ {
+  "id": "VB258",
+  "file": "src/host-core/verify-runner.ts",
+  "find": "    if (!b || b.size !== a.size || Math.floor(b.mtimeMs) !== Math.floor(a.mtimeMs)) out.push(rel)",
+  "replace": "    if (!b || b.size !== a.size) out.push(rel)",
+  "count": 1,
+  "pattern": "zb76-2 |zb76-4 ",
+  "specs": [
+   "zb76-verify-runner.spec.ts"
+  ],
+  "targets": [
+   "zb76-2"
+  ],
+  "controls": [
+   "zb76-4"
+  ],
+  "desc": "只动 mtime 的改动不算差异"
+ },
+ {
+  "id": "VB259",
+  "file": "src/host-core/verify-runner.ts",
+  "find": "  } catch (err) {\n    await removeTree(dest).catch(() => undefined)\n    return { ok: false",
+  "replace": "  } catch (err) {\n    return { ok: false",
+  "count": 1,
+  "pattern": "zb76-3 |zb76-4 ",
+  "specs": [
+   "zb76-verify-runner.spec.ts"
+  ],
+  "targets": [
+   "zb76-3"
+  ],
+  "controls": [
+   "zb76-4"
+  ],
+  "desc": "副本失败不清残留"
+ },
+ {
+  "id": "VB260",
+  "file": "src/host-core/verify-runner.ts",
+  "find": "process.platform === 'win32' ? 'junction' : 'dir'",
+  "replace": "process.platform === 'win32' ? 'dir' : 'dir'",
+  "count": 1,
+  "pattern": "zb76-3 |zb76-1 ",
+  "specs": [
+   "zb76-verify-runner.spec.ts"
+  ],
+  "targets": [
+   "zb76-3"
+  ],
+  "controls": [
+   "zb76-1"
+  ],
+  "desc": "win32 用符号链接而非目录联接（需特权）"
+ },
+ {
+  "id": "VB261",
+  "file": "src/host-core/verify-runner.ts",
+  "find": "    if (!st || st.mtimeMs > cutoff) continue",
+  "replace": "    if (!st) continue",
+  "count": 2,
+  "pattern": "zb76-7 |zb76-4 ",
+  "specs": [
+   "zb76-verify-runner.spec.ts"
+  ],
+  "targets": [
+   "zb76-7"
+  ],
+  "controls": [
+   "zb76-4"
+  ],
+  "desc": "清扫不看龄（在龄的也清；副本根与证据根两处同形）"
+ },
+ {
+  "id": "VB262",
+  "file": "src/host-core/verify-runner.ts",
+  "find": "      if (!/^[A-Za-z0-9][\\w.-]*\\.log$/.test(file) || file.includes('..')) throw new Error(`CAR-E-VERIFY-READ: 非法的证据文件名",
+  "replace": "      if (false) throw new Error(`CAR-E-VERIFY-READ: 非法的证据文件名",
+  "count": 1,
+  "pattern": "zb76-6 |zb75-15 |zb76-4 ",
+  "specs": [
+   "zb76-verify-runner.spec.ts",
+   "zb75-acceptance-batch2.spec.ts"
+  ],
+  "targets": [
+   "zb76-6",
+   "zb75-15"
+  ],
+  "controls": [
+   "zb76-4"
+  ],
+  "desc": "verify_read 文件名白名单不设（路径轴打开）"
+ },
+ {
+  "id": "VB263",
+  "file": "src/host-core/verify-runner.ts",
+  "find": "      if (!evidenceDir) throw new Error('CAR-E-VERIFY-READ: 本次验收没有影子副本验证证据（契约未声明 verify.commands 或执行器未装配）')",
+  "replace": "      if (!evidenceDir) return { file, offsetChars: 0, nextOffset: null, totalChars: 0, content: '', redactedCount: 0 }",
+  "count": 1,
+  "pattern": "zb76-6 |zb75-15 |zb76-4 ",
+  "specs": [
+   "zb76-verify-runner.spec.ts",
+   "zb75-acceptance-batch2.spec.ts"
+  ],
+  "targets": [
+   "zb76-6",
+   "zb75-15"
+  ],
+  "controls": [
+   "zb76-4"
+  ],
+  "desc": "无证据目录时 verify_read 静默返回空"
+ },
+ {
+  "id": "VB264",
+  "file": "src/host-core/verify-runner.ts",
+  "find": "      const r = redact(text.slice(offset, offset + maxChars))",
+  "replace": "      const r = { redacted: text.slice(offset, offset + maxChars), redactedCount: 0 }",
+  "count": 1,
+  "pattern": "zb76-6 |zb76-4 ",
+  "specs": [
+   "zb76-verify-runner.spec.ts"
+  ],
+  "targets": [
+   "zb76-6"
+  ],
+  "controls": [
+   "zb76-4"
+  ],
+  "desc": "verify_read 输出不脱敏"
+ },
+ {
+  "id": "VB265",
+  "file": "src/host-core/verify-runner.ts",
+  "find": "      const maxChars = Math.max(1, pick(a['maxChars'], VERIFY_READ_CHARS, VERIFY_READ_MAX_CHARS))",
+  "replace": "      const maxChars = Math.max(1, pick(a['maxChars'], VERIFY_READ_CHARS, Number.MAX_SAFE_INTEGER))",
+  "count": 1,
+  "pattern": "zb76-6 |zb76-4 ",
+  "specs": [
+   "zb76-verify-runner.spec.ts"
+  ],
+  "targets": [
+   "zb76-6"
+  ],
+  "controls": [
+   "zb76-4"
+  ],
+  "desc": "verify_read 单页上限不设"
+ },
+ {
+  "id": "VB266",
+  "file": "src/host-core/verify-runner.ts",
+  "find": "        nextOffset: offset + maxChars < text.length ? offset + maxChars : null,",
+  "replace": "        nextOffset: null,",
+  "count": 1,
+  "pattern": "zb76-6 |zb76-4 ",
+  "specs": [
+   "zb76-verify-runner.spec.ts"
+  ],
+  "targets": [
+   "zb76-6"
+  ],
+  "controls": [
+   "zb76-4"
+  ],
+  "desc": "verify_read 分页游标丢失"
+ },
+ {
+  "id": "VB267",
+  "file": "src/host-core/verify-runner.ts",
+  "find": "      const outcome: VerifyCommandOutcome = aborted ? 'aborted' : timedOut ? 'timed-out' : exitCode === 0 ? 'passed' : 'failed'",
+  "replace": "      const outcome: VerifyCommandOutcome = aborted ? 'failed' : timedOut ? 'failed' : exitCode === 0 ? 'passed' : 'failed'",
+  "count": 1,
+  "pattern": "zb76-4 |zb76-1 ",
+  "specs": [
+   "zb76-verify-runner.spec.ts"
+  ],
+  "targets": [
+   "zb76-4"
+  ],
+  "controls": [
+   "zb76-1"
+  ],
+  "desc": "中止 / 超时的命令记成 failed"
+ },
+ {
+  "id": "VB268",
+  "file": "src/host-core/verify-runner.ts",
+  "find": ": executed.length > 0 && executed.length === commands.length ? 'passed'",
+  "replace": ": executed.length > 0 ? 'passed'",
+  "count": 1,
+  "pattern": "zb76-4 |zb76-1 ",
+  "specs": [
+   "zb76-verify-runner.spec.ts"
+  ],
+  "targets": [
+   "zb76-4"
+  ],
+  "controls": [
+   "zb76-1"
+  ],
+  "desc": "跑了一部分也算 passed"
+ },
+ {
+  "id": "VB269",
+  "file": "src/host-core/verify-runner.ts",
+  "find": "commands, afterFp !== null && changed.length === 0, changed,",
+  "replace": "commands, true, changed,",
+  "count": 1,
+  "pattern": "zb76-5 |zb76-4 ",
+  "specs": [
+   "zb76-verify-runner.spec.ts"
+  ],
+  "targets": [
+   "zb76-5"
+  ],
+  "controls": [
+   "zb76-4"
+  ],
+  "desc": "workspaceUnchanged 恒 true"
+ },
+ {
+  "id": "VB270",
+  "file": "src/host-core/verify-runner.ts",
+  "find": "env: { ...buildChildEnv(), CI: '1' },",
+  "replace": "env: { ...process.env, CI: '1' },",
+  "count": 1,
+  "pattern": "zb76-4 |zb76-1 ",
+  "specs": [
+   "zb76-verify-runner.spec.ts"
+  ],
+  "targets": [
+   "zb76-4"
+  ],
+  "controls": [
+   "zb76-1"
+  ],
+  "desc": "验证命令拿到宿主全量环境变量（端点 Key 出进程边界）"
+ },
+ {
+  "id": "VB271",
+  "file": "src/host-core/verify-runner.ts",
+  "find": "      if (auth === 'skip') {",
+  "replace": "      if (false) {",
+  "count": 1,
+  "pattern": "zb76-4 |zb76-1 ",
+  "specs": [
+   "zb76-verify-runner.spec.ts"
+  ],
+  "targets": [
+   "zb76-4"
+  ],
+  "controls": [
+   "zb76-1"
+  ],
+  "desc": "只读跳过的命令照样执行"
+ },
+ {
+  "id": "VB272",
+  "file": "src/host-core/verify-runner.ts",
+  "find": "      if (auth === 'deny') {",
+  "replace": "      if (false) {",
+  "count": 1,
+  "pattern": "zb76-4 |zb75-18 |zb76-1 ",
+  "specs": [
+   "zb76-verify-runner.spec.ts",
+   "zb75-acceptance-batch2.spec.ts"
+  ],
+  "targets": [
+   "zb76-4",
+   "zb75-18"
+  ],
+  "controls": [
+   "zb76-1"
+  ],
+  "desc": "被拒的命令照样执行"
+ },
+ {
+  "id": "VB273",
+  "file": "src/host-core/verify-runner.ts",
+  "find": "      if (opts.signal.aborted) break",
+  "replace": "      if (false) break",
+  "count": 1,
+  "pattern": "zb76-4 |zb76-1 ",
+  "specs": [
+   "zb76-verify-runner.spec.ts"
+  ],
+  "targets": [
+   "zb76-4"
+  ],
+  "controls": [
+   "zb76-1"
+  ],
+  "desc": "中止后余下命令继续起跑"
+ },
+ {
+  "id": "VB274",
+  "file": "src/host-core/verify-runner.ts",
+  "find": "  if (!shadow.ok) return note('copy-failed', null, [], true, [], shadow.error)",
+  "replace": "  if (!shadow.ok) return note('error', null, [], true, [], shadow.error)",
+  "count": 1,
+  "pattern": "zb76-4 |zb75-16 |zb76-1 ",
+  "specs": [
+   "zb76-verify-runner.spec.ts",
+   "zb75-acceptance-batch2.spec.ts"
+  ],
+  "targets": [
+   "zb76-4",
+   "zb75-16"
+  ],
+  "controls": [
+   "zb76-1"
+  ],
+  "desc": "副本失败记成 error（丢 copy-failed 事实）"
+ },
+ {
+  "id": "VB275",
+  "file": "src/host-core/workspaceAcceptanceStore.ts",
+  "find": "      else delete state[workspaceId]",
+  "replace": "      else state[workspaceId] = true",
+  "count": 1,
+  "pattern": "zb76-8 |zb76-9 ",
+  "specs": [
+   "zb76-verify-runner.spec.ts"
+  ],
+  "targets": [
+   "zb76-8"
+  ],
+  "controls": [
+   "zb76-9"
+  ],
+  "desc": "关闭开关不生效"
+ },
+ {
+  "id": "VB276",
+  "file": "src/host-core/workspaceAcceptanceStore.ts",
+  "find": "      if (!/^[a-z0-9-]+$/i.test(workspaceId) || workspaceId.length > 128) throw new Error(`CAR-E-DESKTOP: 工作区 id 非法（${workspaceId.slice(0, 32)}）`)",
+  "replace": "      if (false) throw new Error(`CAR-E-DESKTOP: 工作区 id 非法（${workspaceId.slice(0, 32)}）`)",
+  "count": 1,
+  "pattern": "zb76-8 |zb76-9 ",
+  "specs": [
+   "zb76-verify-runner.spec.ts"
+  ],
+  "targets": [
+   "zb76-8"
+  ],
+  "controls": [
+   "zb76-9"
+  ],
+  "desc": "工作区 id 不校验"
+ },
+ {
+  "id": "VB277",
+  "file": "src/host-core/workspaceAcceptanceStore.ts",
+  "find": "  const state: Record<string, true> = loaded ?? {}",
+  "replace": "  const state: Record<string, true> = loaded ?? { broken: true }",
+  "count": 1,
+  "pattern": "zb76-8 |zb76-9 ",
+  "specs": [
+   "zb76-verify-runner.spec.ts"
+  ],
+  "targets": [
+   "zb76-8"
+  ],
+  "controls": [
+   "zb76-9"
+  ],
+  "desc": "坏文件 fail-open 成开启态"
+ },
+ {
+  "id": "VB278",
+  "file": "src/host-core/workspaceAcceptanceStore.ts",
+  "find": "      if (raw.version !== 1 || !raw.workspaces || typeof raw.workspaces !== 'object' || Array.isArray(raw.workspaces)) throw new Error('形态不符')",
+  "replace": "      if (!raw.workspaces || typeof raw.workspaces !== 'object' || Array.isArray(raw.workspaces)) throw new Error('形态不符')",
+  "count": 1,
+  "pattern": "zb76-8 |zb76-9 ",
+  "specs": [
+   "zb76-verify-runner.spec.ts"
+  ],
+  "targets": [
+   "zb76-8"
+  ],
+  "controls": [
+   "zb76-9"
+  ],
+  "desc": "版本不符不拒"
+ }
+]

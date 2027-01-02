@@ -30,6 +30,8 @@ export interface ProducedPaneProps {
   onRemove: (absPath: string) => void
   onRemoveAll: () => void
   onClose: () => void
+  /** CW-4：在文件面板中定位（开 files tab + 逐级展开到该文件） */
+  onLocate?: (absPath: string) => void
 }
 
 const baseName = (p: string): string => p.split(/[\\/]/).pop() || p
@@ -156,7 +158,7 @@ function ProducedBlock(props: { workspaceId: string; sessionId: string; path: st
   )
 }
 
-export function ProducedPane({ workspaceId, sessionId, files, blocks, activePath, onActivate, onRemove, onRemoveAll, onClose }: ProducedPaneProps): ReactElement {
+export function ProducedPane({ workspaceId, sessionId, files, blocks, activePath, onActivate, onRemove, onRemoveAll, onClose, onLocate }: ProducedPaneProps): ReactElement {
   const fileOf = new Map(files.map((f) => [f.abs, f] as const))
   return (
     <aside className="produced-pane" data-testid="produced-pane">
@@ -175,18 +177,22 @@ export function ProducedPane({ workspaceId, sessionId, files, blocks, activePath
       </div>
       <div className="pp-files" data-testid="produced-files">
         {files.map((f) => (
-          <button
-            key={f.abs}
-            className={`pp-chip${activePath === f.abs ? ' active' : ''}${f.draft ? ' draft' : ''}`}
-            data-testid="produced-chip"
-            data-file={baseName(f.abs)}
-            title={`${f.path} · ${f.bytes != null ? formatBytes(f.bytes) : '大小未知'} · 写出 ${f.writes} 次${f.draft ? ' · 草稿类' : ''}`}
-            onClick={() => onActivate(f.abs)}
-          >
-            <span>{previewIconOf(f.abs)}</span>
-            <span className="pp-name">{baseName(f.abs)}</span>
-            {f.draft && <small className="dim">草稿</small>}
-          </button>
+          <span key={f.abs} className="pp-chip-wrap">
+            <button
+              className={`pp-chip${activePath === f.abs ? ' active' : ''}${f.draft ? ' draft' : ''}`}
+              data-testid="produced-chip"
+              data-file={baseName(f.abs)}
+              title={`${f.path} · ${f.bytes != null ? formatBytes(f.bytes) : '大小未知'} · 写出 ${f.writes} 次${f.draft ? ' · 草稿类' : ''}`}
+              onClick={() => onActivate(f.abs)}
+            >
+              <span>{previewIconOf(f.abs)}</span>
+              <span className="pp-name">{baseName(f.abs)}</span>
+              {f.draft && <small className="dim">草稿</small>}
+            </button>
+            {onLocate && (
+              <button className="link-btn pp-locate" data-testid="produced-locate" title="在文件面板中定位" onClick={() => onLocate(f.abs)}>定位</button>
+            )}
+          </span>
         ))}
       </div>
       <div className="pp-blocks" data-testid="produced-blocks">

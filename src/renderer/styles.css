@@ -828,6 +828,17 @@ button.sp-reclaim:hover {
 .cap-form input, .cap-form textarea, .cap-form select { background: var(--bg, #14171c); border: 1px solid var(--line, #2a2f3a); border-radius: 8px; padding: 7px 10px; color: inherit; font-family: inherit; font-size: 13px; }
 .cap-form-row { display: flex; align-items: center; gap: 8px; }
 .cap-form-row input, .cap-form-row select { flex: 1; }
+/* FR-1b：能力面版本栈与回滚（只读投影）+ 本会话链已删除条目恢复区 */
+.cap-hist { margin-top: 12px; border-top: 1px solid var(--line, #2a2f3a); padding-top: 8px; font-size: 12px; }
+.cap-hist summary { cursor: pointer; font-weight: 600; padding: 4px 0; }
+.cap-hist-rows { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; }
+.cap-hist-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; border: 1px solid var(--line, #2a2f3a); border-radius: 8px; padding: 5px 8px; }
+.cap-hist-row.top { border-color: var(--accent, #4c8dff); }
+.cap-hist-cur { font-size: 11px; border-radius: 4px; padding: 1px 5px; background: var(--accent-soft, rgba(76, 141, 255, 0.15)); color: var(--accent, #4c8dff); }
+.cap-hist-warn { font-size: 11px; color: var(--warn, #b97d10); }
+.cap-deleted { margin-top: 10px; border-top: 1px dashed var(--line, #2a2f3a); padding-top: 8px; display: flex; flex-direction: column; gap: 6px; }
+.cap-deleted-title { font-size: 11px; color: var(--dim, #8a8f98); }
+.cap-deleted-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; }
 .ref-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 0 2px; }
 .ref-chip { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; border: 1px solid rgba(94, 106, 210, 0.45); background: rgba(94, 106, 210, 0.1); border-radius: 999px; padding: 2px 4px 2px 9px; }
 .ref-chip small { color: var(--warn, #b97d10); }
@@ -1906,3 +1917,78 @@ button.sf-row:hover { background: var(--bg); }
   .app[data-sidebar-mode="drawer"] .right-dock:not(.full) { position: absolute; inset: 0; z-index: 30; width: auto; max-width: none; min-width: 0; }
   .app[data-sidebar-mode="drawer"] .chat-row > .chat { min-width: 0; }
 }
+/* OR-B3（清单 H16）：会话变更面板的 git 证据面区——只读陈述（基线 HEAD），无任何写动作 */
+.git-ev { border-top: 1px solid var(--border); padding: 10px 18px 12px; display: flex; flex-direction: column; gap: 6px; max-height: 48%; min-height: 0; }
+.git-ev-head { display: flex; align-items: center; gap: 10px; font-size: 0.72rem; color: var(--text-2); }
+.git-ev-head .link-btn { margin-left: auto; }
+.git-ev-state { font-size: 0.72rem; color: var(--text-2); }
+.git-ev-state[data-state="unavailable"] { color: var(--danger); }
+.git-ev-warn { color: var(--danger); }
+.git-ev-files { max-height: 140px; overflow: auto; display: flex; flex-direction: column; gap: 2px; }
+.git-ev-file { display: flex; align-items: center; gap: 8px; font-size: 0.72rem; padding: 2px 6px; border: 0; border-left: 2px solid transparent; background: transparent; color: var(--text); text-align: left; cursor: pointer; }
+.git-ev-file[data-active="true"] { border-left-color: var(--accent); background: var(--accent-soft); }
+.git-ev-kind { flex: none; min-width: 3.4em; font-size: 0.64rem; color: var(--text-3); }
+.git-ev-kind.k-untracked { color: var(--accent); }
+.git-ev-kind.k-deleted, .git-ev-kind.k-unmerged { color: var(--danger); }
+.git-ev-diff { margin: 0; padding: 8px 10px; overflow: auto; flex: 1; min-height: 72px; max-height: 240px; font-size: 0.66rem; line-height: 1.35; white-space: pre; background: var(--bg); border: 1px solid var(--border); }
+
+/* CW-2 · 执行上下文条（会话头第二行；合并取代工具栏策略下拉） */
+.wb-context-bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 3px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-2, var(--bg)); font-size: 0.7rem; color: var(--text-2); }
+.wb-seg { display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; }
+.wb-sep { color: var(--text-3, var(--text-2)); opacity: 0.6; }
+.wb-policy-wrap { position: relative; }
+.wb-policy-btn { border: 1px solid var(--border); background: var(--bg); color: var(--text); border-radius: 5px; padding: 1px 7px; font-size: 0.7rem; cursor: pointer; }
+.wb-policy-btn:hover { border-color: var(--accent); }
+.wb-policy-wrap .policy-menu { position: absolute; top: calc(100% + 6px); left: 0; z-index: 40; min-width: 280px; }
+.wb-info-wrap { position: relative; margin-left: auto; }
+.wb-info { border: none; background: none; color: var(--text-2); cursor: pointer; font-size: 0.78rem; padding: 0 3px; }
+.wb-info:hover { color: var(--accent); }
+.wb-info-pop { position: absolute; top: calc(100% + 6px); right: 0; z-index: 40; width: 300px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); box-shadow: 0 4px 16px rgba(0,0,0,0.18); font-size: 0.72rem; }
+
+/* CW-1 · 工作区文件停靠页 */
+.wf-panel { display: flex; flex-direction: column; height: 100%; min-height: 0; font-size: 0.74rem; }
+.wf-search { display: flex; align-items: center; gap: 6px; padding: 6px 8px; border-bottom: 1px solid var(--border); }
+.wf-search-input { flex: 1; min-width: 0; padding: 3px 7px; border: 1px solid var(--border); border-radius: 5px; background: var(--bg); color: var(--text); font-size: 0.72rem; }
+.wf-content-toggle { display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; color: var(--text-2); cursor: pointer; }
+.wf-refresh { padding: 2px 8px; font-size: 0.7rem; }
+.wf-error { padding: 5px 9px; color: var(--danger); font-size: 0.7rem; border-bottom: 1px solid var(--border); }
+.wf-tree, .wf-results { flex: 1; min-height: 0; overflow: auto; padding: 4px 0; }
+.wf-row { display: flex; align-items: center; gap: 5px; padding: 2px 8px; cursor: pointer; white-space: nowrap; }
+.wf-row:hover { background: var(--bg-2, rgba(127,127,127,0.08)); }
+.wf-icon { flex-shrink: 0; width: 14px; text-align: center; font-size: 0.68rem; }
+.wf-name { overflow: hidden; text-overflow: ellipsis; }
+.wf-size { margin-left: auto; font-size: 0.64rem; flex-shrink: 0; }
+.wf-lines { margin-left: auto; font-size: 0.64rem; flex-shrink: 0; }
+.wf-dot { color: var(--accent); cursor: pointer; flex-shrink: 0; font-size: 0.6rem; }
+.wf-row.changed .wf-name { color: var(--accent); }
+.wf-truncated, .wf-empty { padding: 5px 9px; font-size: 0.68rem; }
+.wf-menu { display: flex; flex-direction: column; gap: 2px; min-width: 180px; padding: 6px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); box-shadow: 0 4px 16px rgba(0,0,0,0.2); }
+.wf-menu .btn { text-align: left; font-size: 0.72rem; }
+
+/* CW-5 · 左栏两区可折叠组头（工作台 / 管理台） */
+.nav-group-head { display: flex; align-items: center; gap: 4px; width: 100%; text-align: left; cursor: pointer; background: none; border: none; font: inherit; color: var(--text-2); }
+.nav-group-head:hover { color: var(--text); }
+
+/* CW-4 · 停靠面联动（产出/变更行定位 + 文件面板行闪烁） */
+.pp-chip-wrap { display: inline-flex; align-items: center; gap: 2px; }
+.pp-locate { font-size: 0.64rem; padding: 0 3px; }
+.wf-row.flash { animation: wf-flash 1.6s ease-out; }
+@keyframes wf-flash { 0% { background: var(--accent); color: var(--bg); } 100% { background: transparent; } }
+
+/* CW-3 · 工作台首页下半三卡（继续 / 工作区 / 知识与能力） */
+.eh-home { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
+.eh-col { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; background: var(--bg); display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.eh-col-title { font-size: 0.72rem; font-weight: 600; color: var(--text-2); margin-bottom: 2px; }
+.eh-empty-sm { font-size: 0.7rem; padding: 4px 0; }
+.eh-session { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; border: none; background: none; text-align: left; cursor: pointer; padding: 3px 4px; border-radius: 5px; color: var(--text); font: inherit; }
+.eh-session:hover { background: var(--bg-2, rgba(127,127,127,0.08)); }
+.eh-session-title { font-size: 0.74rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.eh-ws-path { font-size: 0.72rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.eh-pending { font-size: 0.72rem; color: var(--accent); }
+.eh-topfiles { display: flex; flex-direction: column; gap: 2px; }
+.eh-file { border: none; background: none; text-align: left; cursor: pointer; padding: 2px 4px; border-radius: 4px; color: var(--text); font: inherit; font-size: 0.72rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.eh-file:hover:not(:disabled) { background: var(--bg-2, rgba(127,127,127,0.08)); }
+.eh-file:disabled { color: var(--text-2); cursor: default; }
+.eh-entry { display: flex; justify-content: space-between; gap: 6px; border: 1px solid var(--border); background: var(--bg); border-radius: 5px; padding: 4px 8px; cursor: pointer; color: var(--text); font: inherit; font-size: 0.72rem; }
+.eh-entry:hover { border-color: var(--accent); }
+@media (max-width: 900px) { .eh-home { grid-template-columns: 1fr; } }

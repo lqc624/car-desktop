@@ -570,7 +570,9 @@ test('C14-8 / D6 静态门：主链与子链复查接线、面板读 warning、�
   const app = read('renderer/App.tsx')
   assert.match(app, /if \(p\.veto\) setStatus\(`已批准但未执行——\$\{p\.veto\}`\)/, '渲染层：复查否决状态行')
   assert.match(app, /if \(r\.policy\) \{\s*setPolicy\(r\.policy\)/, '渲染层：打开会话以宿主实际策略为准')
-  assert.match(app, /bash_run 无文件系统边界/, 'D6：策略菜单「会话内放行」写明局限')
+  // CW-2（Q-CW5 合并只留一处）：策略菜单移入执行上下文条——D6 局限文案随之迁至 WorkbenchContextBar
+  const ctxBar = read('renderer/WorkbenchContextBar.tsx')
+  assert.match(ctxBar, /bash_run 无文件系统边界/, 'D6：策略菜单「会话内放行」写明局限（CW-2 合并进执行上下文条）')
   const sec = read('renderer/views/SecurityView.tsx')
   assert.match(sec, /已知局限（D6）/, 'D6：安全中心设置面写明局限')
   assert.match(sec, /\.car\\memory/)

@@ -1,0 +1,641 @@
+[
+ {
+  "id": "KA01",
+  "file": "src/main/keepAlive.ts",
+  "find": "opts.keepAliveEnabled && opts.hostState !== 'exited' ? 'keep-alive' : 'quit'",
+  "replace": "opts.keepAliveEnabled ? 'keep-alive' : 'quit'",
+  "count": 1,
+  "pattern": "A1-1 |A1-3 |A1-13 ",
+  "specs": [
+   "zb82-keep-alive.spec.ts"
+  ],
+  "targets": [
+   "A1-1 "
+  ],
+  "controls": [
+   "A1-3 ",
+   "A1-13 "
+  ],
+  "desc": "裁决漏宿主 exited 检查（exited 仍保活）"
+ },
+ {
+  "id": "KA02",
+  "file": "src/main/keepAlive.ts",
+  "find": "? 'keep-alive' : 'quit'",
+  "replace": "? 'quit' : 'keep-alive'",
+  "count": 1,
+  "pattern": "A1-1 |A1-4 |A1-5 |A1-3 |A1-13 ",
+  "specs": [
+   "zb82-keep-alive.spec.ts"
+  ],
+  "targets": [
+   "A1-1 ",
+   "A1-4 ",
+   "A1-5 "
+  ],
+  "controls": [
+   "A1-3 ",
+   "A1-13 "
+  ],
+  "desc": "裁决反转"
+ },
+ {
+  "id": "KA03",
+  "file": "src/main/keepAlive.ts",
+  "find": "opts.hostState === 'ready' && opts.runInFlight ? 'running' : 'idle'",
+  "replace": "opts.runInFlight ? 'running' : 'idle'",
+  "count": 1,
+  "pattern": "A1-2 |A1-1 |A1-13 ",
+  "specs": [
+   "zb82-keep-alive.spec.ts"
+  ],
+  "targets": [
+   "A1-2 "
+  ],
+  "controls": [
+   "A1-1 ",
+   "A1-13 "
+  ],
+  "desc": "托盘图标漏宿主 ready 检查"
+ },
+ {
+  "id": "KA04",
+  "file": "src/main/keepAlive.ts",
+  "find": "? 'running' : 'idle'",
+  "replace": "? 'idle' : 'running'",
+  "count": 1,
+  "pattern": "A1-2 |A1-5 |A1-1 |A1-13 ",
+  "specs": [
+   "zb82-keep-alive.spec.ts"
+  ],
+  "targets": [
+   "A1-2 ",
+   "A1-5 "
+  ],
+  "controls": [
+   "A1-1 ",
+   "A1-13 "
+  ],
+  "desc": "托盘图标反转"
+ },
+ {
+  "id": "KA05",
+  "file": "src/main/keepAlive.ts",
+  "find": "if (p !== 'idle' && p !== 'faulted') return true",
+  "replace": "if (p !== 'idle') return true",
+  "count": 1,
+  "pattern": "A1-3 |A1-1 |A1-13 ",
+  "specs": [
+   "zb82-keep-alive.spec.ts"
+  ],
+  "targets": [
+   "A1-3 "
+  ],
+  "controls": [
+   "A1-1 ",
+   "A1-13 "
+  ],
+  "desc": "phase 聚合把 faulted 当在跑"
+ },
+ {
+  "id": "KA06",
+  "file": "src/main/keepAlive.ts",
+  "find": "if (p !== 'idle' && p !== 'faulted') return true",
+  "replace": "if (p !== 'idle' && p !== 'faulted') return false",
+  "count": 1,
+  "pattern": "A1-3 |A1-1 |A1-13 ",
+  "specs": [
+   "zb82-keep-alive.spec.ts"
+  ],
+  "targets": [
+   "A1-3 "
+  ],
+  "controls": [
+   "A1-1 ",
+   "A1-13 "
+  ],
+  "desc": "phase 聚合恒空闲"
+ },
+ {
+  "id": "KA07",
+  "file": "src/main/keepAlive.ts",
+  "find": "}) === 'keep-alive'",
+  "replace": "}) === 'quit'",
+  "count": 1,
+  "pattern": "A1-4 |A1-5 |A1-3 |A1-13 ",
+  "specs": [
+   "zb82-keep-alive.spec.ts"
+  ],
+  "targets": [
+   "A1-4 ",
+   "A1-5 "
+  ],
+  "controls": [
+   "A1-3 ",
+   "A1-13 "
+  ],
+  "desc": "控制器关窗裁决反转"
+ },
+ {
+  "id": "KA08",
+  "file": "src/main/keepAlive.ts",
+  "find": "if (quitting || !deps.isEnabled()) return",
+  "replace": "if (quitting) return",
+  "count": 1,
+  "pattern": "A1-4 |A1-6 |A1-13 ",
+  "specs": [
+   "zb82-keep-alive.spec.ts"
+  ],
+  "targets": [
+   "A1-4 "
+  ],
+  "controls": [
+   "A1-6 ",
+   "A1-13 "
+  ],
+  "desc": "before-quit 漏关闭态放行（关闭态也 drain = 漂移）"
+ },
+ {
+  "id": "KA09",
+  "file": "src/main/keepAlive.ts",
+  "find": "      e.preventDefault()",
+  "replace": "      void 0",
+  "count": 1,
+  "pattern": "A1-6 |A1-4 |A1-13 ",
+  "specs": [
+   "zb82-keep-alive.spec.ts"
+  ],
+  "targets": [
+   "A1-6 "
+  ],
+  "controls": [
+   "A1-4 ",
+   "A1-13 "
+  ],
+  "desc": "before-quit 不拦截"
+ },
+ {
+  "id": "KA10",
+  "file": "src/main/keepAlive.ts",
+  "find": "    if (quitting) return\n    quitting = true",
+  "replace": "    quitting = true",
+  "count": 1,
+  "pattern": "A1-7 |A1-6 |A1-13 ",
+  "specs": [
+   "zb82-keep-alive.spec.ts"
+  ],
+  "targets": [
+   "A1-7 "
+  ],
+  "controls": [
+   "A1-6 ",
+   "A1-13 "
+  ],
+  "desc": "gracefulQuit 漏 quitting 守卫（二次 drain）"
+ },
+ {
+  "id": "KA11",
+  "file": "src/main/keepAlive.ts",
+  "find": ".finally(() => deps.quitApp())",
+  "replace": ".then(() => {})",
+  "count": 1,
+  "pattern": "A1-6 |A1-7 |A1-5 |A1-13 ",
+  "specs": [
+   "zb82-keep-alive.spec.ts"
+  ],
+  "targets": [
+   "A1-6 ",
+   "A1-7 "
+  ],
+  "controls": [
+   "A1-5 ",
+   "A1-13 "
+  ],
+  "desc": "gracefulQuit 收口后不 quit（finally→then noop）"
+ },
+ {
+  "id": "KA12",
+  "file": "src/main/keepAlive.ts",
+  "find": "    if (deps.isEnabled()) {",
+  "replace": "    if (!deps.isEnabled()) {",
+  "count": 1,
+  "pattern": "A1-8 |A1-1 |A1-13 ",
+  "specs": [
+   "zb82-keep-alive.spec.ts"
+  ],
+  "targets": [
+   "A1-8 "
+  ],
+  "controls": [
+   "A1-1 ",
+   "A1-13 "
+  ],
+  "desc": "syncTray 开关反转"
+ },
+ {
+  "id": "KA13",
+  "file": "src/main/keepAlive.ts",
+  "find": "      if (trayActive) deps.setTrayIcon(icon())",
+  "replace": "      if (!trayActive) deps.setTrayIcon(icon())",
+  "count": 1,
+  "pattern": "A1-8 |A1-1 |A1-13 ",
+  "specs": [
+   "zb82-keep-alive.spec.ts"
+  ],
+  "targets": [
+   "A1-8 "
+  ],
+  "controls": [
+   "A1-1 ",
+   "A1-13 "
+  ],
+  "desc": "refreshTray 守卫反转"
+ },
+ {
+  "id": "KA14",
+  "file": "src/host-core/shutdown.ts",
+  "find": "const active = list.filter((h) => h.isInFlight())",
+  "replace": "const active = list",
+  "count": 1,
+  "pattern": "A1-9 |A1-10 |A1-13 ",
+  "specs": [
+   "zb82-keep-alive.spec.ts"
+  ],
+  "targets": [
+   "A1-9 "
+  ],
+  "controls": [
+   "A1-10 ",
+   "A1-13 "
+  ],
+  "desc": "drain 对空闲句柄也 abort"
+ },
+ {
+  "id": "KA15",
+  "file": "src/host-core/shutdown.ts",
+  "find": "  for (const h of active) h.abortTurn()",
+  "replace": "  void active",
+  "count": 1,
+  "pattern": "A1-10 |A1-15 |A1-9 |A1-13 ",
+  "specs": [
+   "zb82-keep-alive.spec.ts"
+  ],
+  "targets": [
+   "A1-10 ",
+   "A1-15 "
+  ],
+  "controls": [
+   "A1-9 ",
+   "A1-13 "
+  ],
+  "desc": "drain 不发起 abort"
+ },
+ {
+  "id": "KA16",
+  "file": "src/host-core/shutdown.ts",
+  "find": "while (list.some((h) => h.isInFlight()) && deps.now() < deadline) {",
+  "replace": "while (false && list.some((h) => h.isInFlight()) && deps.now() < deadline) {",
+  "count": 1,
+  "pattern": "A1-11 |A1-10 |A1-13 ",
+  "specs": [
+   "zb82-keep-alive.spec.ts"
+  ],
+  "targets": [
+   "A1-11 "
+  ],
+  "controls": [
+   "A1-10 ",
+   "A1-13 "
+  ],
+  "desc": "drain 不等待收口"
+ },
+ {
+  "id": "KA17",
+  "file": "src/host-core/shutdown.ts",
+  "find": "const idle = !list.some((h) => h.isInFlight())",
+  "replace": "const idle = true",
+  "count": 1,
+  "pattern": "A1-11 |A1-12 |A1-10 |A1-13 ",
+  "specs": [
+   "zb82-keep-alive.spec.ts"
+  ],
+  "targets": [
+   "A1-11 ",
+   "A1-12 "
+  ],
+  "controls": [
+   "A1-10 ",
+   "A1-13 "
+  ],
+  "desc": "drain 恒报 idle"
+ },
+ {
+  "id": "KA18",
+  "file": "src/host-core/shutdown.ts",
+  "find": "  for (const h of list) h.close()",
+  "replace": "  void list",
+  "count": 1,
+  "pattern": "A1-9 |A1-11 |A1-10 |A1-13 ",
+  "specs": [
+   "zb82-keep-alive.spec.ts"
+  ],
+  "targets": [
+   "A1-9 ",
+   "A1-11 "
+  ],
+  "controls": [
+   "A1-10 ",
+   "A1-13 "
+  ],
+  "desc": "drain 不级联 close"
+ },
+ {
+  "id": "KA19",
+  "file": "src/host-core/shutdown.ts",
+  "find": "timedOut: !idle }",
+  "replace": "timedOut: false }",
+  "count": 1,
+  "pattern": "A1-11 |A1-12 |A1-10 |A1-13 ",
+  "specs": [
+   "zb82-keep-alive.spec.ts"
+  ],
+  "targets": [
+   "A1-11 ",
+   "A1-12 "
+  ],
+  "controls": [
+   "A1-10 ",
+   "A1-13 "
+  ],
+  "desc": "drain 恒报未超时"
+ },
+ {
+  "id": "KA20",
+  "file": "src/host-core/shutdown.ts",
+  "find": "export const SHUTDOWN_DRAIN_TIMEOUT_MS = 5_000",
+  "replace": "export const SHUTDOWN_DRAIN_TIMEOUT_MS = 6_000",
+  "count": 1,
+  "pattern": "A1-12 |A1-10 |A1-13 ",
+  "specs": [
+   "zb82-keep-alive.spec.ts"
+  ],
+  "targets": [
+   "A1-12 "
+  ],
+  "controls": [
+   "A1-10 ",
+   "A1-13 "
+  ],
+  "desc": "收口超时缺省值漂移"
+ },
+ {
+  "id": "KA21",
+  "file": "src/host-core/shutdown.ts",
+  "find": "export const SHUTDOWN_POLL_MS = 25",
+  "replace": "export const SHUTDOWN_POLL_MS = 30",
+  "count": 1,
+  "pattern": "A1-12 |A1-10 |A1-13 ",
+  "specs": [
+   "zb82-keep-alive.spec.ts"
+  ],
+  "targets": [
+   "A1-12 "
+  ],
+  "controls": [
+   "A1-10 ",
+   "A1-13 "
+  ],
+  "desc": "收口轮询间隔漂移"
+ },
+ {
+  "id": "KA22",
+  "file": "src/host-core/keepAliveStore.ts",
+  "find": "return { version: 1, updatedAt: Date.now(), keepAliveEnabled: false }",
+  "replace": "return { version: 1, updatedAt: Date.now(), keepAliveEnabled: true }",
+  "count": 1,
+  "pattern": "A1-13 |A1-1 |A1-3 ",
+  "specs": [
+   "zb82-keep-alive.spec.ts"
+  ],
+  "targets": [
+   "A1-13 "
+  ],
+  "controls": [
+   "A1-1 ",
+   "A1-3 "
+  ],
+  "desc": "出厂缺省关→开"
+ },
+ {
+  "id": "KA23",
+  "file": "src/host-core/keepAliveStore.ts",
+  "find": "keepAliveEnabled: raw.keepAliveEnabled === true,",
+  "replace": "keepAliveEnabled: raw.keepAliveEnabled !== false,",
+  "count": 1,
+  "pattern": "A1-13 |A1-1 |A1-3 ",
+  "specs": [
+   "zb82-keep-alive.spec.ts"
+  ],
+  "targets": [
+   "A1-13 "
+  ],
+  "controls": [
+   "A1-1 ",
+   "A1-3 "
+  ],
+  "desc": "sanitize 非 true 不归 false"
+ },
+ {
+  "id": "KA24",
+  "file": "src/host-core/keepAliveStore.ts",
+  "find": "const file = path.join(userDataDir, 'keep-alive.json')",
+  "replace": "const file = path.join(userDataDir, 'keep-alive-x.json')",
+  "count": 1,
+  "pattern": "A1-13 |A1-1 |A1-3 ",
+  "specs": [
+   "zb82-keep-alive.spec.ts"
+  ],
+  "targets": [
+   "A1-13 "
+  ],
+  "controls": [
+   "A1-1 ",
+   "A1-3 "
+  ],
+  "desc": "存储文件名漂移"
+ },
+ {
+  "id": "KA25",
+  "file": "src/host-core/service.ts",
+  "find": "handles: () => [...handles.values()],",
+  "replace": "handles: () => [],",
+  "count": 1,
+  "pattern": "A1-14 |A1-15 |A1-9 |A1-13 ",
+  "specs": [
+   "zb82-keep-alive.spec.ts"
+  ],
+  "targets": [
+   "A1-14 ",
+   "A1-15 "
+  ],
+  "controls": [
+   "A1-9 ",
+   "A1-13 "
+  ],
+  "desc": "host:shutdown 收口空句柄集"
+ },
+ {
+  "id": "KA26",
+  "file": "src/host-core/session-handle.ts",
+  "find": "    return this.runInFlight()",
+  "replace": "    return false",
+  "count": 1,
+  "pattern": "A1-15 |A1-18 |A1-14 |A1-13 ",
+  "specs": [
+   "zb82-keep-alive.spec.ts"
+  ],
+  "targets": [
+   "A1-15 ",
+   "A1-18 "
+  ],
+  "controls": [
+   "A1-14 ",
+   "A1-13 "
+  ],
+  "desc": "isInFlight 恒 false（在途回合不被收口）"
+ },
+ {
+  "id": "KA27",
+  "file": "src/main/main.ts",
+  "find": "  keepAlive?.onWindowAllClosed()",
+  "replace": "  app.quit()",
+  "count": 1,
+  "pattern": "A1-17 |A1-1 |A1-13 ",
+  "specs": [
+   "zb82-keep-alive.spec.ts"
+  ],
+  "targets": [
+   "A1-17 "
+  ],
+  "controls": [
+   "A1-1 ",
+   "A1-13 "
+  ],
+  "desc": "window-all-closed 退回无条件 quit"
+ },
+ {
+  "id": "KA28",
+  "file": "src/main/main.ts",
+  "find": "  keepAlive?.onBeforeQuit(e)",
+  "replace": "  void e",
+  "count": 1,
+  "pattern": "A1-17 |A1-1 |A1-13 ",
+  "specs": [
+   "zb82-keep-alive.spec.ts"
+  ],
+  "targets": [
+   "A1-17 "
+  ],
+  "controls": [
+   "A1-1 ",
+   "A1-13 "
+  ],
+  "desc": "before-quit 不接控制器"
+ },
+ {
+  "id": "KA29",
+  "file": "src/main/main.ts",
+  "find": "{ label: '退出', click: () => keepAlive?.onExplicitQuit() }",
+  "replace": "{ label: '退出', click: () => app.quit() }",
+  "count": 1,
+  "pattern": "A1-17 |A1-1 |A1-13 ",
+  "specs": [
+   "zb82-keep-alive.spec.ts"
+  ],
+  "targets": [
+   "A1-17 "
+  ],
+  "controls": [
+   "A1-1 ",
+   "A1-13 "
+  ],
+  "desc": "托盘退出菜单不走优雅收口"
+ },
+ {
+  "id": "KA30",
+  "file": "src/main/main.ts",
+  "find": "return callHost(IpcChannel.HostShutdown, {})",
+  "replace": "return callHost(IpcChannel.HostProbe, {})",
+  "count": 1,
+  "pattern": "A1-17 |A1-1 |A1-13 ",
+  "specs": [
+   "zb82-keep-alive.spec.ts"
+  ],
+  "targets": [
+   "A1-17 "
+  ],
+  "controls": [
+   "A1-1 ",
+   "A1-13 "
+  ],
+  "desc": "drainHost 调错通道"
+ },
+ {
+  "id": "KA31",
+  "file": "src/main/preload.ts",
+  "find": "keepAliveSet: (enabled) => ipcRenderer.invoke(IpcChannel.KeepAliveSet, { enabled }),",
+  "replace": "keepAliveSet: (enabled) => ipcRenderer.invoke(IpcChannel.BrowserSet, { enabled }),",
+  "count": 1,
+  "pattern": "A1-17 |A1-1 |A1-13 ",
+  "specs": [
+   "zb82-keep-alive.spec.ts"
+  ],
+  "targets": [
+   "A1-17 "
+  ],
+  "controls": [
+   "A1-1 ",
+   "A1-13 "
+  ],
+  "desc": "preload keepAliveSet 调错通道"
+ },
+ {
+  "id": "KA32",
+  "file": "src/renderer/views/SettingsView.tsx",
+  "find": "checked={keepAlive.enabled}",
+  "replace": "checked={!keepAlive.enabled}",
+  "count": 1,
+  "pattern": "A1-17 |A1-1 |A1-13 ",
+  "specs": [
+   "zb82-keep-alive.spec.ts"
+  ],
+  "targets": [
+   "A1-17 "
+  ],
+  "controls": [
+   "A1-1 ",
+   "A1-13 "
+  ],
+  "desc": "设置页开关显示反转"
+ },
+ {
+  "id": "KA33",
+  "file": "src/main/keepAlive.ts",
+  "find": "  return opts.keepAliveEnabled && opts.hostState !== 'exited' ? 'keep-alive' : 'quit'",
+  "replace": "  return opts.hostState !== 'exited' ? 'keep-alive' : 'quit'",
+  "count": 1,
+  "pattern": "A1-1 |A1-4 |A1-3 |A1-13 ",
+  "specs": [
+   "zb82-keep-alive.spec.ts"
+  ],
+  "targets": [
+   "A1-1 ",
+   "A1-4 "
+  ],
+  "controls": [
+   "A1-3 ",
+   "A1-13 "
+  ],
+  "desc": "裁决漏 keepAliveEnabled 检查（关闭态也保活 = 漂移）"
+ }
+]

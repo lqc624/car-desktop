@@ -9,7 +9,7 @@
  *    不做 price/calls/tokens/quota/cron 平台运营字段；
  *  - 文件 CRUD fail-visible（载入面跳过损坏条目 + 留痕——白盒文件允许手改，损坏不阻塞列表）。
  */
-import { existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 export const CAPABILITY_ID_RE = /^[a-z0-9-]+$/
@@ -131,6 +131,22 @@ export function deleteCapability(workspaceRoot: string, id: string): void {
   const file = join(capabilitiesDirFor(workspaceRoot), id + '.json')
   if (!existsSync(file)) throw new Error(`CAR-E-DESKTOP: 条目不存在（${id}）`)
   unlinkSync(file)
+}
+
+/**
+ * FR-1：链上快照写回（回滚 / undelete）——恢复源是链上 before 快照（validateCapabilityEntry 已校验过），
+ * 不查存在性（undelete = 文件不存在时重建）；tmp + rename 原子替换（LX-3 页写回同手法），updatedAt 保留快照原值
+ * （回滚 = 恢复历史版本，不冒充新编辑；变更事实在 capability/rollback 叙事）。
+ */
+export function restoreCapability(workspaceRoot: string, snapshot: CapabilityEntry): CapabilityEntry {
+  const entry = validateCapabilityEntry(snapshot)
+  const dir = capabilitiesDirFor(workspaceRoot)
+  mkdirSync(dir, { recursive: true })
+  const file = join(dir, entry.id + '.json')
+  const tmp = file + '.tmp-' + process.pid + '-' + Date.now().toString(36)
+  writeFileSync(tmp, JSON.stringify(entry, null, 2), 'utf8')
+  renameSync(tmp, file)
+  return entry
 }
 
 export function loadCapability(workspaceRoot: string, id: string): CapabilityEntry | null {

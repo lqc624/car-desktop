@@ -388,6 +388,39 @@ export async function computeWikiStale(input: StaleComputeInput): Promise<StaleC
 }
 
 /**
+ * 沿父目录找 `.git`（目录或 `gitdir:` 文件）→ git 目录绝对路径；找不到 / 任何失败 = null。
+ * 零子进程、零写、零副作用。peekGitHead 与 OR-B3 git 证据面（gitEvidence.ts 的「非 git 工作区零 git 调用」
+ * 判据）同源——两处禁各自上溯。
+ */
+export function findGitDir(root: string): string | null {
+  try {
+    let dir = resolve(root)
+    for (let i = 0; i < 64; i++) {
+      const dot = join(dir, '.git')
+      if (existsSync(dot)) {
+        const st = statSync(dot)
+        if (st.isDirectory()) {
+          return dot
+        }
+        if (st.isFile()) {
+          // worktree / submodule：.git 是 `gitdir: <path>` 文本文件
+          const m = /^gitdir:\s*(.+)$/m.exec(readFileSync(dot, 'utf8'))
+          if (!m) return null
+          const p = m[1]!.trim()
+          return isAbsolute(p) ? p : resolve(dir, p)
+        }
+      }
+      const parent = dirname(dir)
+      if (parent === dir) break
+      dir = parent
+    }
+    return null
+  } catch {
+    return null
+  }
+}
+
+/**
  * LX-4（随批 B）：git HEAD 廉价只读窥探——零子进程（沿父目录找 `.git`〔目录或 `gitdir:` 文件〕→ 读 `HEAD`
  * 〔裸 sha 或 `ref: refs/...` → loose ref → packed-refs〕），任何失败返 null。
  * 用途：状态头缓存指纹每轮要读 HEAD（`prepareTurn` 之前 sync 消费点）——子进程 git 太重；null 时调用方回退
@@ -395,29 +428,7 @@ export async function computeWikiStale(input: StaleComputeInput): Promise<StaleC
  */
 export function peekGitHead(root: string): string | null {
   try {
-    let dir = resolve(root)
-    let gitDir: string | null = null
-    for (let i = 0; i < 64; i++) {
-      const dot = join(dir, '.git')
-      if (existsSync(dot)) {
-        const st = statSync(dot)
-        if (st.isDirectory()) {
-          gitDir = dot
-          break
-        }
-        if (st.isFile()) {
-          // worktree / submodule：.git 是 `gitdir: <path>` 文本文件
-          const m = /^gitdir:\s*(.+)$/m.exec(readFileSync(dot, 'utf8'))
-          if (!m) return null
-          const p = m[1]!.trim()
-          gitDir = isAbsolute(p) ? p : resolve(dir, p)
-          break
-        }
-      }
-      const parent = dirname(dir)
-      if (parent === dir) break
-      dir = parent
-    }
+    const gitDir = findGitDir(root)
     if (!gitDir) return null
     const headRaw = readFileSync(join(gitDir, 'HEAD'), 'utf8').trim()
     if (/^[0-9a-f]{40}$/i.test(headRaw)) return headRaw.toLowerCase()

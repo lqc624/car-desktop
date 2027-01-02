@@ -42,6 +42,15 @@ export const SUBAGENT_TYPES: readonly SubagentTypeSpec[] = [
     description:
       '只读调研 + 按需知识读取档（LX-5 声明档：knowledge_read 读当前工作区 RepoWiki 页 / 白盒记忆——依赖工作区知识工具开关，关时 spawn fail-visible）',
   },
+  {
+    // VB 批（Q-VB-2 用户裁决案 A）：独立验收器声明档——只读证据读面 fs_read + shot_read，结构性无写权限 /
+    // 无 shell / 无 run_code；由宿主在 Run 收口点直接派生（不经模型 subagent_spawn 工具调用），不占模型扇出的累计名额。
+    // VB2 批二：+ verify_read（宿主影子副本验证证据的受管读面——按文件名分页读 userData/acceptance-evidence 下的日志）
+    id: 'verifier',
+    toolface: ['fs_read', 'shot_read', 'verify_read'],
+    description:
+      '独立验收器档（VB 批：只读核验交付物与源码——判据与 specHash 写进 task，末条输出 verdict JSON；宿主派生，主面禁复判；批二：verify_read 读影子副本验证日志）',
+  },
 ] as const
 
 export type SubagentTypeId = (typeof SUBAGENT_TYPES)[number]['id']

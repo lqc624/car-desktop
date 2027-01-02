@@ -17,7 +17,7 @@ import { createContext, Fragment, memo, useContext, useEffect, useMemo, useState
 import { thinkHeadText, type StreamBuf } from './stream-thinking'
 import type { ChatItem, FailActions, LineItem, MsgItem, StopFact, ThinkItem, ToolCard, UserMsgItem } from './chat-items'
 import type { RunProgressState } from '../shared/ipc-contract'
-import { closingSummaryLines, completionLabel, runDividerText, runHeadText, runHeadView, stopBarVisible, type CheckpointFact, type ContFact, type RunHead } from './run-progress.ts'
+import { ACCEPTANCE_PAUSED_CODES, closingSummaryLines, completionLabel, runDividerText, runHeadText, runHeadView, stopBarVisible, type CheckpointFact, type ContFact, type RunHead } from './run-progress.ts'
 import { renderAgentMdDom } from './agent-md'
 import { MdBody } from './MdBody'
 import { toolArgSummary, toolLifecycle, toolNeedsAttention } from './tool-rows'
@@ -54,6 +54,11 @@ export interface ChatStreamActions {
   continueRun: () => void
   /** CR-3（R9）止损动作条：【调整预算】= 去设置页的连续执行一节 */
   openContinuationSettings: () => void
+  /** VB 批人工三键（验收挂起行）：【重试验收】= 重跑验收器不续执行者；【按现状收口】= 人担责收口（原结论保留） */
+  acceptanceRetry: (runId: string) => void
+  acceptanceOverride: (runId: string) => void
+  /** VB 批人工三键：【继续执行（带差距）】= 带着验收意见发固定短消息开新 Run */
+  continueWithGaps: () => void
   // ── 0.34.0 P1-8：消息操作（赞/踩反馈 · 选区引用 · 轮次用量行）──
   /** 端侧会话键 ws::sid（反馈端侧键用；不落链） */
   sessionKey?: string
@@ -497,12 +502,44 @@ function WrapupRow({ item }: { item: LineItem }): ReactElement {
 /**
  * CR-3（R9）止损动作条：只挂在链尾的止损行上、且本 Run 没在执行（收尾轮 / 后续轮还在跑时不出）。
  * 【继续执行】= 发一条固定短消息开新 Run；【调整预算】去设置页；【停止】= 收起动作条（端侧 UI 态，不落链）。
+ * VB 批：验收挂起 / 重试用尽的止损行换成**人工三键**——【重试验收】（重跑验收器）/【继续执行（带差距）】/
+ * 【按现状收口】（人担责，原结论保留）；三者都是真实动作（落链或开新 Run），没有「收起」。
  */
 function StopActions({ stop }: { stop: StopFact }): ReactElement | null {
   const actions = useActions()
   const live = useContext(RunProgressContext)
   const [dismissed, setDismissed] = useState(false)
   if (dismissed || !stopBarVisible(stop, live.progress)) return null
+  if (stop.code !== null && ACCEPTANCE_PAUSED_CODES.has(stop.code)) {
+    return (
+      <div className="run-stop-actions" data-testid="run-stop-actions" data-variant="acceptance">
+        <button
+          className="mini"
+          data-testid="run-stop-acceptance-retry"
+          title="重跑独立验收器（不续执行者）：以挂起时的收口为锚、沿链上冻结的契约重新核验"
+          onClick={() => actions.acceptanceRetry(stop.runId)}
+        >
+          重试验收
+        </button>
+        <button
+          className="mini"
+          data-testid="run-stop-continue"
+          title="你看完验收意见后手动续：发一条固定短消息（带着验收意见）开启新的连续执行，预算重新计算"
+          onClick={() => actions.continueWithGaps()}
+        >
+          继续执行（带差距）
+        </button>
+        <button
+          className="mini"
+          data-testid="run-stop-acceptance-override"
+          title="按现状收口：你为结果担责——原验收结论保留在链上，不改写为通过（审计可查）"
+          onClick={() => actions.acceptanceOverride(stop.runId)}
+        >
+          按现状收口
+        </button>
+      </div>
+    )
+  }
   return (
     <div className="run-stop-actions" data-testid="run-stop-actions">
       <button

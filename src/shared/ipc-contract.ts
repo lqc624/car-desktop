@@ -19,6 +19,8 @@ import type { ReasoningLimitsDTO } from './reasoning-limits.ts'
 export const IpcChannel = {
   /** seam 版本/符号面探测（doctor 展示位） */
   HostProbe: 'host:probe',
+  /** OR-A1：宿主优雅收口（显式退出前——在途回合 turnEnd 先落盘 + 级联 close；有界等待，超时强制收口） */
+  HostShutdown: 'host:shutdown',
   /** 系统目录选择器选工作区并注册（main 侧 dialog，选中后转宿主装载校验；用户取消 = null） */
   WorkspacePick: 'workspace:pick',
   /** 按绝对路径注册工作区（manual 输入/测试通道；装载校验 fail-visible） */
@@ -30,6 +32,12 @@ export const IpcChannel = {
   SessionSearch: 'session:search',
   // 0.34.0 P1-7：工作区文件/目录列举（@ 引用文件/目录候选——只读、相对路径、限深限量）
   WorkspaceListFiles: 'workspace:list-files',
+  /** CW-1（清单 H2/H4 = Q-CW1/4）：工作区文件停靠页单层懒加载列举（独立新通道，旧 list-files 与 @ 联想不动） */
+  WorkspaceFsList: 'workspace:fs-list',
+  /** CW-1（清单 H5 = Q-CW3）：工作区文件搜索——路径子串（缺省）/ 有限内容搜索（contentSearch 显式开关） */
+  WorkspaceSearchFiles: 'workspace:search-files',
+  /** OR-B3（清单 H16）：git 证据面——只读 status/diff（基线 HEAD），读时纯计算不落链 */
+  WorkspaceGitEvidence: 'workspace:git-evidence',
   /** 打开会话 = 常驻句柄 + 全量回放（R-4：回放一次批量，增量走推送） */
   SessionOpen: 'session:open',
   // —— S2：turn 链路 / 授权门 / 会话管理 ——
@@ -93,6 +101,12 @@ export const IpcChannel = {
   /** 编辑条目（patch 合并；spec 超限 fail-visible） */
   CapabilityEdit: 'capability:edit',
   CapabilityDelete: 'capability:delete',
+  /** FR-1（2027-01-02）：撤销当前会话链上该条目最近一次变更（链上版本栈单步回退；补偿叙事 capability/rollback）。
+   * 范围 = 当前会话链（跨会话历史不承诺）；盘面与链上最近记录不一致默认拒（防吞未入链改动） */
+  CapabilityRollback: 'capability:rollback',
+  /** FR-1b（2027-01-02）：能力面版本读模型（只读——当前会话链上有过变更的全部 id，含已删除条目）。
+   * 零写盘零落链；可回滚判据与拒绝原因与 capability:rollback 同源（capabilityHistory.ts 单一事实源） */
+  CapabilityHistory: 'capability:history',
   /** 引用条目（选中即落链 add——meta.injection:'capability'，EventKind 零新增） */
   CapabilityRefAdd: 'capability:ref-add',
   // —— RW-2（v0.19 C1）：RepoWiki 知识回流开关（per-workspace）+ @页面引用 ——
@@ -126,6 +140,10 @@ export const IpcChannel = {
   BrowserGet: 'browser:get',
   /** 开关切换（重启宿主生效——CDP 端口启动期开关；返回切换后状态） */
   BrowserSet: 'browser:set',
+  /** OR-A1：关窗保活设置状态（main 侧；keepAliveEnabled 缺省关） */
+  KeepAliveGet: 'keepAlive:get',
+  /** OR-A1：关窗保活开关切换（main 侧；即时生效——创建/销毁托盘，返回切换后状态） */
+  KeepAliveSet: 'keepAlive:set',
   /** 清除面（T-B3：清除受控 partition Cookie/缓存——双动作显式） */
   BrowserClearData: 'browser:clear-data',
   /** B-2：前置受控浏览器窗口（HITL 接管卡「去受控窗口」按钮） */
@@ -148,6 +166,8 @@ export const IpcChannel = {
   FileOpen: 'file:open',
   /** 系统打开（main 侧 shell 能力——同 backup:open-dir 先例，不入宿主 dispatch；可执行文件拒绝面） */
   FileShellOpen: 'file:shell-open',
+  /** CW-1（清单 H2 = Q-CW1）：在资源管理器中显示（仅 shell.showItemInFolder，不执行不打开；危险形态拒） */
+  FileReveal: 'file:reveal',
   // —— 0.30.0 批 E（ZS-16）：文件变更审查（变更摘要 + diff + 安全还原）——
   /** 变更 diff 读取（只读：写前备份件 ↔ 链上 args.content；评估当前文件可否安全还原；alive 会话落 file/diff 叙事） */
   FileDiff: 'file:diff',
@@ -231,6 +251,20 @@ export const IpcChannel = {
   /** CR-1：连续执行设置读 / 部分更新（userData——端侧元数据不落链） */
   ContinuationSettingsGet: 'continuationSettings:get',
   ContinuationSettingsSet: 'continuationSettings:set',
+  /** VB 批：会话级显式验收契约读 / 写（端侧元数据不落链；进验收门时冻结落链）+ 人工三键之二（重试验收 / 按现状收口） */
+  AcceptanceSpecGet: 'acceptance:spec-get',
+  AcceptanceSpecSet: 'acceptance:spec-set',
+  AcceptanceRetry: 'acceptance:retry',
+  AcceptanceOverride: 'acceptance:override',
+  /** VB2 批二：工作区级独立验收开关读 / 写（userData——端侧元数据不落链） */
+  AcceptanceWsGet: 'acceptance:ws-get',
+  AcceptanceWsSet: 'acceptance:ws-set',
+  /** DL 批：交付登记（显式）/ 失效 / 查询 + 交付设置 */
+  DeliveryRegister: 'delivery:register',
+  DeliveryExpire: 'delivery:expire',
+  DeliveryList: 'delivery:list',
+  DeliverySettingsGet: 'deliverySettings:get',
+  DeliverySettingsSet: 'deliverySettings:set',
   /** 会话策略切换（default/session/readonly；session/policy 事件落链——D-S2-3 口径） */
   SessionSetPolicy: 'session:set-policy',
   /** 打开备份目录（main 侧 shell 能力——同 workspace:pick 先例，不入宿主 dispatch） */
@@ -345,6 +379,11 @@ export const IpcPushTopic = {
    * 载荷 = NavigateSessionPush；渲染层按 workspaceId 找工作区后走 openSessionById（同一入口）
    */
   NavigateSession: 'push:navigate-session',
+  /**
+   * DL 批（DL-5）：交付补发到桌面通知面——宿主对账补发后推给渲染层，渲染层经既有 notify:show 链发出系统
+   * 通知（不另起发送通道）。载荷 = DeliveryPush
+   */
+  Delivery: 'push:delivery',
 } as const
 
 export type IpcPushTopicName = (typeof IpcPushTopic)[keyof typeof IpcPushTopic]
@@ -461,6 +500,66 @@ export interface WorkspaceFileEntry {
 export interface WorkspaceListFilesResult {
   entries: WorkspaceFileEntry[]
 }
+
+/** CW-1：单层目录条目（懒加载树）——name + 工作区相对 POSIX path + kind + 文件元信息 */
+export interface FsListEntryDTO {
+  name: string
+  path: string
+  kind: 'file' | 'dir'
+  size?: number
+  mtimeMs?: number
+}
+export interface FsListResultDTO {
+  entries: FsListEntryDTO[]
+  nextCursor: string | null
+  truncated: boolean
+}
+/** CW-1：搜索命中——路径模式不带 lines；内容模式带命中行号（1 起），不出内容 */
+export interface FileSearchEntryDTO {
+  path: string
+  kind: 'file' | 'dir'
+  lines?: number[]
+}
+export interface FileSearchResultDTO {
+  entries: FileSearchEntryDTO[]
+  truncated: boolean
+}
+
+/**
+ * OR-B3（清单 H16）：git 证据面文件条目。`path` = 工作区相对路径（工作区是仓库子目录时已剥仓库前缀；
+ * 未跟踪目录条目以 `/` 结尾——status 折叠形态，不展开）；`xy` = porcelain 原码（X 索引 / Y 工作树）。
+ */
+export interface GitEvidenceFileDTO {
+  path: string
+  xy: string
+  kind: 'modified' | 'added' | 'deleted' | 'renamed' | 'copied' | 'untracked' | 'unmerged'
+  /** 改名 / 复制的原路径（工作区相对） */
+  orig?: string
+  /** 索引相对 HEAD 有变（已暂存） */
+  staged: boolean
+}
+
+/**
+ * OR-B3：git 证据面（只读 `git status` / `git diff HEAD`，读时纯计算、不落链、不判责）。
+ * `not-git` = 非 git 工作区（零 git 调用）；`unavailable` = git 失败 / 超时 / 未安装（fail-visible 带 git 原话）；
+ * `ok` = `unborn`（HEAD 未生：无提交可作基线，不出 diff 只列未跟踪）或正常出清单 + 脱敏 diff。
+ */
+export type GitEvidenceDTO =
+  | { state: 'not-git' }
+  | { state: 'unavailable'; reason: string }
+  | {
+      state: 'ok'
+      /** 短 sha（unborn = null） */
+      head: string | null
+      unborn: boolean
+      files: GitEvidenceFileDTO[]
+      filesTruncated: boolean
+      /** 已脱敏的统一 diff（仅工作区子树；未跟踪文件不出内容；includeDiff=false 时为空串） */
+      diff: string
+      diffTruncated: boolean
+      /** 内核 redact() 命中数（命中只计数，原文不出站） */
+      redactedCount: number
+    }
 
 export interface SessionEventPush {
   workspaceId: string
@@ -849,6 +948,48 @@ export interface CapabilityEntryDTO {
   updatedAt: number
 }
 
+/** FR-1：capability:rollback 结果——被回退的栈顶变更 seq + 恢复后的状态（entry = 链上前一状态快照，updatedAt 保留原值；
+ *  null = 回退到删除态〔文件移除〕）。连续回滚逐版本回走（链上版本栈 pop 重放同构） */
+export interface CapabilityRollbackResultDTO {
+  id: string
+  fromSeq: number
+  entry: CapabilityEntryDTO | null
+}
+
+/** FR-1b：版本行 = 链上版本栈重放后的一个状态（rollback 是 pop，不产生新状态；rollbacks 另计） */
+export interface CapabilityVersionRowDTO {
+  seq: number
+  ts: number
+  op: 'write' | 'edit' | 'delete'
+  present: boolean
+  name: string | null
+  chars: number | null
+  /** present 状态是否有 after 全文（FR-1 之前的旧形态记录 = false → 不可作回滚目标）；absent 状态恒 true */
+  snapshot: boolean
+}
+
+/** FR-1b：单个条目在当前会话链上的版本栈与可回滚判据（canRollback=false 时 blockedReason 非空，UI 直接显示） */
+export interface CapabilityHistoryEntryDTO {
+  id: string
+  name: string | null
+  depth: number
+  topSeq: number | null
+  topPresent: boolean
+  diskPresent: boolean
+  diskMatchesTop: boolean
+  canRollback: boolean
+  blockedReason: string | null
+  rollbacks: number
+  /** 旧 → 新（重放序） */
+  rows: CapabilityVersionRowDTO[]
+}
+
+/** FR-1b：capability:history 结果——writable = 会话可续写（活句柄）；false = 只读回放（历史可看、回滚不可用） */
+export interface CapabilityHistoryDTO {
+  writable: boolean
+  entries: CapabilityHistoryEntryDTO[]
+}
+
 /** 能力条目请求载荷（write 全量 / edit patch） */
 export interface CapabilityEntryInput {
   id: string
@@ -933,6 +1074,19 @@ export interface BrowserSettingsDTO {
   cdpPort: number
   /** B-3：截图证据条数（userData/browser-shots/index.json——SecurityView 证据区计数） */
   evidenceCount: number
+}
+
+/** OR-A1：关窗保活设置态（缺省关——关闭态 window-all-closed 与现状逐字节一致、托盘不创建） */
+export interface KeepAliveDTO {
+  enabled: boolean
+}
+
+/** OR-A1：宿主优雅收口报告（drainForShutdown——aborted 发起停止数 / closed 级联关闭数 / idle 是否全收口 / timedOut 超时强制） */
+export interface ShutdownReportDTO {
+  aborted: number
+  closed: number
+  idle: boolean
+  timedOut: boolean
 }
 
 /** v0.20 批三 会话/日志存储全局数据根设置态（缺省 null = 各工作区就地 .car/sessions/） */
@@ -1084,7 +1238,8 @@ export interface MemoryEvolveResultDTO {
   model: string
   pressure: { chars: number; count: number; pct: number }
   candidates: EvolutionCandidateDTO[]
-  usage?: { input: number; output: number }
+  /** FR-2：四分量（cacheRead / cacheCreation 无事实不带键——禁估算；SSE 无 usage 帧整个 usage 省键） */
+  usage?: { input: number; output: number; cacheRead?: number; cacheCreation?: number }
   logged: boolean
 }
 
@@ -1348,6 +1503,12 @@ export interface SessionUsageResult {
   lastSegments?: { reasoningTokens: number }
   /** turnsWithUsage / turns（turns=0 时 null——禁伪造 100%） */
   coverage: number | null
+  /**
+   * FR-2（2027-01-02，清单 H21 = A）：演化侧用量只读分项（执行 / 演化分账观测）——聚合链上
+   * memory/evolution 叙事携带的 usage（一次性 log 的 usage 事件不进会话总量，此处单列）；
+   * 无带 usage 的演化叙事 = 不带键（会话用量 / 进度 / 回合步数逐字节不变）。
+   */
+  evolution?: { runs: number; input: number; output: number; cacheRead: number; cacheCreation: number }
 }
 
 /** 授权门响应载荷（AuthzRespond 通道） */
@@ -1459,6 +1620,8 @@ export interface ContinuationSettingsDTO {
   denyBudget: number
   maxRetries: number
   wrapup: boolean
+  /** VB 批验收器（缺省关）：enabled 开关 / retriesMax 反馈续轮上限（1~3）/ holdMaxMs 边界 hold 兜底上限 */
+  acceptance: { enabled: boolean; retriesMax: number; holdMaxMs: number }
 }
 
 export interface ContinuationSettingsPatch {
@@ -1468,6 +1631,102 @@ export interface ContinuationSettingsPatch {
   denyBudget?: number
   maxRetries?: number
   wrapup?: boolean
+  acceptance?: Partial<ContinuationSettingsDTO['acceptance']>
+}
+
+/** VB 批：会话级显式验收契约（Q-VB-6 第 1 级来源；null = 未设，回落工作区默认 .car/GOALS.md） */
+export interface AcceptanceSpecGetRequest {
+  workspaceId: string
+  sessionId: string
+}
+export interface AcceptanceSpecSetRequest {
+  workspaceId: string
+  sessionId: string
+  /** 契约原文（轻量 Markdown + 可选 YAML 头）；null / 空白 = 清除 */
+  spec: string | null
+}
+export interface AcceptanceSpecResult {
+  spec: string | null
+}
+/** 人工三键之二（第三键【继续执行（带差距）】走普通发消息——sendText） */
+export interface AcceptanceRetryRequest {
+  workspaceId: string
+  sessionId: string
+  runId: string
+}
+export interface AcceptanceRetryResult {
+  ok: true
+  /** 本次验收调用的确定性键（未起跑——边界不就绪转 hold 时为空串） */
+  acceptanceKey: string
+}
+export interface AcceptanceOverrideRequest {
+  workspaceId: string
+  sessionId: string
+  runId: string
+  reason?: string
+}
+export interface AcceptanceOverrideResult {
+  ok: true
+  /** acceptance/overridden 叙事 seq */
+  seq: number
+}
+/** VB2 批二：工作区级独立验收开关（文件类契约来源——技能随附 / 工作区默认 GOALS.md——须该工作区显式开启才生效；会话显式契约不受此开关约束） */
+export interface AcceptanceWsGetRequest {
+  workspaceId: string
+}
+export interface AcceptanceWsSetRequest {
+  workspaceId: string
+  enabled: boolean
+}
+export interface AcceptanceWsResult {
+  enabled: boolean
+}
+
+/** DL 批：交付登记条目（DL-1；与 host-core deliveryStore 的 DeliveryEntry 同形） */
+export interface DeliveryEntryDTO {
+  deliveryId: string
+  surfaceId: string
+  chatKey: string
+  sessionId: string
+  workspaceId?: string
+  runId: string
+  turnId?: string
+  createdAt: number
+  state: 'pending' | 'delivered' | 'gave-up' | 'expired'
+  attempts: number
+  lastResult?: 'sent' | 'failed' | 'unknown'
+  settledAt?: number
+  note?: string
+}
+export interface DeliveryRegisterRequest {
+  workspaceId: string
+  sessionId: string
+  /** Run id（= 首个回合的 turnId） */
+  runId: string
+  turnId?: string
+  surfaceId: string
+  chatKey: string
+}
+/** 失效：给出的字段全部匹配（AND）的 pending 条目置 expired；至少给一个字段 */
+export interface DeliveryExpireRequest {
+  surfaceId?: string
+  chatKey?: string
+  sessionId?: string
+  runId?: string
+  note: string
+}
+export interface DeliverySettingsDTO {
+  version: 1
+  updatedAt: number
+  /** Run 结束后把终态文字推到桌面通知（缺省关） */
+  desktopNotify: boolean
+}
+/** push:delivery 载荷 */
+export interface DeliveryPush {
+  workspaceId?: string
+  sessionId: string
+  title: string
+  body: string
 }
 
 export interface SessionSetPolicyRequest {
@@ -1667,6 +1926,9 @@ export interface IpcRequestMap {
   [IpcChannel.SessionList]: { workspaceId: string }
   [IpcChannel.SessionSearch]: { workspaceId: string; query: string }
   [IpcChannel.WorkspaceListFiles]: { workspaceId: string; query?: string }
+  [IpcChannel.WorkspaceFsList]: { workspaceId: string; dirPath: string; cursor?: string; limit?: number }
+  [IpcChannel.WorkspaceSearchFiles]: { workspaceId: string; query: string; limit?: number; contentSearch?: boolean }
+  [IpcChannel.WorkspaceGitEvidence]: { workspaceId: string }
   // C8（AD-3）：afterSeq 提供时 = 仅返回 seq > afterSeq 增量段（游标装载——eventCount 恒 = 链全长）
   [IpcChannel.SessionOpen]: { workspaceId: string; sessionId: string; afterSeq?: number }
   [IpcChannel.TurnSend]: { workspaceId: string; sessionId: string; text: string; memoryInject?: boolean; retryOf?: { turnId: string; seq: number } }
@@ -1717,6 +1979,9 @@ export interface IpcRequestMap {
   [IpcChannel.CapabilityWrite]: { workspaceId: string; sessionId: string; entry: CapabilityEntryInput }
   [IpcChannel.CapabilityEdit]: { workspaceId: string; sessionId: string; id: string; patch: CapabilityEditPatch }
   [IpcChannel.CapabilityDelete]: { workspaceId: string; sessionId: string; id: string }
+  /** FR-1b：补齐 FR-1 漏登记的 rollback 请求形（类型面 only，运行时零变化）+ 新增只读版本读模型 */
+  [IpcChannel.CapabilityRollback]: { workspaceId: string; sessionId: string; id: string; toSeq?: number }
+  [IpcChannel.CapabilityHistory]: { workspaceId: string; sessionId: string }
   [IpcChannel.CapabilityRefAdd]: { workspaceId: string; sessionId: string; refId: string }
   [IpcChannel.CapabilityRefRemove]: { workspaceId: string; sessionId: string; refId: string }
   [IpcChannel.RepoWikiSettingsGet]: { workspaceId: string }
@@ -1730,6 +1995,9 @@ export interface IpcRequestMap {
   [IpcChannel.ToolSourceHotSet]: { enabled: boolean }
   [IpcChannel.BrowserGet]: undefined
   [IpcChannel.BrowserSet]: { enabled: boolean }
+  [IpcChannel.KeepAliveGet]: undefined
+  [IpcChannel.KeepAliveSet]: { enabled: boolean }
+  [IpcChannel.HostShutdown]: { timeoutMs?: number }
   [IpcChannel.BrowserClearData]: { cookies?: boolean; cache?: boolean }
   [IpcChannel.BrowserFocus]: undefined
   [IpcChannel.BrowserRevokeGrants]: undefined
@@ -1740,6 +2008,7 @@ export interface IpcRequestMap {
   [IpcChannel.FilePreview]: { workspaceId: string; sessionId: string; path: string }
   [IpcChannel.FileOpen]: { workspaceId: string; sessionId: string; path: string; how: 'system' | 'browser' }
   [IpcChannel.FileShellOpen]: { path: string; how: 'system' | 'browser' }
+  [IpcChannel.FileReveal]: { path: string }
   [IpcChannel.FileDiff]: FileDiffRequest
   [IpcChannel.FileRestore]: FileRestoreRequest
   [IpcChannel.SubagentKill]: { workspaceId: string; sessionId: string; subagentId: string }
@@ -1758,6 +2027,17 @@ export interface IpcRequestMap {
   [IpcChannel.SecuritySettingsSet]: { patch: SecuritySettingsPatch }
   [IpcChannel.ContinuationSettingsGet]: undefined
   [IpcChannel.ContinuationSettingsSet]: { patch: ContinuationSettingsPatch }
+  [IpcChannel.AcceptanceSpecGet]: AcceptanceSpecGetRequest
+  [IpcChannel.AcceptanceSpecSet]: AcceptanceSpecSetRequest
+  [IpcChannel.AcceptanceRetry]: AcceptanceRetryRequest
+  [IpcChannel.AcceptanceOverride]: AcceptanceOverrideRequest
+  [IpcChannel.AcceptanceWsGet]: AcceptanceWsGetRequest
+  [IpcChannel.AcceptanceWsSet]: AcceptanceWsSetRequest
+  [IpcChannel.DeliveryRegister]: DeliveryRegisterRequest
+  [IpcChannel.DeliveryExpire]: DeliveryExpireRequest
+  [IpcChannel.DeliveryList]: undefined
+  [IpcChannel.DeliverySettingsGet]: undefined
+  [IpcChannel.DeliverySettingsSet]: { patch: { desktopNotify?: boolean } }
   [IpcChannel.SessionSetPolicy]: SessionSetPolicyRequest
   [IpcChannel.BackupOpenDir]: undefined
   [IpcChannel.OpenExternalUrl]: { url: string }
@@ -1799,6 +2079,10 @@ export interface CarBridge {
   searchSessionContent(workspaceId: string, query: string): Promise<SessionSearchResult>
   /** 0.34.0 P1-7：@ 文件/目录引用的工作区候选（只读列举，相对路径，限深限量） */
   listWorkspaceFiles(workspaceId: string, query?: string): Promise<WorkspaceListFilesResult>
+  workspaceFsList(workspaceId: string, dirPath: string, cursor?: string, limit?: number): Promise<FsListResultDTO>
+  workspaceSearchFiles(workspaceId: string, query: string, opts?: { limit?: number; contentSearch?: boolean }): Promise<FileSearchResultDTO>
+  /** OR-B3（清单 H16）：git 证据面（只读；非 git 工作区 = not-git，git 失败 = unavailable 带 git 原话） */
+  workspaceGitEvidence(workspaceId: string): Promise<GitEvidenceDTO>
   /** C8（AD-3）：afterSeq 提供时 = 仅装载 seq > afterSeq 增量段（渲染层持投影缓存游标——首装全量） */
   openSession(workspaceId: string, sessionId: string, afterSeq?: number): Promise<SessionOpenResult>
   /**
@@ -1894,6 +2178,10 @@ export interface CarBridge {
   capabilityWrite(workspaceId: string, sessionId: string, entry: CapabilityEntryInput): Promise<CapabilityEntryDTO>
   capabilityEdit(workspaceId: string, sessionId: string, id: string, patch: CapabilityEditPatch): Promise<CapabilityEntryDTO>
   capabilityDelete(workspaceId: string, sessionId: string, id: string): Promise<void>
+  /** FR-1：撤销当前会话链上最近一次变更（toSeq 可选 = 显式锚定该变更的 seq，防竞态回滚错对象） */
+  capabilityRollback(workspaceId: string, sessionId: string, id: string, toSeq?: number): Promise<CapabilityRollbackResultDTO>
+  /** FR-1b：版本读模型（只读，零落链）——当前会话链上有过变更的全部 id（含已删除）；writable=false = 只读回放不可回滚 */
+  capabilityHistory(workspaceId: string, sessionId: string): Promise<CapabilityHistoryDTO>
   /** 引用/撤销（选中即落链；撤销 = 补偿事件） */
   capabilityRefAdd(workspaceId: string, sessionId: string, refId: string): Promise<void>
   capabilityRefRemove(workspaceId: string, sessionId: string, refId: string): Promise<void>
@@ -1918,6 +2206,11 @@ export interface CarBridge {
   // —— C3-B1：受控浏览器（main 侧；缺省关；Set 重启宿主生效） ——
   browserGet(): Promise<BrowserSettingsDTO>
   browserSet(enabled: boolean): Promise<BrowserSettingsDTO>
+  // —— OR-A1：关窗保活（main 侧；缺省关；Set 即时生效——创建/销毁托盘） ——
+  keepAliveGet(): Promise<KeepAliveDTO>
+  keepAliveSet(enabled: boolean): Promise<KeepAliveDTO>
+  /** OR-A1：宿主优雅收口（main 退出路径独占调用；渲染层不直接调） */
+  hostShutdown(timeoutMs?: number): Promise<ShutdownReportDTO>
   browserClearData(cookies: boolean, cache: boolean): Promise<{ ok: boolean; cleared: string[] }>
   // —— v0.20 批三：会话/日志存储全局数据根（Set 即时生效于新会话——存量冻结原地，无需重启） ——
   sessionStorageGet(): Promise<SessionStorageDTO>
@@ -1950,6 +2243,7 @@ export interface CarBridge {
   fileOpen(workspaceId: string, sessionId: string, path: string, how: 'system' | 'browser'): Promise<FileOpenResultDTO>
   /** T-FV：系统打开（main 侧 shell；可执行扩展拒绝面） */
   fileShellOpen(path: string, how: 'system' | 'browser'): Promise<{ ok: boolean; error?: string }>
+  fileReveal(path: string): Promise<{ ok: boolean; error?: string }>
   /** 0.30.0 批 E（ZS-16）：变更 diff（写前备份件 ↔ 链上 content；含还原安全评估） */
   fileDiff(workspaceId: string, sessionId: string, seq: number): Promise<FileDiffResultDTO>
   /** 0.30.0 批 E（ZS-16）：安全还原（当前 hash == 链上 after；不一致须 forced:true 逐项强制；先保后变 + file/restore 叙事） */
@@ -1974,6 +2268,22 @@ export interface CarBridge {
   // —— CR-1：连续执行设置 ——
   continuationSettingsGet(): Promise<ContinuationSettingsDTO>
   continuationSettingsSet(patch: ContinuationSettingsPatch): Promise<ContinuationSettingsDTO>
+  // —— VB 批：会话级显式验收契约 + 人工三键 ——
+  acceptanceSpecGet(workspaceId: string, sessionId: string): Promise<AcceptanceSpecResult>
+  /** 坏形态（YAML 头无法解析）fail-visible 拒绝——不存一份无法验收的契约 */
+  acceptanceSpecSet(workspaceId: string, sessionId: string, spec: string | null): Promise<AcceptanceSpecResult>
+  acceptanceRetry(workspaceId: string, sessionId: string, runId: string): Promise<AcceptanceRetryResult>
+  acceptanceOverride(workspaceId: string, sessionId: string, runId: string, reason?: string): Promise<AcceptanceOverrideResult>
+  // —— VB2 批二：工作区级独立验收开关 ——
+  acceptanceWsGet(workspaceId: string): Promise<AcceptanceWsResult>
+  acceptanceWsSet(workspaceId: string, enabled: boolean): Promise<AcceptanceWsResult>
+  // —— DL 批：交付登记 / 失效 / 查询 + 交付设置 ——
+  deliveryRegister(req: DeliveryRegisterRequest): Promise<DeliveryEntryDTO>
+  deliveryExpire(req: DeliveryExpireRequest): Promise<{ expired: number }>
+  deliveryList(): Promise<DeliveryEntryDTO[]>
+  deliverySettingsGet(): Promise<DeliverySettingsDTO>
+  deliverySettingsSet(patch: { desktopNotify?: boolean }): Promise<DeliverySettingsDTO>
+  onDelivery(cb: (p: DeliveryPush) => void): () => void
   setSessionPolicy(workspaceId: string, sessionId: string, policy: SessionPolicyDTO): Promise<{ ok: boolean; policy: SessionPolicyDTO }>
   openBackupDir(): Promise<{ ok: boolean; error?: string }>
   /** H-1：外链打开（main 侧 shell.openExternal——仅 http/https；主窗口导航全拦后的唯一出口） */
@@ -2025,4 +2335,5 @@ export interface CarBridge {
   onUpdateStatus(cb: (p: UpdateStatusPush) => void): () => void
   /** 0.29.0 批 D（ZS-12）：系统通知点击 → 打开对应会话（与会话列表点开同一入口 openSessionById） */
   onNavigateSession(cb: (p: NavigateSessionPush) => void): () => void
+  onDelivery(cb: (p: DeliveryPush) => void): () => void
 }

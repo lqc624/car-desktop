@@ -1,0 +1,1091 @@
+[
+  {
+    "id": "HS01",
+    "file": "src/host-core/capabilityHistory.ts",
+    "find": "      stack.pop() // 单步回退重放同构（栈空 pop 为坏链防御——正常链形不发生）",
+    "replace": "      // pop removed",
+    "count": 1,
+    "pattern": "FR1-5 |FR1-5b |FR1-7 ",
+    "specs": [
+      "zb79-capability-rollback.spec.ts"
+    ],
+    "targets": [
+      "FR1-5 ",
+      "FR1-5b "
+    ],
+    "controls": [
+      "FR1-7 "
+    ],
+    "desc": "FR-1 回滚不弹栈：连续回退停在同一版本、删除态回不去"
+  },
+  {
+    "id": "HS02",
+    "file": "src/host-core/capabilityHistory.ts",
+    "find": "      stack.push({ seq: e.seq, present: false, entry: null })",
+    "replace": "      stack.push({ seq: e.seq, present: true, entry: null })",
+    "count": 1,
+    "pattern": "FR1-2 |FR1-7 ",
+    "specs": [
+      "zb79-capability-rollback.spec.ts"
+    ],
+    "targets": [
+      "FR1-2 "
+    ],
+    "controls": [
+      "FR1-7 "
+    ],
+    "desc": "FR-1 删除态被记成 present → undelete 永远判「未记录正文」拒"
+  },
+  {
+    "id": "HS03",
+    "file": "src/host-core/capabilityHistory.ts",
+    "find": "  if (states.length < 2) {",
+    "replace": "  if (states.length < 1) {",
+    "count": 1,
+    "pattern": "FR1-4 |FR1-6 |FR1-1 ",
+    "specs": [
+      "zb79-capability-rollback.spec.ts"
+    ],
+    "targets": [
+      "FR1-4 ",
+      "FR1-6 "
+    ],
+    "controls": [
+      "FR1-1 "
+    ],
+    "desc": "FR-1 初始版本守卫失效：栈长 1 进入判定 → TypeError 而非明示文案"
+  },
+  {
+    "id": "HS04",
+    "file": "src/host-core/capabilityHistory.ts",
+    "find": "  if (capabilityEntrySha(disk) !== capabilityEntrySha(cur.entry)) {",
+    "replace": "  if (capabilityEntrySha(disk) === capabilityEntrySha(cur.entry)) {",
+    "count": 1,
+    "pattern": "FR1-1 |FR1-4 |FR1-7 ",
+    "specs": [
+      "zb79-capability-rollback.spec.ts"
+    ],
+    "targets": [
+      "FR1-1 ",
+      "FR1-4 "
+    ],
+    "controls": [
+      "FR1-7 "
+    ],
+    "desc": "FR-1 盘面一致性判据反转：一致拒、被外部改动放行（吞未入链改动）"
+  },
+  {
+    "id": "HS05",
+    "file": "src/host-core/capabilityHistory.ts",
+    "find": "  if (opts.toSeq !== undefined && opts.toSeq !== cur.seq) {",
+    "replace": "  if (opts.toSeq !== undefined && opts.toSeq === cur.seq) {",
+    "count": 1,
+    "pattern": "FR1-4 |FR1-6 |FR1-7 ",
+    "specs": [
+      "zb79-capability-rollback.spec.ts"
+    ],
+    "targets": [
+      "FR1-4 ",
+      "FR1-6 "
+    ],
+    "controls": [
+      "FR1-7 "
+    ],
+    "desc": "FR-1 toSeq 锚定反转：错锚放行、正锚拒（UI 竞态回滚错对象）"
+  },
+  {
+    "id": "HS06",
+    "file": "src/host-core/capabilityHistory.ts",
+    "find": "      stack.push({ seq: e.seq, present: true, entry: snapshotOf(p['after']) })",
+    "replace": "      stack.push({ seq: e.seq, present: true, entry: snapshotOf(p['before']) })",
+    "count": 1,
+    "pattern": "FR1-1 |FR1-7 ",
+    "specs": [
+      "zb79-capability-rollback.spec.ts"
+    ],
+    "targets": [
+      "FR1-1 "
+    ],
+    "controls": [
+      "FR1-7 "
+    ],
+    "desc": "FR-1 栈顶快照取 before 而非 after → 盘面永远「不一致」"
+  },
+  {
+    "id": "HS07",
+    "file": "src/host-core/capabilityHistory.ts",
+    "find": "Object.keys(v).sort()",
+    "replace": "Object.keys(v)",
+    "count": 1,
+    "pattern": "FR1-6 |FR1-7 ",
+    "specs": [
+      "zb79-capability-rollback.spec.ts"
+    ],
+    "targets": [
+      "FR1-6 "
+    ],
+    "controls": [
+      "FR1-7 "
+    ],
+    "desc": "FR-1 指纹不规范化键序（同一内容不同键序 = 误判不一致）"
+  },
+  {
+    "id": "HS08",
+    "file": "src/host-core/capabilityHistory.ts",
+    "find": "  if (!entry) return 'absent'",
+    "replace": "  if (!entry) return 'null'",
+    "count": 1,
+    "pattern": "FR1-6 |FR1-7 ",
+    "specs": [
+      "zb79-capability-rollback.spec.ts"
+    ],
+    "targets": [
+      "FR1-6 "
+    ],
+    "controls": [
+      "FR1-7 "
+    ],
+    "desc": "FR-1 不存在态指纹文案漂移"
+  },
+  {
+    "id": "HS09",
+    "file": "src/host-core/capabilityHistory.ts",
+    "find": "  return { ok: true, fromSeq: cur.seq, before: disk, after: target.entry }",
+    "replace": "  return { ok: true, fromSeq: cur.seq, before: disk, after: cur.entry }",
+    "count": 1,
+    "pattern": "FR1-1 |FR1-7 ",
+    "specs": [
+      "zb79-capability-rollback.spec.ts"
+    ],
+    "targets": [
+      "FR1-1 "
+    ],
+    "controls": [
+      "FR1-7 "
+    ],
+    "desc": "FR-1 回滚恢复成当前态（空转）"
+  },
+  {
+    "id": "HS10",
+    "file": "src/host-core/capabilityHistory.ts",
+    "find": ", CAPABILITY_ROLLBACK_TYPE])",
+    "replace": "])",
+    "count": 1,
+    "pattern": "FR1-5b |FR1-7 ",
+    "specs": [
+      "zb79-capability-rollback.spec.ts"
+    ],
+    "targets": [
+      "FR1-5b "
+    ],
+    "controls": [
+      "FR1-7 "
+    ],
+    "desc": "FR-1 回滚叙事不进栈重放：重放时回退不生效"
+  },
+  {
+    "id": "HS11",
+    "file": "src/host-core/capabilityHistory.ts",
+    "find": "    if (p['id'] !== id) continue",
+    "replace": "    if (false) continue",
+    "count": 1,
+    "pattern": "FR1-6 |FR1-4 |FR1-7 ",
+    "specs": [
+      "zb79-capability-rollback.spec.ts"
+    ],
+    "targets": [
+      "FR1-6 ",
+      "FR1-4 "
+    ],
+    "controls": [
+      "FR1-7 "
+    ],
+    "desc": "FR-1 条目 id 不筛：别的条目的变更混进本条目栈"
+  },
+  {
+    "id": "HS12",
+    "file": "src/host-core/capabilityHistory.ts",
+    "find": " || !CHANGE_TYPES.has(p['type'])) continue\n    if (p['id'] !== id) continue",
+    "replace": ") continue\n    if (p['id'] !== id) continue",
+    "count": 1,
+    "pattern": "FR1-6 |FR1-7 ",
+    "specs": [
+      "zb79-capability-rollback.spec.ts"
+    ],
+    "targets": [
+      "FR1-6 "
+    ],
+    "controls": [
+      "FR1-7 "
+    ],
+    "desc": "FR-1 叙事类型不筛：非变更叙事进栈（2027-01-02 连带重锚：FR-1b 的 capabilityHistoryOf 有同款类型门行 → 锚点带上 capabilityStatesOf 独有的下一行 if (p['id'] !== id) continue，语义不变）"
+  },
+  {
+    "id": "HS13",
+    "file": "src/host-core/capabilityHistory.ts",
+    "find": "跨会话历史不承诺——请到编辑所属会话回滚",
+    "replace": "跨会话历史不承诺",
+    "count": 1,
+    "pattern": "FR1-4 |FR1-7 ",
+    "specs": [
+      "zb79-capability-rollback.spec.ts"
+    ],
+    "targets": [
+      "FR1-4 "
+    ],
+    "controls": [
+      "FR1-7 "
+    ],
+    "desc": "FR-1 超界文案丢「去编辑所属会话」指引（fail-visible 面缩水）"
+  },
+  {
+    "id": "HS14",
+    "file": "src/host-core/capabilityHistory.ts",
+    "find": "  if (target.present && !target.entry) {",
+    "replace": "  if (false && target.present && !target.entry) {",
+    "count": 1,
+    "pattern": "FR1-6 |FR1-7 ",
+    "specs": [
+      "zb79-capability-rollback.spec.ts"
+    ],
+    "targets": [
+      "FR1-6 "
+    ],
+    "controls": [
+      "FR1-7 "
+    ],
+    "desc": "FR-1 目标快照缺失（旧形态 / 超限）不拒 → 猜内容"
+  },
+  {
+    "id": "HS15",
+    "file": "src/host-core/capabilityHistory.ts",
+    "find": "  if (cur.present && !cur.entry) {",
+    "replace": "  if (false) {",
+    "count": 1,
+    "pattern": "FR1-6 |FR1-7 ",
+    "specs": [
+      "zb79-capability-rollback.spec.ts"
+    ],
+    "targets": [
+      "FR1-6 "
+    ],
+    "controls": [
+      "FR1-7 "
+    ],
+    "desc": "FR-1 栈顶快照缺失不拒 → 旧形态链被误判盘面不一致而非明示旧形态"
+  },
+  {
+    "id": "HS16",
+    "file": "src/host-core/capabilityHistory.ts",
+    "find": "  if (states.length === 0) {",
+    "replace": "  if (states.length === -1) {",
+    "count": 1,
+    "pattern": "FR1-4 |FR1-6 |FR1-7 ",
+    "specs": [
+      "zb79-capability-rollback.spec.ts"
+    ],
+    "targets": [
+      "FR1-4 ",
+      "FR1-6 "
+    ],
+    "controls": [
+      "FR1-7 "
+    ],
+    "desc": "FR-1 空栈守卫失效：无记录条目 → TypeError 而非超界文案"
+  },
+  {
+    "id": "HS17",
+    "file": "src/host-core/capabilities.ts",
+    "find": "  renameSync(tmp, file)\n",
+    "replace": "",
+    "count": 1,
+    "pattern": "FR1-1 |FR1-2 |FR1-7 ",
+    "specs": [
+      "zb79-capability-rollback.spec.ts"
+    ],
+    "targets": [
+      "FR1-1 ",
+      "FR1-2 "
+    ],
+    "controls": [
+      "FR1-7 "
+    ],
+    "desc": "FR-1 写回不落盘（tmp 写了不 rename）→ 盘面不变"
+  },
+  {
+    "id": "HS18",
+    "file": "src/host-core/service.ts",
+    "find": "status: entry.status, before, after: entry })",
+    "replace": "status: entry.status, after: entry })",
+    "count": 1,
+    "pattern": "FR1-1 |FR1-7 ",
+    "specs": [
+      "zb79-capability-rollback.spec.ts"
+    ],
+    "targets": [
+      "FR1-1 "
+    ],
+    "controls": [
+      "FR1-7 "
+    ],
+    "desc": "FR-1 edit 叙事丢 before 全文"
+  },
+  {
+    "id": "HS19",
+    "file": "src/host-core/service.ts",
+    "find": "kind: entry.kind, name: entry.name, after: entry })",
+    "replace": "kind: entry.kind, name: entry.name })",
+    "count": 1,
+    "pattern": "FR1-3 |FR1-5 |FR1-4 ",
+    "specs": [
+      "zb79-capability-rollback.spec.ts"
+    ],
+    "targets": [
+      "FR1-3 ",
+      "FR1-5 "
+    ],
+    "controls": [
+      "FR1-4 "
+    ],
+    "desc": "FR-1 write 叙事丢 after（初版快照）→ 回退到初版不可恢复"
+  },
+  {
+    "id": "HS20",
+    "file": "src/host-core/service.ts",
+    "find": "handle.appendNarrative('capability/delete', { id, before })",
+    "replace": "handle.appendNarrative('capability/delete', { id })",
+    "count": 1,
+    "pattern": "FR1-2 |FR1-7 ",
+    "specs": [
+      "zb79-capability-rollback.spec.ts"
+    ],
+    "targets": [
+      "FR1-2 "
+    ],
+    "controls": [
+      "FR1-7 "
+    ],
+    "desc": "FR-1 delete 叙事丢被删全文 → undelete 无源"
+  },
+  {
+    "id": "HS21",
+    "file": "src/host-core/service.ts",
+    "find": "const before = loadCapability(handle.workspaceRoot, id) // FR-1：被删条目全文",
+    "replace": "const before = null // FR-1：被删条目全文",
+    "count": 1,
+    "pattern": "FR1-2 |FR1-7 ",
+    "specs": [
+      "zb79-capability-rollback.spec.ts"
+    ],
+    "targets": [
+      "FR1-2 "
+    ],
+    "controls": [
+      "FR1-7 "
+    ],
+    "desc": "FR-1 删除前不读快照 → before 恒 null"
+  },
+  {
+    "id": "HS22",
+    "file": "src/host-core/service.ts",
+    "find": "if (!plan.ok) throw new Error(`CAR-E-DESKTOP: capability:rollback",
+    "replace": "if (!plan.ok && false) throw new Error(`CAR-E-DESKTOP: capability:rollback",
+    "count": 1,
+    "pattern": "FR1-4 |FR1-7 ",
+    "specs": [
+      "zb79-capability-rollback.spec.ts"
+    ],
+    "targets": [
+      "FR1-4 "
+    ],
+    "controls": [
+      "FR1-7 "
+    ],
+    "desc": "FR-1 判定失败不拒 → 带着坏 plan 往下走"
+  },
+  {
+    "id": "HS23",
+    "file": "src/host-core/service.ts",
+    "find": "        if (plan.after) {",
+    "replace": "        if (true) {",
+    "count": 1,
+    "pattern": "FR1-5b |FR1-7 ",
+    "specs": [
+      "zb79-capability-rollback.spec.ts"
+    ],
+    "targets": [
+      "FR1-5b "
+    ],
+    "controls": [
+      "FR1-7 "
+    ],
+    "desc": "FR-1 回退到删除态却走恢复分支（restore null）"
+  },
+  {
+    "id": "HS24",
+    "file": "src/host-core/service.ts",
+    "find": "        deleteCapability(handle.workspaceRoot, id)\r\n        return { id, fromSeq: plan.fromSeq, entry: null }",
+    "replace": "        return { id, fromSeq: plan.fromSeq, entry: null }",
+    "count": 1,
+    "pattern": "FR1-5b |FR1-7 ",
+    "specs": [
+      "zb79-capability-rollback.spec.ts"
+    ],
+    "targets": [
+      "FR1-5b "
+    ],
+    "controls": [
+      "FR1-7 "
+    ],
+    "desc": "FR-1 回退到删除态不删文件（链说删了、盘面还在）"
+  },
+  {
+    "id": "HS25",
+    "file": "src/host-core/service.ts",
+    "find": "before: plan.before, after: plan.after })",
+    "replace": "before: plan.after, after: plan.before })",
+    "count": 1,
+    "pattern": "FR1-1 |FR1-7 ",
+    "specs": [
+      "zb79-capability-rollback.spec.ts"
+    ],
+    "targets": [
+      "FR1-1 "
+    ],
+    "controls": [
+      "FR1-7 "
+    ],
+    "desc": "FR-1 回滚补偿叙事 before/after 对调（审计失真）"
+  },
+  {
+    "id": "HS26",
+    "file": "src/host-core/service.ts",
+    "find": "        handle.appendNarrative(CAPABILITY_ROLLBACK_TYPE, { id, op: 'rollback', fromSeq: plan.fromSeq, before: plan.before, after: plan.after })\r\n",
+    "replace": "",
+    "count": 1,
+    "pattern": "FR1-1 |FR1-5 |FR1-7 ",
+    "specs": [
+      "zb79-capability-rollback.spec.ts"
+    ],
+    "targets": [
+      "FR1-1 ",
+      "FR1-5 "
+    ],
+    "controls": [
+      "FR1-7 "
+    ],
+    "desc": "FR-1 回滚不落补偿叙事（先上链留底纪律被绕过；重放时回退不生效）"
+  },
+  {
+    "id": "HS27",
+    "file": "src/host-core/service.ts",
+    "find": "const before = loadCapability(handle.workspaceRoot, id) // FR-1：变更前快照",
+    "replace": "const before = null // FR-1：变更前快照",
+    "count": 1,
+    "pattern": "FR1-1 |FR1-7 ",
+    "specs": [
+      "zb79-capability-rollback.spec.ts"
+    ],
+    "targets": [
+      "FR1-1 "
+    ],
+    "controls": [
+      "FR1-7 "
+    ],
+    "desc": "FR-1 编辑前不读快照 → edit 叙事 before 恒 null"
+  },
+  {
+    "id": "HS28",
+    "file": "src/host-core/service.ts",
+    "find": "        purpose: 'evolution',",
+    "replace": "        ",
+    "count": 1,
+    "pattern": "FR2-1 |FR2-3 ",
+    "specs": [
+      "zb78-evolution-usage.spec.ts"
+    ],
+    "targets": [
+      "FR2-1 "
+    ],
+    "controls": [
+      "FR2-3 "
+    ],
+    "desc": "FR-2 演化叙事丢 purpose 标记（消费面无法分项）"
+  },
+  {
+    "id": "HS29",
+    "file": "src/host-core/service.ts",
+    "find": "            ...(num('cacheCreation') !== undefined ? { cacheCreation: num('cacheCreation')! } : {}),\r\n",
+    "replace": "",
+    "count": 1,
+    "pattern": "FR2-1 |FR2-3 ",
+    "specs": [
+      "zb78-evolution-usage.spec.ts"
+    ],
+    "targets": [
+      "FR2-1 "
+    ],
+    "controls": [
+      "FR2-3 "
+    ],
+    "desc": "FR-2 演化 usage 丢 cacheCreation 分量"
+  },
+  {
+    "id": "HS30",
+    "file": "src/host-core/service.ts",
+    "find": "            ...(num('cacheRead') !== undefined ? { cacheRead: num('cacheRead')! } : {}),\r\n",
+    "replace": "",
+    "count": 1,
+    "pattern": "FR2-1 |FR2-3 ",
+    "specs": [
+      "zb78-evolution-usage.spec.ts"
+    ],
+    "targets": [
+      "FR2-1 "
+    ],
+    "controls": [
+      "FR2-3 "
+    ],
+    "desc": "FR-2 演化 usage 丢 cacheRead 分量"
+  },
+  {
+    "id": "HS31",
+    "file": "src/host-core/session-handle.ts",
+    "find": "      if (np['type'] === 'memory/evolution') {",
+    "replace": "      if (np['type'] === 'memory/evolutionx') {",
+    "count": 1,
+    "pattern": "FR2-4 |FR2-3 ",
+    "specs": [
+      "zb78-evolution-usage.spec.ts"
+    ],
+    "targets": [
+      "FR2-4 "
+    ],
+    "controls": [
+      "FR2-3 "
+    ],
+    "desc": "FR-2 usageOver 不识别演化叙事 → evolution 键恒缺席"
+  },
+  {
+    "id": "HS32",
+    "file": "src/host-core/session-handle.ts",
+    "find": "    ...(evoRuns > 0 ? { evolution:",
+    "replace": "    ...(evoRuns > 1 ? { evolution:",
+    "count": 1,
+    "pattern": "FR2-4 |FR2-3 ",
+    "specs": [
+      "zb78-evolution-usage.spec.ts"
+    ],
+    "targets": [
+      "FR2-4 "
+    ],
+    "controls": [
+      "FR2-3 "
+    ],
+    "desc": "FR-2 单次演化不出 evolution 键"
+  },
+  {
+    "id": "HS33",
+    "file": "src/host-core/session-handle.ts",
+    "find": "      if (this.requestToken === p.requestToken) {",
+    "replace": "      if (false) {",
+    "count": 1,
+    "pattern": "AT1-3 |AT1-2 |AT1-7 ",
+    "specs": [
+      "zb80-toolface-cache-obs.spec.ts"
+    ],
+    "targets": [
+      "AT1-3 "
+    ],
+    "controls": [
+      "AT1-2 ",
+      "AT1-7 "
+    ],
+    "desc": "AT-1 在途判据失效：旧工具面请求的 usage 被误归因"
+  },
+  {
+    "id": "HS34",
+    "file": "src/host-core/session-handle.ts",
+    "find": "    if (e.kind === 'usage') this.settleToolfaceCacheObs(e)\r\n",
+    "replace": "",
+    "count": 1,
+    "pattern": "AT1-2 |AT1-7 ",
+    "specs": [
+      "zb80-toolface-cache-obs.spec.ts"
+    ],
+    "targets": [
+      "AT1-2 "
+    ],
+    "controls": [
+      "AT1-7 "
+    ],
+    "desc": "AT-1 usage 落链不结算 → 永不出行"
+  },
+  {
+    "id": "HS35",
+    "file": "src/host-core/session-handle.ts",
+    "find": "    this.armToolfaceCacheObs({ changeSeq, source, added: added.length, removed: removed.length, face: fact.face.length, hidden: fact.hidden.length })\r\n",
+    "replace": "",
+    "count": 1,
+    "pattern": "AT1-2 |AT1-8 ",
+    "specs": [
+      "zb80-toolface-cache-obs.spec.ts"
+    ],
+    "targets": [
+      "AT1-2 "
+    ],
+    "controls": [
+      "AT1-8 "
+    ],
+    "desc": "AT-1 toolface/change 不登记待观测 → 永不出行"
+  },
+  {
+    "id": "HS36",
+    "file": "src/host-core/session-handle.ts",
+    "find": "        baseline = usageBaselineRef(e)",
+    "replace": "        baseline = null",
+    "count": 1,
+    "pattern": "AT1-2 |AT1-7 ",
+    "specs": [
+      "zb80-toolface-cache-obs.spec.ts"
+    ],
+    "targets": [
+      "AT1-2 "
+    ],
+    "controls": [
+      "AT1-7 "
+    ],
+    "desc": "AT-1 基线不取变更前 usage → rebuilt 恒 null"
+  },
+  {
+    "id": "HS37",
+    "file": "src/host-core/session-handle.ts",
+    "find": "        p.baseline = usageBaselineRef(usage)",
+    "replace": "        p.baseline = null",
+    "count": 1,
+    "pattern": "AT1-3 |AT1-7 ",
+    "specs": [
+      "zb80-toolface-cache-obs.spec.ts"
+    ],
+    "targets": [
+      "AT1-3 "
+    ],
+    "controls": [
+      "AT1-7 "
+    ],
+    "desc": "AT-1 在途请求的 usage 不更新基线"
+  },
+  {
+    "id": "HS38",
+    "file": "src/host-core/session-handle.ts",
+    "find": "requestToken: this.requestToken })",
+    "replace": "requestToken: this.requestToken + 1 })",
+    "count": 1,
+    "pattern": "AT1-3 |AT1-7 ",
+    "specs": [
+      "zb80-toolface-cache-obs.spec.ts"
+    ],
+    "targets": [
+      "AT1-3 "
+    ],
+    "controls": [
+      "AT1-7 "
+    ],
+    "desc": "AT-1 请求代次锚错位 → 在途判据恒假"
+  },
+  {
+    "id": "HS39",
+    "file": "src/host-core/session-handle.ts",
+    "find": "      if (this.requestToken === p.requestToken) {",
+    "replace": "      if (true) {",
+    "count": 1,
+    "pattern": "AT1-2 |AT1-7 ",
+    "specs": [
+      "zb80-toolface-cache-obs.spec.ts"
+    ],
+    "targets": [
+      "AT1-2 "
+    ],
+    "controls": [
+      "AT1-7 "
+    ],
+    "desc": "AT-1 在途判据恒真 → 永不出行"
+  },
+  {
+    "id": "HS40",
+    "file": "src/host-core/session-handle.ts",
+    "find": "    if (!this.deps.toolfaceCacheObs || promptCacheObservationOff()) return",
+    "replace": "    if (!this.deps.toolfaceCacheObs) return",
+    "count": 1,
+    "pattern": "AT1-4 |AT1-7 ",
+    "specs": [
+      "zb80-toolface-cache-obs.spec.ts"
+    ],
+    "targets": [
+      "AT1-4 "
+    ],
+    "controls": [
+      "AT1-7 "
+    ],
+    "desc": "AT-1 连坐开关失效：off 仍登记出行"
+  },
+  {
+    "id": "HS41",
+    "file": "src/host-core/toolfaceCacheObs.ts",
+    "find": "  return env.CAR_LLM_PROMPT_CACHE === 'off'",
+    "replace": "  return env.CAR_LLM_PROMPT_CACHE === 'offx'",
+    "count": 1,
+    "pattern": "AT1-4 |AT1-2 |AT1-7 ",
+    "specs": [
+      "zb80-toolface-cache-obs.spec.ts"
+    ],
+    "targets": [
+      "AT1-4 ",
+      "AT1-7 "
+    ],
+    "controls": [
+      "AT1-2 "
+    ],
+    "desc": "AT-1 连坐开关永不命中（与内核 promptCacheOff 失配）"
+  },
+  {
+    "id": "HS42",
+    "file": "src/host-core/toolfaceCacheObs.ts",
+    "find": "  if (baseline.cacheRead > 0 && next.cacheRead === 0) return true",
+    "replace": "  if (false) return true",
+    "count": 1,
+    "pattern": "AT1-2b |AT1-2 |AT1-7 ",
+    "specs": [
+      "zb80-toolface-cache-obs.spec.ts"
+    ],
+    "targets": [
+      "AT1-2b ",
+      "AT1-7 "
+    ],
+    "controls": [
+      "AT1-2 "
+    ],
+    "desc": "AT-1 第二信号（read 掉 0）失效 → 自动前缀缓存网关击穿漏判"
+  },
+  {
+    "id": "HS43",
+    "file": "src/host-core/toolfaceCacheObs.ts",
+    "find": "  if (next.cacheCreation > baseline.cacheCreation) return true",
+    "replace": "  if (next.cacheCreation >= baseline.cacheCreation) return true",
+    "count": 1,
+    "pattern": "AT1-7 |AT1-2b |AT1-2 ",
+    "specs": [
+      "zb80-toolface-cache-obs.spec.ts"
+    ],
+    "targets": [
+      "AT1-7 ",
+      "AT1-2b "
+    ],
+    "controls": [
+      "AT1-2 "
+    ],
+    "desc": "AT-1 第一信号边界：creation 相等误判重建"
+  },
+  {
+    "id": "HS44",
+    "file": "src/host-core/toolfaceCacheObs.ts",
+    "find": "  if (baseline.cacheRead === 0 && baseline.cacheCreation === 0) return null",
+    "replace": "  return false",
+    "count": 1,
+    "pattern": "AT1-2b |AT1-7 |AT1-2 ",
+    "specs": [
+      "zb80-toolface-cache-obs.spec.ts"
+    ],
+    "targets": [
+      "AT1-2b ",
+      "AT1-7 "
+    ],
+    "controls": [
+      "AT1-2 "
+    ],
+    "desc": "AT-1 基线无缓存活动时误判 false（应为不判 null）"
+  },
+  {
+    "id": "HS45",
+    "file": "src/host-core/toolfaceCacheObs.ts",
+    "find": "        else appendFileSync(file, line + '\\n', 'utf8')",
+    "replace": "        else appendFileSync(file, '', 'utf8')",
+    "count": 1,
+    "pattern": "AT1-7 ",
+    "specs": [
+      "zb80-toolface-cache-obs.spec.ts"
+    ],
+    "targets": [
+      "AT1-7 "
+    ],
+    "controls": [],
+    "desc": "AT-1 旁车追加不写行"
+  },
+  {
+    "id": "HS46",
+    "file": "src/host-core/toolfaceCacheObs.ts",
+    "find": "rewrite([...lines.slice(-(keepRows - 1)), line])",
+    "replace": "rewrite([...lines.slice(-keepRows), line])",
+    "count": 1,
+    "pattern": "AT1-7 ",
+    "specs": [
+      "zb80-toolface-cache-obs.spec.ts"
+    ],
+    "targets": [
+      "AT1-7 "
+    ],
+    "controls": [],
+    "desc": "AT-1 行数上限整写多留一行"
+  },
+  {
+    "id": "HS47",
+    "file": "src/host-core/toolfaceCacheObs.ts",
+    "find": "      if (r.version !== 1 || typeof r.sessionId !== 'string'",
+    "replace": "      if (r.version !== 0 || typeof r.sessionId !== 'string'",
+    "count": 1,
+    "pattern": "AT1-7 ",
+    "specs": [
+      "zb80-toolface-cache-obs.spec.ts"
+    ],
+    "targets": [
+      "AT1-7 "
+    ],
+    "controls": [],
+    "desc": "AT-1 版本校验失效：异版本行当本版读入"
+  },
+  {
+    "id": "HS48",
+    "file": "src/host-core/toolfaceCacheObs.ts",
+    "find": "    baseline: b ? { ...b } : null,",
+    "replace": "    baseline: null,",
+    "count": 1,
+    "pattern": "AT1-2 |AT1-7 ",
+    "specs": [
+      "zb80-toolface-cache-obs.spec.ts"
+    ],
+    "targets": [
+      "AT1-2 "
+    ],
+    "controls": [
+      "AT1-7 "
+    ],
+    "desc": "AT-1 行丢基线"
+  },
+  {
+    "id": "HS49",
+    "file": "src/host-core/toolfaceCacheObs.ts",
+    "find": "    changeSeq: pending.changeSeq,",
+    "replace": "    changeSeq: 0,",
+    "count": 1,
+    "pattern": "AT1-2 |AT1-7 ",
+    "specs": [
+      "zb80-toolface-cache-obs.spec.ts"
+    ],
+    "targets": [
+      "AT1-2 "
+    ],
+    "controls": [
+      "AT1-7 "
+    ],
+    "desc": "AT-1 行不锚 toolface/change seq"
+  },
+  {
+    "id": "HS50",
+    "file": "src/host-core/toolfaceCacheObs.ts",
+    "find": "    added: pending.added,\n    removed: pending.removed,",
+    "replace": "    added: pending.removed,\n    removed: pending.added,",
+    "count": 1,
+    "pattern": "AT1-2 |AT1-7 ",
+    "specs": [
+      "zb80-toolface-cache-obs.spec.ts"
+    ],
+    "targets": [
+      "AT1-2 "
+    ],
+    "controls": [
+      "AT1-7 "
+    ],
+    "desc": "AT-1 挂 / 摘计数对调"
+  },
+  {
+    "id": "HS51",
+    "file": "src/host-core/toolfaceCacheObs.ts",
+    "find": "  const rebuilt = b === null ? null : cacheRebuiltAfterChange(b, next)",
+    "replace": "  const rebuilt = b === null ? null : false",
+    "count": 1,
+    "pattern": "AT1-2 |AT1-2b |AT1-7 ",
+    "specs": [
+      "zb80-toolface-cache-obs.spec.ts"
+    ],
+    "targets": [
+      "AT1-2 ",
+      "AT1-2b "
+    ],
+    "controls": [
+      "AT1-7 "
+    ],
+    "desc": "AT-1 判定函数未接线（恒 false）"
+  },
+  {
+    "id": "HS52",
+    "file": "scripts/dep-gate.ts",
+    "find": "export const KERNEL_IMPORT_ALLOW_DIRS = ['host-core/'] as const",
+    "replace": "export const KERNEL_IMPORT_ALLOW_DIRS = [] as const",
+    "count": 1,
+    "pattern": "DF-N1 ",
+    "specs": [
+      "zb77-layer-gate.spec.ts"
+    ],
+    "targets": [
+      "DF-N1 零漂移（核心）：当前 src"
+    ],
+    "controls": [
+      "DF-N1 纯函数"
+    ],
+    "desc": "DF-N1 白名单目录清空 → host-core 整包导入全判违规（门禁过严）"
+  },
+  {
+    "id": "HS53",
+    "file": "scripts/dep-gate.ts",
+    "find": "export const KERNEL_SUBPATH_ALLOW = ['/package.json'] as const",
+    "replace": "export const KERNEL_SUBPATH_ALLOW = [] as const",
+    "count": 1,
+    "pattern": "DF-N1 ",
+    "specs": [
+      "zb77-layer-gate.spec.ts"
+    ],
+    "targets": [
+      "DF-N1 零漂移（核心）：当前 src",
+      "DF-N1 注入用例（核心）"
+    ],
+    "controls": [
+      "DF-N1 纯函数"
+    ],
+    "desc": "DF-N1 子路径例外失效 → package.json 版本探测被判深导入"
+  },
+  {
+    "id": "HS54",
+    "file": "scripts/dep-gate.ts",
+    "find": "const REVERSE_SPECIFIER_RE = /^(?:electron(?:\\/|$))|car-desktop/",
+    "replace": "const REVERSE_SPECIFIER_RE = /^(?:electronx(?:\\/|$))|car-desktop/",
+    "count": 1,
+    "pattern": "DF-N1 注入用例：内核产物|DF-N1 零漂移（核心）：桌面消费|DF-N1 纯函数",
+    "specs": [
+      "zb77-layer-gate.spec.ts"
+    ],
+    "targets": [
+      "DF-N1 注入用例：内核产物"
+    ],
+    "controls": [
+      "DF-N1 纯函数"
+    ],
+    "desc": "DF-N1 反向依赖探针漏 electron"
+  },
+  {
+    "id": "HS55",
+    "file": "scripts/dep-gate.ts",
+    "find": "|\\brequire\\s*\\(\\s*)['\"]",
+    "replace": ")['\"]",
+    "count": 1,
+    "pattern": "DF-N1 纯函数|DF-N1 注入用例：内核产物|DF-N1 注入用例（核心）",
+    "specs": [
+      "zb77-layer-gate.spec.ts"
+    ],
+    "targets": [
+      "DF-N1 纯函数",
+      "DF-N1 注入用例：内核产物",
+      "DF-N1 注入用例（核心）"
+    ],
+    "controls": [],
+    "desc": "DF-N1 require() 形态漏收"
+  },
+  {
+    "id": "HS56",
+    "file": "scripts/dep-gate.ts",
+    "find": ".replace(BLOCK_COMMENT_RE, '')",
+    "replace": "",
+    "count": 1,
+    "pattern": "DF-N1 纯函数|DF-N1 注入用例：内核产物|DF-N1 注入用例（核心）",
+    "specs": [
+      "zb77-layer-gate.spec.ts"
+    ],
+    "targets": [
+      "DF-N1 纯函数",
+      "DF-N1 注入用例（核心）"
+    ],
+    "controls": [
+      "DF-N1 注入用例：内核产物"
+    ],
+    "desc": "DF-N1 块注释不剥 → 注释里的示例导入被误判"
+  },
+  {
+    "id": "HS57",
+    "file": "scripts/dep-gate.ts",
+    "find": "        if (!allowedDir) violations.push(",
+    "replace": "        if (false) violations.push(",
+    "count": 1,
+    "pattern": "DF-N1 ",
+    "specs": [
+      "zb77-layer-gate.spec.ts"
+    ],
+    "targets": [
+      "DF-N1 注入用例（核心）"
+    ],
+    "controls": [
+      "DF-N1 零漂移（核心）：当前 src"
+    ],
+    "desc": "DF-N1 目录白名单不判 → 内核任意目录可导入"
+  },
+  {
+    "id": "HS58",
+    "file": "scripts/dep-gate.ts",
+    "find": "      if (specifier === KERNEL_PACKAGE) {",
+    "replace": "      if (specifier === KERNEL_PACKAGE + 'x') {",
+    "count": 1,
+    "pattern": "DF-N1 ",
+    "specs": [
+      "zb77-layer-gate.spec.ts"
+    ],
+    "targets": [
+      "DF-N1 注入用例（核心）"
+    ],
+    "controls": [
+      "DF-N1 零漂移（核心）：当前 src"
+    ],
+    "desc": "DF-N1 整包导入不识别 → 规则 1 全漏"
+  },
+  {
+    "id": "HS59",
+    "file": "scripts/dep-gate.ts",
+    "find": "  for (const file of listFiles(kernelDistDir, DIST_EXT_RE)) {",
+    "replace": "  for (const file of listFiles(kernelDistDir, SOURCE_EXT_RE)) {",
+    "count": 1,
+    "pattern": "DF-N1 注入用例：内核产物|DF-N1 纯函数",
+    "specs": [
+      "zb77-layer-gate.spec.ts"
+    ],
+    "targets": [
+      "DF-N1 注入用例：内核产物"
+    ],
+    "controls": [
+      "DF-N1 纯函数"
+    ],
+    "desc": "DF-N1 产物扫描只认 TS 扩展 → dist .js 从不被扫（零漂移用例空转）"
+  },
+  {
+    "id": "HS60",
+    "file": "scripts/dep-gate.ts",
+    "find": ".replace(TRAILING_COMMENT_RE, '')",
+    "replace": "",
+    "count": 1,
+    "pattern": "DF-N1 纯函数",
+    "specs": [
+      "zb77-layer-gate.spec.ts"
+    ],
+    "targets": [
+      "DF-N1 纯函数"
+    ],
+    "controls": [],
+    "desc": "DF-N1 行尾注释不剥 → 注释里的 from 'seven' 被收"
+  }
+]
